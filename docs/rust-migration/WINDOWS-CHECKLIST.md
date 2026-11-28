@@ -1,10 +1,10 @@
-Requisitos: bajá los tres zip sin compilar nada (GPUI, Slint por software y Slint por GPU) desde los artifacts de abajo. Vencen el 26/02/2027 (`expires_at` 2027-02-26T22:37:40Z en los tres). Si ya vencieron, pusheá un tag `spike-ui-rebuild-N` al head de `rust/0-ui-spike-gpui` (el commit que tiene `on: push: tags`): el workflow hace checkout fijo de `17a969c8` y sube los tres zip. El tag tiene que apuntar a ese head; si apunta a `17a969c8`, GitHub no arranca el run. Alternativa por CLI: `gh workflow run spike-gpui-windows.yml --ref rust/0-ui-spike-gpui -f ref=spike-ui-17a969c8` y el mismo comando con `spike-slint-windows.yml`. Re-run del run viejo no regenera: GitHub solo lo permite hasta 30 días después. La Parte B necesita un monitor externo, o la escala de Windows distinta en el segundo monitor.
+Requisitos: bajá los tres zip sin compilar nada (GPUI, Slint por software y Slint por GPU) desde los artifacts de abajo. Vencen el 26/02/2027 (`expires_at` 2027-02-26T22:37:40Z en los tres). Si ya vencieron, regeneralos con un N que no se haya usado: `git fetch origin && git tag spike-ui-rebuild-N origin/rust/0-ui-spike-gpui && git push origin spike-ui-rebuild-N`. Ese comando tagea el head de `rust/0-ui-spike-gpui`, el commit que tiene `on: push: tags`. El workflow hace checkout fijo de `17a969c8` y sube los tres zip. Si el tag apunta a `17a969c8`, GitHub no arranca el run. Alternativa por CLI: `gh workflow run spike-gpui-windows.yml --ref rust/0-ui-spike-gpui -f ref=spike-ui-17a969c8` y el mismo comando con `spike-slint-windows.yml`. Re-run del run viejo no regenera: GitHub solo lo permite hasta 30 días después. La Parte B necesita un monitor externo, o la escala de Windows distinta en el segundo monitor.
 
 # Checklist de Windows para Antony
 
 Notebook Dell, Windows 11 Pro, Intel Iris Xe, sin pantalla táctil. Si no hay monitor externo, hacé la Parte A y la Parte C, y en la Parte B escribí «sin monitor». Son unos 15 minutos. Para C2 reiniciá antes de cada exe: abrir uno calienta las DLL de D3D/DXGI del siguiente, así que un solo reinicio no alcanza para los tres.
 
-Cada zip trae un solo exe. Doble clic, sin flags. La ventana tiene que mostrar estos seis datos: toolkit, renderer, escala, DPI, px lógicos y px físicos. No muestra el hash del build: anotá en la planilla el ref del run (en estos links, `17a969c8`; si regenerás, el input `ref`). Copiá escala, DPI y px a la tabla. El botón «Pantalla completa» entra y sale.
+Cada zip trae un solo exe. Doble clic, sin flags. La ventana tiene que mostrar estos seis datos: toolkit, renderer, escala, DPI, px lógicos y px físicos. No muestra el hash del build. En «Ref del run» se anota el commit compilado, que es `17a969c8`. La fuente es el resumen del run: el paso que escribe `git rev-parse HEAD`. El mismo hash está en el log del paso de checkout (`HEAD is now at 17a969c`). No es el hash que muestra la página del run: en un dispatch o en un tag, esa página muestra el head de la rama (`bd7b8ddd`/`639b949`). Copiá escala, DPI y px a la tabla. El botón «Pantalla completa» entra y sale.
 
 | Zip | Exe | Qué tiene que decir el renderer |
 | --- | --- | --- |
@@ -134,7 +134,7 @@ No pasa: un texto de panic, la ventana se cierra sin ningún aviso, o el proceso
 
 ## Planilla
 
-Completá PASA o NO PASA. En C3 también puede ser N/A. En C1 el número en MB. En C2 los segundos. En A1 y A2, la escala que muestra la ventana. En «Ref del run», el hash o el ref que figura en la página del run.
+Completá PASA o NO PASA. En C3 también puede ser N/A. En C1 el número en MB. En C2 los segundos. En A1 y A2, la escala que muestra la ventana. En «Ref del run», el commit compilado, que es `17a969c8`. La fuente es el resumen del run: el paso que escribe `git rev-parse HEAD`. El mismo hash está en el log del paso de checkout (`HEAD is now at 17a969c`). No es el hash de la página del run: en un dispatch o en un tag esa página muestra el head de la rama (`bd7b8ddd`/`639b949`).
 
 | Paso | GPUI | Slint software | Slint GPU |
 | --- | --- | --- | --- |
