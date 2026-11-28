@@ -2,7 +2,7 @@
 
 QA de la migración a Rust. Este archivo no cambia código de producto, no agrega workflow y no commitea los golden files reales. Esos entran en `crates/ih-model/tests/fixtures/` a partir de `rust/1-model-show`, con los nombres de [ARCHITECTURE.md](./ARCHITECTURE.md) §16.
 
-La tabla que manda para cada formato (ruta TypeScript del parser y del escritor, crate Rust) es [ARCHITECTURE.md](./ARCHITECTURE.md) §6. El orden de etapas es el de [PLAN.md](./PLAN.md). Donde la [revisión senior del PR #1](https://github.com/jhosepqr/Iglesia-Hub/pull/1#pullrequestreview-6099990253) corrige una decisión que §1 daba por cerrada, **el test de este plan sigue la revisión**. Esas correcciones son B1, I1, I2, I3 e I4, más los menores M1–M3 que también se testean.
+La tabla que manda para cada formato (ruta TypeScript del parser y del escritor, crate Rust) es [ARCHITECTURE.md](./ARCHITECTURE.md) §6. El orden de etapas es el de [PLAN.md](./PLAN.md). Donde la [revisión senior del PR #1](https://github.com/jhosepqr/Iglesia-Hub/pull/1#pullrequestreview-6099990253) corrige una decisión que §1 daba por cerrada, **el test de este plan sigue la revisión**. Esas correcciones son B1, I1, I2, I3, I4 e I5, más los menores M1–M6 que también se testean. I5 es la cola FIFO por ruta. Este plan sigue `ARCHITECTURE.md` en `48c702d` de `rust/0-architecture`: cada `ShowSave` lleva `version`, la cola llena del `mpsc` es `TrySendError::Full` (la UI lo ve como `EngineError::Busy`) y el rename con un save pendiente es `rename_with_pending_save_no_resurrect`. El reintento lo pidió la [revisión del PR #3](https://github.com/jhosepqr/Iglesia-Hub/pull/3#pullrequestreview-6100174027). El caso del rename sale del menor N6 de la [re-revisión de `3821e79`](https://github.com/jhosepqr/Iglesia-Hub/pull/1#pullrequestreview-6100296551), con el nombre y la regla de `48c702d`.
 
 Snapshot analizado: FreeShow `1.6.8-beta.4`, commit `c8ec93ae`. Licencia GPL-3.0. Créditos a FreeShow / ChurchApps. No se toca `LICENSE`.
 
@@ -27,7 +27,7 @@ El plan maestro dice «byte-equivalente semántico». La definición operativa e
 - Round-trip de un archivo no editado: `semantic_eq(parse(original), parse(serialize(parse(original))))`.
 - Una clave desconocida del original sigue presente, con el mismo valor, dentro de `extra`.
 
-`preserve_order` se queda para el camino que reescribe un `serde_json::Value` sin pasar por el struct (diffs de git más chicos). No es el criterio de aceptación del modelo. Los structs serializan en el orden de la declaración y después `extra`. Eso puede reordenar claves y el round-trip sigue siendo válido.
+`preserve_order` se queda para el camino que reescribe un `serde_json::Value` sin pasar por el struct (diffs de git más chicos). No es el criterio de aceptación del modelo. Los structs serializan en el orden de la declaración y después `extra`. Eso puede reordenar claves del struct y el round-trip sigue siendo válido. Con `preserve_order`, el `Map` de `extra` es un `IndexMap`: `Map::remove` hace `swap_remove` y mueve la última clave al hueco. Sacar una clave de `extra` es `shift_remove`, y el orden de las que quedan se testea. La feature se unifica en el workspace: cualquier crate que use `serde_json::Map` hereda el `IndexMap`.
 
 ### 1.1 `float_roundtrip`, no `arbitrary_precision` (B1)
 
@@ -49,7 +49,7 @@ Reglas de tipos, iguales a §1.3 salvo el feature de números:
 | Test | Qué afirma |
 | --- | --- |
 | `f64_roundtrip_timestamps_and_pos` | `timestamps.created`, `timestamps.modified` y `chords[].pos` son `u64` (un campo que puede ser negativo, `i64`). El round-trip los reescribe como entero JSON, sin `.0`. Un decimal del mismo archivo que sí es `f64` (`1.5` en otro campo) vuelve como el mismo `f64`. |
-| `u64_rejects_fraction_and_negative` | Un archivo con `1.5` o `-1` en un campo `u64` es `ParseError` de **todo** el documento. No se trunca a `1` ni se convierte en `0`. El archivo en disco no se toca. |
+| `u64_rejects_fraction_and_negative` | Un archivo con `1.5` o `-1` en un campo `u64` es `ParseError` de **todo** el documento. No se trunca a `1` ni se convierte en `0`. El archivo en disco no se toca. Nota, sin cambiar el nombre: en el PR de `ih-model` de la Etapa 1 (`rust/1-model-show`) este test pasa a lectura tolerante. El `u64` inválido se conserva y, al guardar, se reescribe tal cual. |
 | `f64_roundtrip_float_bits` | `0.1` (y otro literal que no es un entero) se parsea al `f64` exacto del token y se reescribe al mismo bit pattern. Sin `float_roundtrip` el parseo puede quedar a 1 ULP aunque ryu, al serializar, ya elija la grafía más corta del valor que haya quedado. El test compara bits del `f64` parseado contra el valor correcto del literal, no «que la grafía se vea linda». |
 | `u64_above_mantissa_stays_exact` | `big = 9007199254740993` (2^53+1), el de [golden-examples/serde/roundtrip-input.json](./golden-examples/serde/roundtrip-input.json), en un campo `u64` y dentro de `extra` (`Value`) sigue siendo `9007199254740993`. No es `9007199254740992`. `semantic_eq` de ese `u64` contra el `f64` del mismo literal (el redondeo de JavaScript) es verdadero, porque el cruce de tipos convierte los dos a `f64`. |
 | `flatten_plus_arbitrary_precision_fails` | Test de regresión, en un paquete aparte (ver abajo). Deserializar un struct con un campo numérico tipado y `#[serde(flatten)] extra` **con** `serde_json/arbitrary_precision` devuelve error, y el mensaje contiene `invalid type: map`. El mismo JSON, contra el `ih-model` de producto (solo `float_roundtrip`), deserializa. |
@@ -58,6 +58,7 @@ Reglas de tipos, iguales a §1.3 salvo el feature de números:
 | `null_is_not_absent` | Una clave presente con `null` sigue en `null`. Una clave ausente no aparece. |
 | `deny_unknown_fields_is_absent` | Búsqueda en el crate: ningún tipo de archivo tiene `deny_unknown_fields`. |
 | `preserve_order_value_rewrite` | Round-trip de un `serde_json::Value` (sin struct) mantiene el orden de inserción de [roundtrip-input.json](./golden-examples/serde/roundtrip-input.json) (`b` antes que `a`). Esto no es `semantic_eq`. |
+| `extra_keeps_order_after_remove` | Con `preserve_order`, `extra` es un `IndexMap`. Sobre el orden de [roundtrip-input.json](./golden-examples/serde/roundtrip-input.json) (`b`, `a`, `ratio`, `big`, `extra_field`, `name`), `shift_remove` de `ratio` deja `b`, `a`, `big`, `extra_field`, `name`. `Map::remove` (`swap_remove`) no se usa: pondría `name` en el hueco de `ratio`. |
 | `tuple_extra_elements` | Una tupla `[id, show, extra]` conserva el tercer elemento. |
 | `show_object_rejected` | Un `.show` que es objeto suelto es `ParseError`. Un `.fsb` objeto suelto se acepta, como `importFSB`. |
 | `bom_stripped` | BOM UTF-8 se quita al leer y no se escribe. `semantic_eq` ignora el BOM. |
@@ -112,8 +113,8 @@ Workspace en `/crates`. CI bloqueante, desde `rust/1-workspace-ci`: `cargo fmt -
 | --- | --- |
 | `ih-model` | Unitarios de parseo §11, `semantic_eq`, flatten, `float_roundtrip`, `proptest` de round-trip sobre shows chicos generados, sin `unsafe`. |
 | `ih-serde-regression` | Un solo test: flatten + `arbitrary_precision` falla como dice B1. |
-| `ih-store` | Integración con temp dir: lectura de la carpeta, hash intacto, paths `camino`/`dunce`, escritura atómica (§5), colisión de mayúsculas y de NFC/NFD en el nombre del `.show`. |
-| `ih-core` | Actor: `oneshot`, `Lagged`, invariante de versión, `try_send`, undo/redo, `proptest` de secuencias. |
+| `ih-store` | Integración con temp dir: lectura de la carpeta, hash intacto, paths `camino`/`dunce`, escritura atómica (§5), cola FIFO por ruta (`Superseded`, `Conflict`, `SharingViolation`), colisión de mayúsculas y de NFC/NFD en el nombre del `.show`. |
+| `ih-core` | Actor: `oneshot`, `Lagged`, invariante de versión, `try_send` (`TrySendError::Full`, que la UI ve como `EngineError::Busy`), undo/redo, `proptest` de secuencias de `ProjectAdvance`, `ShowRename` y `ShowSave`. |
 | `ih-cli` | `open` / `next` / `snapshot` sin ventana. Exit code 0 con dos slides; distinto de 0 si el archivo está truncado en modo estricto. |
 | `ih-import` | Un test por formato de la tabla, en el orden del plan. Fuzz de esos parsers. Arnés diferencial contra el TS. |
 | `ih-bible` | `lookup` y `search` sobre `bible-mini.fsb`. Libro ausente es error tipado. |
@@ -139,6 +140,8 @@ El estado vive en un solo task. No hay `Arc<Mutex<_>>` ni `Arc<RwLock<_>>` del d
 
 ```rust
 Command::RequestSnapshot { reply: oneshot::Sender<Snapshot> }
+Command::ShowSave { version: u64, reply: oneshot::Sender<Result<(), StoreError>> }
+Command::ShowRename { id: ShowId, new_name: String, reply: oneshot::Sender<Result<(), StoreError>> }
 Command::OpenShow { id: ShowId, reply: oneshot::Sender<Result<ShowFile, EngineError>> }
 ```
 
@@ -154,38 +157,41 @@ Tests:
 | `lagged_resync_uses_oneshot` | Se llena el broadcast (capacidad chica, por ejemplo 64) hasta `RecvError::Lagged(n)`. El cliente loguea el `n`, tira su estado derivado, manda `RequestSnapshot` y aplica el `Snapshot` del `oneshot` (versión actual, no la perdida). Los hechos con `version <= snapshot.version` se ignoran. Un segundo `Lagged` antes de aplicar repite el pedido. Un solo snapshot en vuelo por cliente. |
 | `frames_do_not_lag_the_document` | Un productor pisa un `arc_swap::ArcSwap<Frame>` (o el generation de una textura) N veces (N grande, por ejemplo 10_000). El broadcast no suma `Lagged` por esos frames. Un `Command` de ping responde por `oneshot` antes de que terminen esos N frames. El tope de tiempo es un respaldo holgado de 500 ms, no la aserción principal: en `windows-latest` hay pausas de cientos de ms y un tope de 50 ms falla de casualidad. |
 
-El actor no espera adentro del loop el `JoinHandle` de un `spawn_blocking` (I3 de la revisión del PR #1). El resultado del disco vuelve como mensaje interno. Test `advance_during_slow_save`: un save cuya escritura bloquea 200 ms no impide que un `Advance` encolado después del inicio del save se aplique antes de que el save termine. El slide en vivo cambia; el archivo aparece cuando el mensaje de disco vuelve.
+El actor no espera adentro del loop el `JoinHandle` de un `spawn_blocking` (I3 de la revisión del PR #1). El resultado del disco vuelve como mensaje interno (`ShowSaveFinished { id, result }`). Test `advance_during_slow_save`: un save cuya escritura bloquea 200 ms no impide que un `ProjectAdvance` encolado después del inicio del save se aplique antes de que el save termine. El slide en vivo cambia; el archivo aparece cuando el mensaje de disco vuelve.
 
-Ese diseño abre otro hueco. Dos `Save` del mismo show, cada uno en su `spawn_blocking`, pueden terminar al revés: el segundo escribe primero y el primero pisa el archivo con contenido viejo. El motor serializa las escrituras **por ruta** (una cola o un lock por path). El último comando gana. Un resultado cuya generación es anterior a la última escritura aceptada para esa ruta se descarta y no toca el archivo.
+Cada ruta es una cola FIFO con un solo writer (I5, `48c702d`). `ShowSave` y `ShowRename` del mismo show entran en esa cola. Otra ruta sigue en paralelo. Cada `ShowSave` trae la `version` del documento y los bytes de ese momento. El writer escribe esos bytes y no rearma el archivo cuando arranca. Por ruta se descarta, con `StoreError::Superseded` y sin temporal, el `ShowSave` cuya `version` es igual o más vieja que la ya aceptada. El pendiente de `version` mayor reemplaza a los encolados que todavía no empezaron. Empate de `version`: se queda la ya aceptada (la que llegó primero). El que ya está escribiendo termina su replace, y después arranca el pendiente. El archivo final es el de la versión más nueva. El hash y el mtime base de la ruta se actualizan después de cada replace propio. El `ShowSave` siguiente compara contra esa base.
 
 | Test | Qué afirma |
 | --- | --- |
-| `saves_same_path_are_ordered` | Dos `Save` del mismo `.show`. La escritura del primero tarda más (el test la frena) y termina después de la del segundo. El archivo final es el contenido del **segundo** comando. El primero no lo pisa al completar. |
-| `save_snapshots_state_at_request` | El `Save` serializa el estado del momento en que se aceptó el comando, no el que hay cuando arranca el hilo de disco. Entre la aceptación y el `spawn_blocking` el test muta el show. El archivo tiene el snapshot del comando, no esa mutación posterior. |
+| `saves_same_path_are_ordered` | Dos `ShowSave` del mismo `.show`. Cada uno lleva `version`. Un solo writer: se ejecutan de a uno. No hay dos escrituras de esa ruta a la vez. Por ruta, el que trae una `version` igual o más vieja que la ya aceptada recibe `StoreError::Superseded` y no crea temporal. El pendiente de `version` mayor reemplaza a los encolados que no arrancaron. Empate de `version`: se queda la ya aceptada. El que ya está en el writer termina su replace y después arranca el pendiente. El archivo final es el de la versión más nueva. |
+| `consecutive_saves_no_self_conflict` | Tres `ShowSave` seguidos del mismo show, cero `StoreError::Conflict`. Después de cada replace propio el hash y el mtime base pasan a ser los de los bytes recién escritos, y el siguiente compara contra esa base. |
+| `save_snapshots_state_at_request` | El `ShowSave` congela los bytes del momento en que se aceptó el comando, no el estado de cuando arranca el writer. Entre la aceptación y el arranque del writer el test muta el show. El archivo tiene el snapshot del comando, no esa mutación posterior. |
+| `rename_with_pending_save_no_resurrect` | Un `ShowRename` llega mientras hay un `ShowSave` pendiente del mismo show. Los dos pasan por la misma cola de esa ruta. El pendiente se reencamina a la ruta nueva o se descarta con `StoreError::Superseded`. No vuelve a crear el archivo con el nombre viejo. |
 
 ### 4.2 Un incremento de versión, un evento (I2)
 
 Invariante: cada vez que `version` sube en 1, el broadcast emite exactamente un hecho con esa versión. Si un cambio solo viaja por el `watch` del slide, el cliente ve un salto y pide snapshot en cada slide. Eso no pasa.
 
-`proptest` de secuencias aleatorias (largo 1..64) mezclando `Advance`, `Undo`, `Redo`, `RenameShow`, `Save` (sobre un temp dir) y `RequestSnapshot`:
+`proptest` de secuencias aleatorias (largo 1..64) mezclando `ProjectAdvance`, `Undo`, `Redo`, `ShowRename`, `ShowSave` (sobre un temp dir) y `RequestSnapshot`:
 
 - Las versiones de los hechos recibidos por un suscriptor que no hizo `Lagged` son `1, 2, 3, …` sin saltos ni repetidos.
 - `snapshot.version` coincide con el último hecho aplicado, o con la versión de un hecho que todavía no se leyó y que se descarta por la regla `<=`.
 - `Undo` emite un hecho nuevo con versión nueva. No rebobina el contador.
 - Ninguna secuencia genera un segundo hecho con la misma versión.
 
-M1, orden de suscripción: `EngineHandle::subscribe()` existe. El test se suscribe, después pide el snapshot, y descarta hechos con `version <= snapshot.version`. El orden inverso (snapshot primero, suscripción después) pierde el hecho que ocurrió en el medio: el test del orden correcto no pierde un `RenameShow` disparado después del snapshot y antes de leer el broadcast, porque la suscripción ya estaba activa. El test del orden invertido queda como documentación de la carrera, con el suscriptor creado después a propósito, y se acepta que ese suscriptor pida otro snapshot.
+M1, orden de suscripción: `EngineHandle::subscribe()` existe. El test se suscribe, después pide el snapshot, y descarta hechos con `version <= snapshot.version`. El orden inverso (snapshot primero, suscripción después) pierde el hecho que ocurrió en el medio: el test del orden correcto no pierde un `ShowRename` disparado después del snapshot y antes de leer el broadcast, porque la suscripción ya estaba activa. El test del orden invertido queda como documentación de la carrera, con el suscriptor creado después a propósito, y se acepta que ese suscriptor pida otro snapshot.
 
 ### 4.3 `try_send` y cola llena (I3)
 
-La UI no es un runtime de tokio. Desde `ih-ui` (y desde cualquier llamada que pueda correr en el hilo de GPUI) el envío es `try_send`.
+La UI no es un runtime de tokio. Desde `ih-ui` (y desde cualquier llamada que pueda correr en el hilo de GPUI) el envío es `try_send`. La cola llena del `mpsc` es `TrySendError::Full`. `EngineHandle::try_send` lo entrega como `EngineError::Busy` y la UI lo ve así. El archivo bloqueado en Windows es otro error: `StoreError::SharingViolation` (§5). No es `Busy` ni `Full`.
 
 | Test | Qué afirma |
 | --- | --- |
-| `ui_try_send_does_not_block` | Cola de comandos llena (capacidad de prueba = 1, con el actor pausado). `try_send` vuelve enseguida con `EngineError::Busy`. El hilo que llama no entra a `send().await` ni a `blocking_send`. Un timeout del test (por ejemplo 100 ms) falla si bloqueó. |
-| `busy_is_visible` | El `Busy` se traduce a un hecho chico o a un error que la UI puede mostrar como «motor ocupado». No hay panic. |
-| `coalesce_fader` | Dos `SetFader` seguidos con la cola llena: el diseño puede quedar con el último valor y un solo comando. El test fija el comportamiento que el PR elija (coalesce del último, o `Busy` en cada uno) y lo deja escrito. Cambiarlo después es un cambio de test, no un silencio. |
-| `save_is_not_dropped` | Un `Save` no se descarta por cola llena: o entra, o el `Busy` se reintenta desde un task de tokio (no desde el hilo de UI). Distinto del `isSaving` de `save.ts`, que tira el save concurrente. |
+| `ui_try_send_does_not_block` | Cola de comandos llena (capacidad de prueba = 1, con el actor pausado). El `mpsc` devuelve `TrySendError::Full` y `EngineHandle::try_send` lo entrega como `EngineError::Busy`. Vuelve enseguida. El hilo que llama no entra a `send().await` ni a `blocking_send`. Un timeout del test (por ejemplo 100 ms) falla si bloqueó. |
+| `busy_is_visible` | La UI muestra `EngineError::Busy` cuando el `mpsc` devolvió `TrySendError::Full`, como «motor ocupado». No es `StoreError::SharingViolation`. No hay panic. |
+| `coalesce_fader` | Dos `SetFader` seguidos con la cola llena: el diseño puede quedar con el último valor y un solo comando. El test fija el comportamiento que el PR elija (coalesce del último, o `TrySendError::Full` visto como `EngineError::Busy` en cada uno) y lo deja escrito. Cambiarlo después es un cambio de test, no un silencio. |
+| `save_is_not_dropped` | Un `ShowSave` no se descarta por cola llena: o entra, o `try_send` devuelve `TrySendError::Full` y la UI lo ve como `EngineError::Busy`. Hay a lo sumo un pendiente por show. El reintento sale de un task de tokio (no del hilo de UI) y manda el estado más nuevo, no el que no entró. Distinto del `isSaving` de `save.ts`, que tira el save concurrente. |
+| `retried_save_does_not_override_newer` | Un `ShowSave` no entra porque `try_send` devuelve `TrySendError::Full` (la UI lo ve como `EngineError::Busy`). El reintento manda el estado más nuevo, no el que falló. Si el de `version` igual o más vieja que la ya aceptada igual llega después, es `StoreError::Superseded` y no pisa el archivo. En disco queda el de la versión más nueva. |
 
 ## 5. Escritura atómica (I4)
 
@@ -195,7 +201,7 @@ Procedimiento que el test exige:
 
 1. Escribir el contenido completo a un temporal **en el mismo directorio** que el destino (`Canto.show.tmp-<id>`, no `%TEMP%` ni `/tmp` si el show está en otro volumen).
 2. `sync` del temporal.
-3. Reemplazar con `rename` en el mismo volumen. En Windows: `ReplaceFileW` o `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`. Ante `EACCES`, `EPERM` o violación de uso compartido hay reintentos con tope y backoff: 8 intentos, espera inicial 20 ms, se duplica cada vez y se capa en 500 ms. No hay loop infinito.
+3. Reemplazar en el mismo volumen. En Windows, si el destino existe: `ReplaceFileW`. Si no existe: `MoveFileExW` con `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`. En el resto, `rename` en el mismo directorio. Si `ReplaceFileW` devuelve `ERROR_UNABLE_TO_MOVE_REPLACEMENT` (1176) o `ERROR_UNABLE_TO_MOVE_REPLACEMENT_2` (1177) —antivirus u OneDrive—, entra en el mismo tope de reintentos. En 1176 el destino sigue intacto. Agotado el reintento de `ReplaceFileW`, se cae a `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`. Si ese también falla, el temporal se deja (no se adopta como `.show`) y el error es `StoreError::SharingViolation`. Ante `EACCES`, `EPERM` o violación de uso compartido: 8 intentos, espera inicial 20 ms, se duplica cada vez y se capa en 500 ms. No hay un noveno intento ni un loop. Ese error no es `EngineError::Busy` ni `TrySendError::Full`.
 4. Borrar el temporal si el reemplazo terminó. Si el proceso muere antes del reemplazo, el destino anterior sigue intacto. El temporal no se adopta como `.show`. Al abrir la carpeta de datos se borran los `*.tmp-*` con mtime de más de 30 minutos. Uno más nuevo se deja: puede ser un save en curso. Después de varios cortes de luz no se acumulan para siempre.
 
 Tests, en Linux (CI) y en Windows (CI):
@@ -207,10 +213,11 @@ Tests, en Linux (CI) y en Windows (CI):
 | `rename_replaces_whole_file` | El destino nuevo pasa `semantic_eq` con lo que se quiso guardar. No hay ventana en la que un lector vea un JSON cortado: el lector o ve el archivo viejo completo o el nuevo completo. En Windows el lector del loop abre con `OpenOptionsExt::share_mode(FILE_SHARE_READ \| FILE_SHARE_WRITE \| FILE_SHARE_DELETE)`. Sin `FILE_SHARE_DELETE`, `std::fs::File::open` no comparte el delete y `MoveFileExW` / `ReplaceFileW` fallan siempre por uso compartido: ese fallo es del test, no del motor. |
 | `same_directory_temp` | El temporal está en el mismo directorio que el destino. Un mock de «otro volumen» no se usa como carpeta de temporales. |
 | `windows_retry_on_eperm` | En Windows, el primer `MoveFileExW` devuelve acceso denegado y un reintento posterior, dentro del tope y con el backoff de arriba, reemplaza. El test simula el primer fallo. Sin el reintento, el PR no pasa. |
-| `windows_sharing_violation_gives_up` | Otro proceso tiene el destino abierto **sin** `FILE_SHARE_DELETE` (FreeShow viejo, OneDrive, Dropbox). Después de los 8 intentos el save devuelve un error tipado (`StoreError::SharingViolation`, o el nombre que el PR fije). El archivo anterior sigue entero. No hay un noveno intento ni un loop. |
+| `windows_replacefile_1176_1177_falls_back` | El test simula `ReplaceFileW` devolviendo 1176 y, en otra pasada, 1177. Los dos entran al tope de 8 intentos (20 ms, se duplica, tope 500 ms). En 1176 el destino sigue intacto mientras reintenta. Agotado `ReplaceFileW`, se usa `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`. Si ese replace sale bien, el destino es el contenido nuevo. Si también falla, el temporal no se adopta como `.show` y el error es `StoreError::SharingViolation`. |
+| `windows_sharing_violation_gives_up` | Otro proceso tiene el destino abierto **sin** `FILE_SHARE_DELETE` (FreeShow viejo, OneDrive, Dropbox). Después de los 8 intentos el save devuelve `StoreError::SharingViolation`. El archivo anterior sigue entero. No hay un noveno intento ni un loop. No es `EngineError::Busy`, ni `TrySendError::Full`, ni `StoreError::Busy`. |
 | `orphan_tmp_cleanup` | Un `*.tmp-*` de hace más de 30 minutos se borra al abrir la carpeta. Uno más nuevo no se borra y tampoco se carga como `.show`. |
 | `projects_media_settings_same_protocol` | El mismo crash-before-rename para `projects.json`, `media.json` y `settings.json`. |
-| `external_change_not_silent` (M3) | Con el show abierto, otro proceso escribe el archivo (mtime o hash distinto). El `Save` del motor no lo pisa. Devuelve un error tipado (`StoreError::Conflict` o el nombre que el PR fije). El watcher de carpeta puede esperar a la Etapa 2; la detección en el momento de guardar no. |
+| `external_change_not_silent` (M3) | Con el show abierto, otro proceso escribe el archivo (hash o mtime distinto de la base). El `ShowSave` no lo pisa y devuelve `StoreError::Conflict`. Un replace propio no dispara este error: la base se actualiza, y eso es `consecutive_saves_no_self_conflict`. El watcher de carpeta puede esperar a la Etapa 2; la detección en el momento de guardar no. |
 
 `read_show` público busca por id (M2 de la revisión del PR #1). El nombre de archivo sale de `show.name` y cambia con un rename. NTFS no distingue `A.show` de `a.show`: las dos entradas son una colisión, error tipado, sin reescritura y sin quedarse con una en silencio. `Canción.show` en NFC y el mismo nombre en NFD son **dos archivos distintos** en NTFS y pueden ser dos shows distintos. No se pliegan al mismo id. Se tratan como la misma clase de colisión (error tipado). La comparación NFC + case fold de §6 sigue valiendo solo para «¿es el mismo medio?», no para el nombre del `.show`.
 
@@ -257,7 +264,7 @@ Tests de `ih-media`, los dos lados:
 
 | Test | FFmpeg en el PATH o en `userData/bin` | Qué afirma |
 | --- | --- | --- |
-| `media_open_without_ffmpeg` | no | `MediaOpen` devuelve un error tipado (`MediaError::FfmpegMissing`). El actor sigue. Un `Advance` posterior responde. No hay panic ni intento de descargar dentro del test (la descarga queda detrás de un comando explícito, como hoy `downloadFfmpeg`). |
+| `media_open_without_ffmpeg` | no | `MediaOpen` devuelve un error tipado (`MediaError::FfmpegMissing`). El actor sigue. Un `ProjectAdvance` posterior responde. No hay panic ni intento de descargar dentro del test (la descarga queda detrás de un comando explícito, como hoy `downloadFfmpeg`). |
 | `media_open_with_ffmpeg` | sí, binario LGPL o GPL, no un build `--enable-nonfree` | Abre un MP4 H.264 + AAC 1080p30 de pocos segundos, path con `ñ` y, en Windows, un path de más de 260 caracteres. El primer frame BGRA llega. El frame va al slot de `ih-media`, no a un `Event`. |
 | `ffmpeg_crash_is_isolated` | sí, y el test mata el proceso hijo | El motor marca el medio en error y sigue aceptando comandos. |
 | `missing_file` | sí | Path que no existe: error tipado, slot vacío, actor vivo. |
@@ -395,9 +402,13 @@ No pasa, en cualquier PR contra `rust-migration`:
 - Se activa `arbitrary_precision` en un crate de producto, o el test de regresión de flatten deja de fallar en `ih-serde-regression`.
 - Un `Snapshot` o un show completo viaja por `broadcast`.
 - Una secuencia de `proptest` del actor salta o repite versión.
-- `try_send` con la cola llena bloquea el hilo que llama.
+- `try_send` con la cola llena bloquea el hilo que llama, o la UI no ve ese `TrySendError::Full` como `EngineError::Busy`.
 - Un crash a mitad de escritura deja un `.show`, `projects.json`, `media.json` o `settings.json` truncado, o el temporal se escribe en otro volumen.
-- Dos `Save` del mismo path terminan con el contenido del primero porque la escritura lenta pisó a la nueva.
+- Dos `ShowSave` de la misma ruta corren a la vez, uno con `version` igual o más vieja que la ya aceptada no recibe `StoreError::Superseded`, o el archivo final no es el de la versión más nueva.
+- Tres `ShowSave` seguidos del mismo show devuelven `StoreError::Conflict`. Un cambio externo real no devuelve `StoreError::Conflict`.
+- Un `ShowSave` que no entró (`TrySendError::Full`) se reintenta con el estado viejo, o uno de `version` igual o más vieja pisa en disco un save más nuevo.
+- Un `ShowRename` con un `ShowSave` pendiente vuelve a crear el archivo con el nombre viejo.
+- El archivo bloqueado en Windows se reporta como `EngineError::Busy`, `TrySendError::Full` o `StoreError::Busy`, en vez de `StoreError::SharingViolation`. `ReplaceFileW` ante 1176 o 1177 no cae a `MoveFileExW` dentro del tope, o el temporal se adopta como `.show`.
 - El replace de Windows se prueba con un lector abierto sin `FILE_SHARE_DELETE`, o los reintentos no tienen tope.
 - Un parser prioritario hace panic con el corpus de fuzz.
 - La app hace panic si falta la DLL de NDI o de DeckLink, o si falta `ffmpeg` en el test `media_open_without_ffmpeg`.
@@ -446,7 +457,7 @@ Además de los que ya lista ARCHITECTURE §17:
 | Biblioteca grande | `loadShows` lee de a tandas | Bench de Etapa 3, no un golden commiteado |
 | Zip-slip en backups | `yauzl` hoy, crate `zip` después | un path `..` en el zip no escribe fuera del destino |
 | Corte de luz a mitad de save | `writeFile` de Electron no es replace atómico en todos los casos | §5 |
-| OneDrive / Dropbox con el archivo abierto | `EPERM` en `safeStoreSet` | reintento de §5 y conflicto M3 |
+| OneDrive / Dropbox con el archivo abierto | `EPERM` en `safeStoreSet`; `ReplaceFileW` puede devolver 1176 o 1177 | reintento de §5, fallback a `MoveFileExW` y, si no alcanza, `StoreError::SharingViolation`. Un contenido escrito por otro proceso es `StoreError::Conflict` (M3) |
 | Dos `.show` que solo cambian mayúsculas, o el mismo nombre en NFC y en NFD | En NTFS la mayúscula es el mismo archivo; NFC y NFD son dos archivos. Los dos casos son colisión con error tipado, no un merge al mismo id | §5 |
 
 ## 16. Qué valida QA en cada etapa
@@ -457,9 +468,9 @@ PRs de ARCHITECTURE §15. QA exige:
 
 - CI de §13 verde en los dos OS, con la allowlist de §11.
 - Fixtures de show y de biblioteca en `crates/ih-model/tests/fixtures/`.
-- `semantic_eq`, `float_roundtrip`, flatten, y el paquete `ih-serde-regression`.
+- `semantic_eq`, `float_roundtrip`, flatten, `extra_keeps_order_after_remove` y el paquete `ih-serde-regression`.
 - `ih-store` abre la carpeta y no modifica el hash. Path con `ñ` y path largo en Windows y en Ubuntu.
-- Escritura atómica de §5 para `.show`, projects, media y settings, incluido el crash y el caso Windows.
+- Escritura atómica de §5 para `.show`, projects, media y settings, incluido el crash, `StoreError::SharingViolation` y el fallback de `ReplaceFileW` ante 1176 y 1177.
 - Cero `unsafe`. El build de Electron sigue igual.
 
 No se mide RAM ni arranque como condición de merge.
@@ -471,7 +482,7 @@ No se mide RAM ni arranque como condición de merge.
 - `ih-bible` sobre `bible-mini.fsb`.
 - Importadores en orden: txt, ChordPro, OpenLP SQLite, ProPresenter protobuf, EasyWorship SQLite. Arnés diferencial y fuzz corto.
 - `ih-cli` sin ventana.
-- Conflicto por cambio externo al guardar (M3). El watcher puede no estar.
+- Cola FIFO por ruta: `saves_same_path_are_ordered`, `consecutive_saves_no_self_conflict` (tres `ShowSave`, cero `Conflict`), `retried_save_does_not_override_newer` y `rename_with_pending_save_no_resurrect`. Conflicto por cambio externo al guardar (M3). El watcher puede no estar.
 
 ### Etapa 3 — render y salida
 
@@ -505,7 +516,7 @@ No se mide RAM ni arranque como condición de merge.
 Checklist. Cada ítem es pasa o no pasa, con el comando o el paso manual.
 
 - [ ] Abre la carpeta de datos de FreeShow (`Shows/`, `Bibles/`, `Config/`, userData) sin borrar ni reescribir ids al leer.
-- [ ] Round-trip de `.show`, `.fsb`, `projects.json`, `settings.json`, `media.json` con `semantic_eq`, claves desconocidas vivas, enteros `u64`/`i64` exactos (sin `.0`) y `f64` con `float_roundtrip`. Dos saves del mismo archivo no se pisan al revés.
+- [ ] Round-trip de `.show`, `.fsb`, `projects.json`, `settings.json`, `media.json` con `semantic_eq`, claves desconocidas vivas, enteros `u64`/`i64` exactos (sin `.0`) y `f64` con `float_roundtrip`. Tres `ShowSave` seguidos del mismo show, cero `StoreError::Conflict`. Un `ShowSave` con `version` igual o más vieja que la ya aceptada recibe `StoreError::Superseded`. Un reintento tras `TrySendError::Full` no pisa un save más nuevo.
 - [ ] Escritura atómica: matar el proceso a mitad de un save deja el archivo anterior entero, en Windows y en Linux.
 - [ ] Undo y redo de un renombre y de un edit de texto.
 - [ ] Importa txt, ChordPro, OpenLP SQLite, ProPresenter protobuf y EasyWorship SQLite. El diferencial contra el TS está verde.
@@ -516,7 +527,7 @@ Checklist. Cada ítem es pasa o no pasa, con el comando o el paso manual.
 - [ ] Sin DLL de NDI y sin DLL de DeckLink la app arranca y la feature queda inactiva.
 - [ ] Sin `ffmpeg` el medio falla con error tipado y el show sigue. Con `ffmpeg` LGPL/GPL hay frame en el slot, no en el actor.
 - [ ] Remote y stage reciben hechos chicos. El snapshot de uno no inunda al otro.
-- [ ] Cambio externo de un `.show` abierto no se pisa al guardar.
+- [ ] Cambio externo de un `.show` abierto no se pisa al guardar (`StoreError::Conflict`). Tres `ShowSave` seguidos propios no son `Conflict`. Un `ShowRename` con un save pendiente no recrea el archivo viejo: el pendiente se reencamina a la ruta nueva o queda `StoreError::Superseded`.
 - [ ] `cargo deny` verde con la allowlist de §11. Cero `unsafe` fuera de `*-sys`.
 - [ ] Arranque en frío de la UI principal menor a 1,5 s, medido como §12, en la máquina de referencia que fije el PR de release.
 - [ ] RAM en el escenario de referencia (biblioteca chica, una salida, sin video 4K) menor a 300 MB PSS o el equivalente de working set que ese PR defina por escrito, al lado de una corrida nueva de Electron con el mismo escenario.
