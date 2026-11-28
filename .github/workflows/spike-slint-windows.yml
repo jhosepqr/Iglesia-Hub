@@ -11,32 +11,86 @@ on:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: spikes/ui-slint
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Commit del action. El toolchain que instala es el input de abajo.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: 1.100.1
           components: rustfmt, clippy
+      - name: rustc 1.100.1
+        shell: pwsh
+        run: |
+          $version = (rustc --version | Out-String).Trim()
+          Write-Host $version
+          if ($version -notmatch '^rustc 1\.100\.1\b') { exit 1 }
       - name: fmt
         run: cargo fmt --all --check
-      - name: clippy
-        run: cargo clippy --all-targets -- -D warnings
-      - name: test
-        run: cargo test --all-targets
-      - name: build
-        run: cargo build --release
+      - name: clippy software
+        run: cargo clippy --all-targets --no-default-features --features software -- -D warnings
+      - name: clippy gpu
+        run: cargo clippy --all-targets --no-default-features --features gpu -- -D warnings
+      - name: test software
+        run: cargo test --no-default-features --features software
+      - name: test gpu
+        run: cargo test --no-default-features --features gpu
+      - name: build software
+        run: cargo build --release --no-default-features --features software
+      - name: apartar software
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/ih-slint-spike.exe dist/iglesia-hub-slint-software.exe
+      - name: build gpu
+        run: cargo build --release --no-default-features --features gpu
+      - name: apartar gpu
+        shell: pwsh
+        run: Copy-Item target/release/ih-slint-spike.exe dist/iglesia-hub-slint-gpu.exe
       - name: self-test
         shell: pwsh
         run: |
-          $exe = "target/release/ih-slint-spike.exe"
-          $sw = [Diagnostics.Stopwatch]::StartNew()
-          & $exe --self-test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $sw.Stop()
-          $bytes = (Get-Item $exe).Length
-          Write-Host "self-test ms: $($sw.ElapsedMilliseconds)"
-          Write-Host "exe bytes: $bytes"
+          foreach ($exe in @("dist/iglesia-hub-slint-software.exe", "dist/iglesia-hub-slint-gpu.exe")) {
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            & $exe --self-test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $sw.Stop()
+            $bytes = (Get-Item $exe).Length
+            Write-Host "$exe self-test ms: $($sw.ElapsedMilliseconds) bytes: $bytes"
+          }
+      - name: gpu fail
+        shell: pwsh
+        run: |
+          $env:IH_SPIKE_GPU_FAIL = "1"
+          $env:IH_SPIKE_NO_DIALOG = "1"
+          foreach ($exe in @("dist/iglesia-hub-slint-software.exe", "dist/iglesia-hub-slint-gpu.exe")) {
+            $log = & $exe 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            Write-Host "$exe exit: $code"
+            Write-Host $log
+            if ($code -eq 0) { exit 1 }
+            if ($log -notmatch "No se pudo abrir la GPU") { exit 1 }
+            if ($log -notmatch "código de salida es 1") { exit 1 }
+          }
+      - name: empaquetar
+        shell: pwsh
+        run: |
+          if (Test-Path iglesia-hub-slint-software.zip) { Remove-Item iglesia-hub-slint-software.zip }
+          if (Test-Path iglesia-hub-slint-gpu.zip) { Remove-Item iglesia-hub-slint-gpu.zip }
+          Compress-Archive -Path dist/iglesia-hub-slint-software.exe -DestinationPath iglesia-hub-slint-software.zip
+          Compress-Archive -Path dist/iglesia-hub-slint-gpu.exe -DestinationPath iglesia-hub-slint-gpu.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iglesia-hub-slint-software
+          path: spikes/ui-slint/iglesia-hub-slint-software.zip
+          retention-days: 90
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iglesia-hub-slint-gpu
+          path: spikes/ui-slint/iglesia-hub-slint-gpu.zip
+          retention-days: 90
+          if-no-files-found: error

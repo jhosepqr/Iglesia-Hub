@@ -1,15 +1,19 @@
 [package]
 name = "ih-slint-spike"
 version = "0.0.0"
-edition = "2021"
+edition = "2024"
 license = "GPL-3.0-only"
 publish = false
 description = "Ventana mínima de Slint para comparar el build de Windows. No es la UI de producto."
+
+[features]
+default = ["software"]
+software = ["slint/renderer-software"]
+gpu = ["slint/renderer-femtovg"]
 
 [dependencies]
 slint = { version = "1.19.1", default-features = false, features = [
     "compat-1-2",
     "std",
     "backend-winit",
-    "renderer-software",
 ] }

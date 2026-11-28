@@ -77,7 +77,7 @@ pub fn versions_after_snapshot(snapshot: u64, buffered: &[u64]) -> Result<Vec<u6
 
 #[cfg(test)]
 mod tests {
-    use super::{versions_after_snapshot, Gate, VersionGate};
+    use super::{Gate, VersionGate, versions_after_snapshot};
 
     #[test]
     fn snapshot_then_contiguous_events() {

@@ -7,7 +7,7 @@ mod policy;
 
 pub use gate::{Gate, VersionGate};
 pub use mock::spawn_mock;
-pub use policy::{queue_notice, CommandClass, QueueNotice};
+pub use policy::{CommandClass, QueueNotice, queue_notice};
 
 use std::sync::Arc;
 
@@ -407,7 +407,7 @@ async fn wait_snapshot(events: &mut EngineEvents) -> Result<Snapshot, String> {
             other => {
                 return Err(format!(
                     "inesperado mientras llegaba el snapshot: {other:?}"
-                ))
+                ));
             }
         }
     }

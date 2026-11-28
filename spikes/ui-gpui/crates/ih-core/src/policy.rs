@@ -39,7 +39,7 @@ pub fn queue_notice(result: &Result<(), SendFail>, class: CommandClass) -> Queue
 
 #[cfg(test)]
 mod tests {
-    use super::{queue_notice, CommandClass, QueueNotice};
+    use super::{CommandClass, QueueNotice, queue_notice};
     use crate::SendFail;
 
     #[test]

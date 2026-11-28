@@ -17,10 +17,17 @@ jobs:
         working-directory: spikes/ui-gpui
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Commit del action. El toolchain que instala es el input de abajo.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: 1.100.1
           components: rustfmt, clippy
+      - name: rustc 1.100.1
+        shell: pwsh
+        run: |
+          $version = (rustc --version | Out-String).Trim()
+          Write-Host $version
+          if ($version -notmatch '^rustc 1\.100\.1\b') { exit 1 }
       - name: lock pins
         shell: pwsh
         run: |
@@ -52,3 +59,28 @@ jobs:
           $bytes = (Get-Item $exe).Length
           Write-Host "self-test ms: $($sw.ElapsedMilliseconds)"
           Write-Host "exe bytes: $bytes"
+      - name: gpu fail
+        shell: pwsh
+        run: |
+          $env:IH_SPIKE_GPU_FAIL = "1"
+          $env:IH_SPIKE_NO_DIALOG = "1"
+          $log = & "target/release/ih-app.exe" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $log
+          Write-Host "gpu-fail exit: $code"
+          if ($code -eq 0) { exit 1 }
+          if ($log -notmatch "No se pudo abrir la GPU") { exit 1 }
+          if ($log -notmatch "código de salida es 1") { exit 1 }
+      - name: empaquetar
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/ih-app.exe dist/iglesia-hub-gpui.exe
+          if (Test-Path iglesia-hub-gpui.zip) { Remove-Item iglesia-hub-gpui.zip }
+          Compress-Archive -Path dist/iglesia-hub-gpui.exe -DestinationPath iglesia-hub-gpui.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iglesia-hub-gpui
+          path: spikes/ui-gpui/iglesia-hub-gpui.zip
+          retention-days: 90
+          if-no-files-found: error

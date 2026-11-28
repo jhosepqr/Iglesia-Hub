@@ -4,13 +4,13 @@
 use std::collections::HashMap;
 
 use gpui::{
-    div, prelude::*, px, rgb, size, App, Application, Bounds, Context, MouseButton, SharedString,
-    TitlebarOptions, Window, WindowBounds, WindowOptions,
+    App, Application, Bounds, Context, MouseButton, SharedString, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use ih_core::{
-    queue_notice, spawn_mock, AudioChannel, Bus, BusView, CommandClass, EngineHandle, Event, Frame,
-    FrameSlots, Gate, Incoming, Meter, MeterSlot, QueueNotice, SendFail, Snapshot, SourceCard,
-    SourceKind, VersionGate,
+    AudioChannel, Bus, BusView, CommandClass, EngineHandle, Event, Frame, FrameSlots, Gate,
+    Incoming, Meter, MeterSlot, QueueNotice, SendFail, Snapshot, SourceCard, SourceKind,
+    VersionGate, queue_notice, spawn_mock,
 };
 use ih_model::{Output, OutputKind};
 
@@ -22,6 +22,11 @@ const MUTED: u32 = 0xa8aeb8;
 const PREVIEW: u32 = 0xd4a24c;
 const PROGRAM: u32 = 0xc4453c;
 const LINE: u32 = 0x3a3f4a;
+#[cfg(windows)]
+const RENDERER: &str = "D3D11";
+#[cfg(not(windows))]
+const RENDERER: &str = "Vulkan (blade)";
+
 const BUSY: &str = "Motor ocupado. No se aplicó. Tocá de nuevo.";
 const SYNC: &str = "sincronizando";
 const RECONNECT: &str = "Reconectando…";
@@ -62,7 +67,9 @@ pub fn run() {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some(SharedString::from("Iglesia Hub — consola")),
+                    title: Some(SharedString::from(format!(
+                        "Iglesia Hub — GPUI · {RENDERER}"
+                    ))),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -80,19 +87,21 @@ impl Console {
         let frames = engine.frames().clone();
         let meters = engine.meters();
         let incoming = events.incoming;
-        cx.spawn(async move |this, cx| loop {
-            let message = match incoming.recv().await {
-                Ok(message) => message,
-                Err(_) => break,
-            };
-            if this
-                .update(cx, |console, cx| {
-                    console.ingest(message);
-                    cx.notify();
-                })
-                .is_err()
-            {
-                break;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let message = match incoming.recv().await {
+                    Ok(message) => message,
+                    Err(_) => break,
+                };
+                if this
+                    .update(cx, |console, cx| {
+                        console.ingest(message);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
             }
         })
         .detach();
@@ -318,10 +327,10 @@ impl Console {
         }
         let result = self.engine.gain(id.clone(), value);
         if result.is_ok() {
-            if let Some(pending) = self.pending_gains.get_mut(&id) {
-                if (pending.value - value).abs() <= 0.01 {
-                    pending.queued = true;
-                }
+            if let Some(pending) = self.pending_gains.get_mut(&id)
+                && (pending.value - value).abs() <= 0.01
+            {
+                pending.queued = true;
             }
             return;
         }
@@ -342,10 +351,10 @@ impl Console {
         }
         let result = self.engine.mute(id.clone(), value);
         if result.is_ok() {
-            if let Some(pending) = self.pending_mutes.get_mut(&id) {
-                if pending.value == value {
-                    pending.queued = true;
-                }
+            if let Some(pending) = self.pending_mutes.get_mut(&id)
+                && pending.value == value
+            {
+                pending.queued = true;
             }
             return;
         }
@@ -461,7 +470,8 @@ impl Render for Console {
         let meters = self.meters.load_full();
         let preview_view = self.preview.clone();
         let program_view = self.program.clone();
-        let top = self.top_bar();
+        let top = self.top_bar(window, cx);
+        let probe = self.probe_bar(window);
         let banner = self.banner_bar();
         let preview = self.monitor("PREVIEW", PREVIEW, &preview_view, &preview_frame, cx);
         let program = self.monitor("PROGRAMA", PROGRAM, &program_view, &program_frame, cx);
@@ -475,6 +485,7 @@ impl Render for Console {
             .text_color(rgb(TEXT))
             .text_base()
             .child(top)
+            .child(probe)
             .child(banner)
             .child(
                 div()
@@ -492,11 +503,16 @@ impl Render for Console {
 }
 
 impl Console {
-    fn top_bar(&self) -> gpui::AnyElement {
+    fn top_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let project = if self.project_name.is_empty() {
             "sin proyecto".to_string()
         } else {
             self.project_name.clone()
+        };
+        let fullscreen_label = if window.is_fullscreen() {
+            "Salir de pantalla completa"
+        } else {
+            "Pantalla completa"
         };
         div()
             .flex()
@@ -505,6 +521,7 @@ impl Console {
             .justify_between()
             .px(px(16.))
             .h(px(56.))
+            .gap(px(12.))
             .bg(rgb(PANEL))
             .border_b_1()
             .border_color(rgb(LINE))
@@ -516,6 +533,51 @@ impl Console {
             )
             .child(div().text_color(rgb(MUTED)).child(project))
             .child(div().text_color(rgb(MUTED)).child(self.output_line()))
+            .child(
+                div()
+                    .id("fullscreen")
+                    .min_h(px(44.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .bg(rgb(CARD))
+                    .child(fullscreen_label)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, window, cx| {
+                            window.toggle_fullscreen();
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn probe_bar(&self, window: &Window) -> gpui::AnyElement {
+        let scale = window.scale_factor();
+        let logical = window.viewport_size();
+        let logical_w = f32::from(logical.width);
+        let logical_h = f32::from(logical.height);
+        let physical_w = logical_w * scale;
+        let physical_h = logical_h * scale;
+        let dpi = scale * 96.0;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .px(px(16.))
+            .py(px(8.))
+            .w_full()
+            .bg(rgb(PANEL))
+            .text_color(rgb(TEXT))
+            .text_lg()
+            .child("Toolkit: GPUI")
+            .child(format!("Renderer: {RENDERER}"))
+            .child(format!("Escala: {scale:.2}    DPI: {dpi:.0}"))
+            .child(format!("Lógicos: {logical_w:.0} × {logical_h:.0} px"))
+            .child(format!("Físicos: {physical_w:.0} × {physical_h:.0} px"))
             .into_any_element()
     }
 

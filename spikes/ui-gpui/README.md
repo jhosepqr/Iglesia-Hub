@@ -6,14 +6,16 @@ La ventana muestra el layout de la consola (preview, programa, tarjetas y audio)
 
 ## Cómo correrlo
 
-Desde esta carpeta, con Rust `1.100.1` (lo fija `rust-toolchain.toml`, no el canal `stable`):
+Desde esta carpeta, con rustc 1.100.1 y edition 2024 (lo fija `rust-toolchain.toml`):
 
 ```bash
 cargo run -p ih-app
 cargo run -p ih-app -- --self-test
 ```
 
-`--self-test` no abre ventana. Sirve en CI, donde no hay un monitor confiable.
+Sin flags abre la ventana. Ahí se leen el toolkit, el renderer, la escala, el DPI y el tamaño en px lógicos y físicos. El botón «Pantalla completa» entra y sale. `--self-test` no abre ventana. Sirve en CI, donde no hay un monitor confiable.
+
+Si Direct3D no abre, el proceso muestra un cuadro y sale con código 1. No deja un panic. El workflow lo verifica con `IH_SPIKE_GPU_FAIL=1` y `IH_SPIKE_NO_DIALOG=1`, que usan el mismo aviso sin mostrar el cuadro. El zip `iglesia-hub-gpui` es el exe de release, retención 90 días.
 
 GPUI está fijado al tag `gpui-v0.2.2`, commit `69e2130295c2649963eb639fc70b4f2ee8ea1624`. En Linux y FreeBSD el crate prende `font-kit`, `wayland` y `x11`. En Windows prende `font-kit` y `windows-manifest`, y deja afuera `wayland` y `x11`: esas features arrastran crates de Unix y no hacen falta para el backend de Windows.
 
