@@ -10,7 +10,9 @@ Estas decisiones quedan tomadas para las etapas siguientes. No se reabren en un 
 
 ### 1.1 Workspace, toolchain y CI
 
-- Rust stable, edition 2021, workspace en `/crates` (raíz del repo). No va en `engine/` ni en la raíz: el repo sigue siendo una app Electron, y `cargo` no debe mezclarse con `npm test`. Electron, Vite y `tsc` no leen `/crates`.
+- Toolchain fijado. `rust-toolchain.toml` lleva `channel = "1.100.1"` y los components `rustfmt` y `clippy`. MSRV = 1.100.1. Edition 2024: GPUI pide rustc >= 1.90 y edition 2024. Workspace en `/crates` (raíz del repo). No va en `engine/` ni en la raíz: el repo sigue siendo una app Electron, y `cargo` no debe mezclarse con `npm test`. Electron, Vite y `tsc` no leen `/crates`.
+- `Cargo.lock` se commitea. Subir rustc es un PR propio, `rust/x-toolchain-bump`, con `clippy -D warnings` verde. No se sube de paso en otro PR.
+- `libc` y `mio` van con pin exacto en el `Cargo.toml` del workspace, y el comentario de al lado dice el motivo: son los que exige el `rev` fijado de GPUI. El spike ya usa GPUI `69e2130`, `libc` 0.2.189 y `mio` 1.2.4. Esos dos pins solo se mueven en el mismo cambio que mueve el pin de GPUI.
 - Este PR (Etapa 0) es solo documentación. **El primer PR de la Etapa 1, `rust/1-workspace-ci`, trae el workflow de CI.** Hasta entonces no hay `Cargo.toml` ni `.github/workflows` nuevos.
 - CI en GitHub Actions, matrices `windows-latest` y `ubuntu-latest`, en cada PR contra `rust-migration`:
   - `cargo fmt --all -- --check`
@@ -80,7 +82,7 @@ Reglas de los tipos que se escriben de vuelta a disco:
 
 Con `arbitrary_precision`, un número que el parser no entrega como `u64`/`i64`/`f64` exacto se pasa a `deserialize_any` como un mapa de un solo campo, clave `$serde_json::private::Number` (`ParserNumber::String` → `visit_map` en `de.rs` de serde_json; `Number::deserialize_any` cae al mismo mapa). El buffer interno de serde —el que usan `#[serde(flatten)]` hacia un mapa de números y los enums `untagged`— le muestra ese mapa al deserializador tipado, y el campo falla con `invalid type: map, expected …`.
 
-Verificado el 2026-11-28 con serde 1.0.229 y serde_json 1.0.154 (rustc 1.83, prueba local, no está en el repo):
+Verificado el 2026-11-28 con serde 1.0.229 y serde_json 1.0.154 (prueba local, no está en el repo). El toolchain del proyecto es 1.100.1:
 
 | Entrada | `arbitrary_precision` | `float_roundtrip` |
 | --- | --- | --- |
@@ -126,6 +128,8 @@ API mínima (firmas de referencia, no código de este PR):
 ```rust
 pub enum Command {
     RequestSnapshot { reply: oneshot::Sender<Snapshot> },
+    ShowSave { version: u64, reply: oneshot::Sender<Result<(), StoreError>> },
+    ShowRename { id: ShowId, new_name: String, reply: oneshot::Sender<Result<(), StoreError>> },
     OpenShow { id: ShowId, reply: oneshot::Sender<Result<ShowFile, EngineError>> },
     // el resto de las respuestas puntuales llevan su oneshot; ver §5 y §15
 }
@@ -499,7 +503,7 @@ Otras dependencias de `package.json` que no son el motor de archivos (`firebase`
 crates/
   Cargo.toml                 workspace, members, resolver 2
   deny.toml                  lo crea rust/1-workspace-ci
-  rust-toolchain.toml        channel stable
+  rust-toolchain.toml        channel = "1.100.1", rustfmt, clippy
   ih-model/
   ih-store/
   ih-core/
@@ -567,7 +571,9 @@ El archivo en disco se llama `(name || id) + ".show"` (`save.ts`). El nombre cam
 ```rust
 pub fn spawn(root: DataRoot) -> EngineHandle;
 // EngineHandle::subscribe(&self) -> broadcast::Receiver<Event>
-// EngineHandle::try_send(Command) -> Result<(), TrySendError<Command>>
+// EngineHandle::try_send(Command) -> Result<(), EngineError>
+// TrySendError::Full del mpsc se ve en la UI como EngineError::Busy.
+// StoreError::SharingViolation es el archivo bloqueado. No es Busy.
 // Command::RequestSnapshot { reply: oneshot::Sender<Snapshot> }
 // Command::OpenShow { id, reply: oneshot::Sender<Result<ShowFile, EngineError>> }
 ```
@@ -606,11 +612,11 @@ ih-cli snapshot
 
 Un task de tokio dueño de `EngineState` (librería cargada, proyecto abierto, undo, salidas lógicas). Nadie más tiene `&mut EngineState`. No se clona el estado para “irle a mirar un campo” desde la UI.
 
-- Comandos: `mpsc` con capacidad acotada (p. ej. 256). Desde la UI siempre `try_send`. El hilo de GPUI (o Slint) no es un contexto de tokio: `send().await` no tiene runtime ahí y, si se lo empuja a uno, el frame espera la cola. `blocking_send` congela ese hilo y, llamado desde un runtime, puede panic. Cola llena: la UI muestra “motor ocupado” o junta el gesto (un fader se queda con el último valor) y reintenta en un frame posterior. El frame no espera.
-- El último `Save` que entró para una ruta se escribe. Eso corrige el `isSaving` de `save.ts`, que descartaba el save concurrente. Uno más viejo, todavía en la cola de esa ruta, se descarta antes de escribir (§12). Si `try_send` devolvió `Full`, el save no entró: lo reintenta la UI, sin bloquear. No se cambia la espera del `mpsc` por una espera del `oneshot`: la UI también mira `try_recv` en un frame posterior.
+- Comandos: `mpsc` con capacidad acotada (p. ej. 256). Desde la UI siempre `try_send`. El hilo de GPUI (o Slint) no es un contexto de tokio: `send().await` no tiene runtime ahí y, si se lo empuja a uno, el frame espera la cola. `blocking_send` congela ese hilo y, llamado desde un runtime, puede panic. Cola llena: `try_send` devuelve `TrySendError::Full` y la UI lo ve como `EngineError::Busy` («motor ocupado»), o junta el gesto (un fader se queda con el último valor) y reintenta en un frame posterior. El frame no espera. `EngineError::Busy` no es `StoreError::SharingViolation`: ese nombre es solo el archivo bloqueado (§12).
+- El último `ShowSave` de una ruta se escribe si su `version` es la más nueva. Eso corrige el `isSaving` de `save.ts`, que descartaba el save concurrente. Uno más viejo, todavía en la cola, se descarta antes de escribir (§12). Si `try_send` devolvió `TrySendError::Full`, el `ShowSave` no entró. La UI tiene a lo sumo un pendiente por show y el reintento manda el estado más nuevo, no el que falló. No se cambia la espera del `mpsc` por una espera del `oneshot`: la UI también mira `try_recv` en un frame posterior.
 - Eventos: `broadcast` con capacidad acotada (p. ej. 64). Hechos chicos del documento, cada uno con la versión que ese hecho incrementó (§1.4). Ni pixels, ni snapshot, ni la respuesta de un comando.
-- I/O de disco: el actor **no** hace `.await` de un `spawn_blocking` dentro del loop. Un save a `Z:\` no puede dejar `Advance` esperando el disco. El loop sigue; el worker avisa con un mensaje (`SaveFinished { id, result }`) cuando termina. El `oneshot` del comando se completa en ese mensaje. El actor no hace `std::fs` en el task async.
-- Saves: **escrituras serializadas por ruta, gana el último comando.** El orden es el de llegada al actor. Cada ruta es una cola FIFO con un solo writer. El save pendiente más nuevo reemplaza a los encolados que todavía no empezaron; esos reciben `Superseded`. El que ya está escribiendo termina, y después arranca ese pendiente. El `Save` congela los bytes al aceptarse el comando. El hash y el mtime base se actualizan después de cada replace propio, así que tres saves seguidos no devuelven `Conflict` (§12, `consecutive_saves_no_self_conflict`).
+- I/O de disco: el actor **no** hace `.await` de un `spawn_blocking` dentro del loop. Un save a `Z:\` no puede dejar `ProjectAdvance` esperando el disco. El loop sigue; el worker avisa con un mensaje (`ShowSaveFinished { id, result }`) cuando termina. El `oneshot` del comando se completa en ese mensaje. El actor no hace `std::fs` en el task async.
+- `ShowSave`: **escrituras serializadas por ruta, gana el último comando.** Gana la versión más nueva; si dos traen la misma `version`, se queda la ya aceptada (la que llegó primero) y la otra es `Superseded`. Cada ruta es una cola FIFO con un solo writer. El pendiente de `version` mayor reemplaza a los encolados que todavía no empezaron; esos reciben `Superseded`. El que ya está escribiendo termina, y después arranca ese pendiente. Cada `ShowSave` lleva la `version` del documento y los bytes de ese momento. El hash y el mtime base se actualizan después de cada replace propio, así que tres saves seguidos no devuelven `Conflict` (§12, `consecutive_saves_no_self_conflict`). Un reintento no pisa uno más nuevo (`retried_save_does_not_override_newer`). `ShowRename` usa la misma cola (§12).
 - Undo/redo: pila dentro del actor (`History` de hoy). Un comando `Undo` emite exactamente un evento, con la versión nueva.
 
 ### Qué no corre en el actor
@@ -762,22 +768,26 @@ La misma clave detecta `A.show`/`a.show` y el par NFC/NFD. El resultado es el mi
 
 Vale para `.show`, `projects.json`, `media.json`, `settings.json` y `settings_synced.json`. Hoy `writeFile` (`files.ts`) es `fs.writeFileSync` sobre el destino: un corte lo deja a medias. `safeStoreSet` solo reintenta `EPERM` tres veces sobre electron-store.
 
-**Escrituras serializadas por ruta, gana el último comando.** El orden es el de llegada al actor. Cada ruta es una cola FIFO con un solo writer. Otra ruta sigue en paralelo.
+**Escrituras serializadas por ruta, gana el último comando.** Gana la versión más nueva. Empate de `version`: se queda la ya aceptada, la que llegó primero; la que llega después con la misma `version` es `Superseded`. Cada ruta es una cola FIFO con un solo writer. Otra ruta sigue en paralelo. `ShowSave` y `ShowRename` del mismo show entran en esa cola.
 
-- Al aceptar el `Save`, el actor copia los bytes de ese momento y los encola en esa ruta. El writer escribe esos bytes. No vuelve a leer el show cuando arranca.
-- Coalescencia: el save pendiente más nuevo reemplaza a los encolados que todavía no empezaron. Cada uno de esos recibe `StoreError::Superseded` y no crea temporal. El que ya está en el writer termina su replace. Después arranca el pendiente, que es el último comando que llegó al actor.
+- Al aceptar el `ShowSave`, el comando ya trae la `version` del documento y los bytes de ese momento. El writer escribe esos bytes. No rearma el archivo cuando arranca.
+- Por ruta, el actor descarta todo `ShowSave` con `version` menor o igual a la última aceptada para esa ruta. El oneshot de ese comando es `StoreError::Superseded`. No crea temporal.
+- Coalescencia de los que todavía no empezaron: el pendiente de `version` mayor reemplaza a los encolados. Cada reemplazado recibe `Superseded`. El que ya está en el writer termina su replace. Después arranca el pendiente.
+- La UI guarda a lo sumo un `ShowSave` pendiente por show. Si `try_send` devolvió `TrySendError::Full` (`EngineError::Busy` para la UI), el reintento manda el estado más nuevo, no el que no entró.
+- `ShowRename` pasa por la misma cola. Un `ShowSave` pendiente con el nombre viejo se reencamina a la ruta nueva o se descarta con `Superseded`. No vuelve a crear el archivo viejo. Test `rename_with_pending_save_no_resurrect`.
 - El chequeo de hash/mtime y el replace corren dentro de esa cola, de a un save por vez.
-- Después de cada replace propio que salió bien, el hash y el mtime base de esa ruta pasan a ser los de los bytes recién escritos. El próximo save propio compara contra esa base, no contra la de la lectura original. Un segundo guardado seguido no ve su propia escritura como cambio externo.
-- Test `consecutive_saves_no_self_conflict`: tres `Save` seguidos del mismo show, cero `StoreError::Conflict`.
-- Test `saves_same_path_are_ordered`: dos `Save` del mismo `.show`. El archivo final es el contenido del segundo comando, el último que llegó al actor.
-- Test `save_snapshots_state_at_request`: entre la aceptación y el arranque del writer el show cambia. El archivo tiene el snapshot del comando, no esa mutación.
+- Después de cada replace propio que salió bien, el hash y el mtime base de esa ruta pasan a ser los de los bytes recién escritos. El próximo `ShowSave` propio compara contra esa base, no contra la de la lectura original. Un segundo guardado seguido no ve su propia escritura como cambio externo.
+- Test `consecutive_saves_no_self_conflict`: tres `ShowSave` seguidos del mismo show, cero `StoreError::Conflict`.
+- Test `retried_save_does_not_override_newer`: un `ShowSave` que no entró (`TrySendError::Full`) se reintenta con el estado más nuevo. El de `version` vieja, si llega después, es `Superseded` y no pisa el archivo.
+- Test `saves_same_path_are_ordered`: dos `ShowSave` del mismo `.show`, misma regla de versión. El archivo final es el de la versión más nueva.
+- Test `save_snapshots_state_at_request`: los bytes son los del `ShowSave` aceptado. Una mutación posterior del show no entra en ese archivo.
 
 Procedimiento de cada escritura que sí llega a disco:
 
 1. Temporal en el **mismo directorio** que el destino (`Canto.show.tmp-<id>`). No `%TEMP%` ni `/tmp` si el show está en otro volumen: el rename dejaría de ser atómico (`EXDEV`).
 2. `sync_all` del temporal antes del replace.
 3. En Windows, si el destino existe: `ReplaceFileW`. Si no existe: `MoveFileExW` con `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`. En el resto, `rename` en el mismo directorio. Si `ReplaceFileW` devuelve `ERROR_UNABLE_TO_MOVE_REPLACEMENT` (1176) o `ERROR_UNABLE_TO_MOVE_REPLACEMENT_2` (1177) —antivirus u OneDrive—, entra en el mismo tope de reintentos del punto 5. En 1176 el destino sigue intacto. Agotado el reintento de `ReplaceFileW`, se cae a `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`. Si ese también falla, el temporal se deja (no se adopta como `.show`) y el error es `StoreError::SharingViolation`.
-4. Los lectores de `ih-store` abren con `std::os::windows::fs::OpenOptionsExt::share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)`. El test `rename_replaces_whole_file` abre el lector del loop con el mismo flag. Sin `FILE_SHARE_DELETE`, `MoveFileExW` / `ReplaceFileW` fallan por violación de uso compartido. En Rust 1.83 el default de `OpenOptions::new` ya trae esos tres flags; se fijan igual, a mano, para que un helper que arme las opciones de cero no los pierda.
+4. Los lectores de `ih-store` abren con `std::os::windows::fs::OpenOptionsExt::share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)`. El test `rename_replaces_whole_file` abre el lector del loop con el mismo flag. Sin `FILE_SHARE_DELETE`, `MoveFileExW` / `ReplaceFileW` fallan por violación de uso compartido. El default de `OpenOptions::new` ya trae esos tres flags; se fijan igual, a mano, para que un helper que arme las opciones de cero no los pierda. `StoreError::SharingViolation` es ese archivo bloqueado. No es `EngineError::Busy` ni `TrySendError::Full`.
 5. Un lector externo abierto **sin** `FILE_SHARE_DELETE` (FreeShow viejo, antivirus, OneDrive, Dropbox) hace fallar el replace. Reintentos con tope y backoff: 8 intentos, espera inicial 20 ms, se duplica cada vez y se capa en 500 ms. No hay un noveno intento ni un loop. Después de los 8, `StoreError::SharingViolation`. El archivo anterior sigue entero.
 6. `EACCES` y `EPERM` usan el mismo tope y el mismo backoff.
 7. Si el proceso muere antes del replace, el destino anterior sigue intacto. El temporal no se adopta como `.show`. Al abrir la carpeta se borran los `*.tmp-*` con mtime de más de 30 minutos. Uno más nuevo se deja: puede ser un save en curso.
@@ -834,7 +844,7 @@ La definición de “terminado” del plan no cambia. Acá se parten solo las Et
 
 | PR | Entrega | Aceptación |
 | --- | --- | --- |
-| `rust/1-workspace-ci` | `/crates` con el workspace vacío (un `ih-model` que compila y un test trivial), `rust-toolchain.toml` stable, `deny.toml` con la allowlist de §1.2, workflow de GitHub Actions. **Este es el PR que enciende CI.** | `fmt`, `clippy -D warnings`, `test` y `cargo deny check` verdes en `windows-latest` y `ubuntu-latest`. El build de Electron no se toca. Cero `unsafe`. |
+| `rust/1-workspace-ci` | `/crates` con el workspace vacío (un `ih-model` que compila y un test trivial), `rust-toolchain.toml` con `channel = "1.100.1"` y components `rustfmt` y `clippy`, `Cargo.lock` commiteado, `deny.toml` con la allowlist de §1.2, workflow de GitHub Actions. **Este es el PR que enciende CI.** MSRV = 1.100.1, edition 2024. | `fmt`, `clippy -D warnings`, `test` y `cargo deny check` verdes en `windows-latest` y `ubuntu-latest` con rustc 1.100.1. El build de Electron no se toca. Cero `unsafe`. |
 | `rust/1-model-show` | `Show`, `Slide`, `Item`, `Line`, `Layout`, `SlideData`, `Media` y el sobre `[id, show]`. Parseo de §11. `semantic_eq`. `crates/ih-serde-regression` con `arbitrary_precision` apagada en el crate de producto. | Golden de §16. Además: `timestamps` y `chords[].pos` como `u64` sin `.0`; `9007199254740993` (2^53+1) exacto en un campo `u64` y en `extra`; `semantic_eq` de ese `u64` contra el `f64` del mismo literal es verdadero (los dos se convierten a `f64`); `1.5` o `-1` en un `u64` es `ParseError` de todo el documento; el paquete de regresión falla con `invalid type: map` si la feature prohibida está prendida. |
 | `rust/1-model-library` | `Bible`, `Project`, `Output` (el dato, no la ventana), `Stage`, settings y overlays/templates como tipos. | Un golden por tipo, mismo criterio semántico. Un `.fsb` objeto suelto se lee; un `.show` objeto suelto no. |
 | `rust/1-store-read` | `ih-store` abre una carpeta copiada con la forma de §3.1 y lista shows, proyectos y biblias. Paths con `camino`/`dunce`. Lectura por id. En Windows cada lectura usa `FILE_SHARE_READ \| FILE_SHARE_WRITE \| FILE_SHARE_DELETE`. | El test corre en Windows y en Ubuntu. Incluye un path con `ñ` y uno largo. No modifica ningún archivo del fixture (hash del directorio igual al salir). No reescribe ids duplicados. `A.show`/`a.show` y el par NFC/NFD de `Canción.show` devuelven `StoreError::NameCollision` con los dos paths. |
@@ -844,8 +854,8 @@ La definición de “terminado” del plan no cambia. Acá se parten solo las Et
 
 | PR | Entrega | Aceptación |
 | --- | --- | --- |
-| `rust/2-core-actor` | Actor, `Command`, `Event` versionado, `RequestSnapshot { reply }` por oneshot, `subscribe()` antes del snapshot, manejo de `Lagged`. Estado todavía chico. | Un receptor lento recibe `Lagged`, pide snapshot por oneshot y queda con la versión del actor; el otro suscriptor no ve ese snapshot. Suscribir primero y pedir snapshot después no pierde el hecho del medio. Un incremento de versión emite un solo evento; el `watch` del slide no sube la versión. `try_send` con la cola llena vuelve enseguida, sin bloquear el hilo. |
-| `rust/2-core-shows` | Abrir, editar en memoria, undo/redo, guardar `.show`, projects, media y settings con la cola FIFO de §12. | **Escrituras serializadas por ruta, gana el último comando** (orden de llegada al actor). Un writer por ruta. El pendiente más nuevo reemplaza a los encolados no iniciados (`Superseded`). `consecutive_saves_no_self_conflict`: tres saves seguidos, cero `Conflict`, porque el hash y el mtime base se actualizan tras cada replace propio. `external_change_not_silent` sigue. `ReplaceFileW` ante 1176/1177 reintenta y cae a `MoveFileExW`; si falla, el temporal se queda. Sin `FILE_SHARE_DELETE`, 8 intentos y `StoreError::SharingViolation`. |
+| `rust/2-core-actor` | Actor, `Command`, `Event` versionado, `RequestSnapshot { reply }` por oneshot, `subscribe()` antes del snapshot, manejo de `Lagged`. Estado todavía chico. | Un receptor lento recibe `Lagged`, pide snapshot por oneshot y queda con la versión del actor; el otro suscriptor no ve ese snapshot. Suscribir primero y pedir snapshot después no pierde el hecho del medio. Un incremento de versión emite un solo evento; el `watch` del slide no sube la versión. `try_send` con la cola llena devuelve `TrySendError::Full` enseguida, sin bloquear el hilo. La UI lo ve como `EngineError::Busy`. No es `StoreError::SharingViolation`. |
+| `rust/2-core-shows` | Abrir, editar en memoria, undo/redo, `ShowSave`, `ShowRename` y `ProjectAdvance`. Cola FIFO de §12. | **Escrituras serializadas por ruta, gana el último comando:** gana la versión más nueva; empate de `version`, se queda la ya aceptada. `retried_save_does_not_override_newer`: la UI reintenta el estado más nuevo y un `ShowSave` con `version` vieja es `Superseded`. `rename_with_pending_save_no_resurrect`: `ShowRename` usa la misma cola y no recrea el archivo viejo. `consecutive_saves_no_self_conflict`: tres `ShowSave` seguidos, cero `Conflict`. `external_change_not_silent` sigue. Sin `FILE_SHARE_DELETE`, 8 intentos y `StoreError::SharingViolation` (archivo bloqueado, no `EngineError::Busy`). |
 | `rust/2-core-projects` | Cargar `projects.json`, elegir ítem, avanzar y retroceder slide según el layout activo. | `ih-cli` aún no; un test de librería recorre un proyecto de tres shows y uno de tipo `video` (el id es un path, no se abre el archivo). |
 | `rust/2-bible` | `ih-bible`: referencia (libro, capítulo, verso) y búsqueda simple sobre un `.fsb`. | Golden de biblia chica. Un libro ausente es error tipado. |
 | `rust/2-import-text` | txt y ChordPro → `ShowFile`, sin escribir disco salvo que el test lo pida en un temp. | Comparar el `Show` con el que producen `txt.ts` y `chordpro.ts` sobre los mismos fixtures (golden). Acordes en `pos` UTF-16. |
@@ -897,7 +907,7 @@ Carpeta “real” para `rust/1-store-read`: un directorio fixture con `Shows/`,
 
 ## 17. Riesgos y lo que todavía hay que escalar
 
-Cerrado en §1 y no se vuelve a preguntar: allowlist de licencias, NDI/DeckLink por `libloading`, criterio semántico del JSON (`float_roundtrip`, entero `u64` exacto también por encima de 2^53, `semantic_eq` entre entero y `f64` convierte los dos a `f64`), actor único con snapshot y respuestas puntuales por oneshot, un incremento de versión = un evento, `try_send` desde la UI, escrituras serializadas por ruta (gana el último comando, orden de llegada al actor), replace atómico con `FILE_SHARE_DELETE` en los lectores propios, colisión tipada de `A.show`/`a.show` y de NFC/NFD sin fundir ids, frames fuera del actor, CI en el primer PR de la Etapa 1, motor independiente de la UI.
+Cerrado en §1 y no se vuelve a preguntar: allowlist de licencias, NDI/DeckLink por `libloading`, criterio semántico del JSON (`float_roundtrip`, entero `u64` exacto también por encima de 2^53, `semantic_eq` entre entero y `f64` convierte los dos a `f64`), toolchain rustc 1.100.1 (MSRV y edition 2024), actor único con snapshot y respuestas puntuales por oneshot, un incremento de versión = un evento, `try_send` desde la UI (`TrySendError::Full` se ve como `EngineError::Busy`, aparte de `StoreError::SharingViolation`), escrituras serializadas por ruta (gana la versión más nueva; empate por orden de llegada), replace atómico con `FILE_SHARE_DELETE` en los lectores propios, colisión tipada de `A.show`/`a.show` y de NFC/NFD sin fundir ids, frames fuera del actor, CI en el primer PR de la Etapa 1, motor independiente de la UI.
 
 Sigue abierto, y lo decide el juez (o el prototipo que este documento nombra):
 
