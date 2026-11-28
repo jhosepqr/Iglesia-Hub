@@ -18,7 +18,10 @@ El plan maestro dice «byte-equivalente semántico». La definición operativa e
 
 - Objetos: mismas claves, comparación recursiva. El orden de las claves no decide el pasa/no pasa.
 - Arrays: mismo largo, mismo orden.
-- Números: igualdad de `f64`. `1` y `1.0` son el mismo valor. No se exige la misma grafía (`1.50` frente a `1.5`).
+- Números: se comparan por valor, no por la grafía (`1.50` y `1.5` no deciden el pasa/no pasa por las letras).
+  - Lo que FreeShow escribe como entero (`timestamps.created`, `chords[].pos`, un `9007199254740993` dentro de `extra`) se tipa `i64`/`u64`, o se deja como `serde_json::Value`. serde_json conserva ese entero **exacto**, también por encima de 2^53. No se redondea a `9007199254740992`.
+  - Un campo `f64` se compara como `f64`. `1` y `1.0` son el mismo valor. Si el campo está tipado `f64`, serde_json escribe `1700000000000.0`: por eso los enteros de FreeShow no se tipan `f64`.
+  - `semantic_eq` entre un `u64`/`i64` y un `f64` convierte los dos a `f64` y compara esos bits. Así un `u64` exacto `9007199254740993` y el `f64` que JavaScript habría producido de ese literal se consideran el mismo número en el cruce de tipos. El round-trip del campo `u64` sigue siendo el entero exacto, sin `.0`.
 - Strings: code points exactos. No se normaliza a NFC ni a NFD para decidir igualdad.
 - `null` y clave ausente no son iguales.
 - Round-trip de un archivo no editado: `semantic_eq(parse(original), parse(serialize(parse(original))))`.
@@ -30,7 +33,7 @@ El plan maestro dice «byte-equivalente semántico». La definición operativa e
 
 `ih-model` e `ih-store` dependen de `serde_json` con la feature **`float_roundtrip`**. No se activa `arbitrary_precision`.
 
-FreeShow escribe los números con `JSON.stringify` de JavaScript: todos son `f64`. Un timestamp `1700000000000`, un `chords[].pos` y un `1.5` ya son ese tipo. `float_roundtrip` los lee y los vuelve a escribir sin perder el patrón de bits del `f64`.
+FreeShow escribe los números con `JSON.stringify` de JavaScript. En el archivo se ven como JSON number. En Rust, el entero que cabe en `u64`/`i64` se queda en ese tipo (serde_json no lo baja a `f64` al leer un token entero). El `f64` de verdad (un `1.5`, un `0.1`) usa `float_roundtrip` para que el **parseo** no quede a 1 ULP del literal. La escritura de serde_json ya usa ryu y emite la grafía más corta que reproduce el valor exacto: `float_roundtrip` no está para «arreglar la grafía». Sacarla porque «igual escribe bien» deja el parseo corrido.
 
 `arbitrary_precision` no se usa porque, con `#[serde(flatten)]`, serde mete los campos hermanos en un buffer interno y cada número llega como un mapa privado, no como número. El deserializado de los structs que el doc aplana (`Show`, `Slide`, `Item`, `Layout`, `SlideData`, `Media`, `Project`, `Bible` y los JSON de stores) falla con `invalid type: map, expected u64` (o `f64`, o `i64`). El test de regresión de abajo deja esa falla escrita para que nadie vuelva a prender la feature.
 
@@ -45,9 +48,10 @@ Reglas de tipos, iguales a §1.3 salvo el feature de números:
 
 | Test | Qué afirma |
 | --- | --- |
-| `f64_roundtrip_timestamps_and_pos` | Un `.show` con `timestamps.created`, `timestamps.modified`, `chords[].pos` y un decimal (`1.5`) se reescribe y cada número, reparseado, es el mismo `f64`. El texto numérico de un entero exacto no gana un `.0`. |
-| `f64_roundtrip_float_bits` | Un valor que no es un decimal corto en decimal (`0.1`) sobrevive el round-trip de bits con `float_roundtrip`. Sin esa feature, serde_json puede emitir otra grafía y el bit pattern deja de coincidir. |
-| `js_f64_limit_is_not_preserved` | `big = 9007199254740993` (2^53+1), el de [golden-examples/serde/roundtrip-input.json](./golden-examples/serde/roundtrip-input.json), no se guarda como entero exacto. El valor esperado es el `f64` que produce JavaScript (`9007199254740992`). Documenta que igualar a FreeShow es igualar el `f64`, no recuperar precisión que JS ya perdió. |
+| `f64_roundtrip_timestamps_and_pos` | `timestamps.created`, `timestamps.modified` y `chords[].pos` son `u64` (un campo que puede ser negativo, `i64`). El round-trip los reescribe como entero JSON, sin `.0`. Un decimal del mismo archivo que sí es `f64` (`1.5` en otro campo) vuelve como el mismo `f64`. |
+| `u64_rejects_fraction_and_negative` | Un archivo con `1.5` o `-1` en un campo `u64` es `ParseError` de **todo** el documento. No se trunca a `1` ni se convierte en `0`. El archivo en disco no se toca. |
+| `f64_roundtrip_float_bits` | `0.1` (y otro literal que no es un entero) se parsea al `f64` exacto del token y se reescribe al mismo bit pattern. Sin `float_roundtrip` el parseo puede quedar a 1 ULP aunque ryu, al serializar, ya elija la grafía más corta del valor que haya quedado. El test compara bits del `f64` parseado contra el valor correcto del literal, no «que la grafía se vea linda». |
+| `u64_above_mantissa_stays_exact` | `big = 9007199254740993` (2^53+1), el de [golden-examples/serde/roundtrip-input.json](./golden-examples/serde/roundtrip-input.json), en un campo `u64` y dentro de `extra` (`Value`) sigue siendo `9007199254740993`. No es `9007199254740992`. `semantic_eq` de ese `u64` contra el `f64` del mismo literal (el redondeo de JavaScript) es verdadero, porque el cruce de tipos convierte los dos a `f64`. |
 | `flatten_plus_arbitrary_precision_fails` | Test de regresión, en un paquete aparte (ver abajo). Deserializar un struct con un campo numérico tipado y `#[serde(flatten)] extra` **con** `serde_json/arbitrary_precision` devuelve error, y el mensaje contiene `invalid type: map`. El mismo JSON, contra el `ih-model` de producto (solo `float_roundtrip`), deserializa. |
 | `unknown_field_roundtrip` | `futureField` en el show, en el slide y en el item (fixture `show-unknown.show` de §16) vuelve a salir con el mismo valor. |
 | `missing_key_is_not_invented` | `show-missing.show` (sin `meta` y sin `quickAccess`) no gana esas claves al reescribir. |
@@ -108,7 +112,7 @@ Workspace en `/crates`. CI bloqueante, desde `rust/1-workspace-ci`: `cargo fmt -
 | --- | --- |
 | `ih-model` | Unitarios de parseo §11, `semantic_eq`, flatten, `float_roundtrip`, `proptest` de round-trip sobre shows chicos generados, sin `unsafe`. |
 | `ih-serde-regression` | Un solo test: flatten + `arbitrary_precision` falla como dice B1. |
-| `ih-store` | Integración con temp dir: lectura de la carpeta, hash intacto, paths `camino`/`dunce`, escritura atómica (§5), NFD y mayúsculas (M2). |
+| `ih-store` | Integración con temp dir: lectura de la carpeta, hash intacto, paths `camino`/`dunce`, escritura atómica (§5), colisión de mayúsculas y de NFC/NFD en el nombre del `.show`. |
 | `ih-core` | Actor: `oneshot`, `Lagged`, invariante de versión, `try_send`, undo/redo, `proptest` de secuencias. |
 | `ih-cli` | `open` / `next` / `snapshot` sin ventana. Exit code 0 con dos slides; distinto de 0 si el archivo está truncado en modo estricto. |
 | `ih-import` | Un test por formato de la tabla, en el orden del plan. Fuzz de esos parsers. Arnés diferencial contra el TS. |
@@ -148,9 +152,16 @@ Tests:
 | `open_show_reply_is_oneshot` | `OpenShow` no publica el documento en el broadcast. El otro suscriptor solo ve, como mucho, un hecho chico (`ShowOpened { id, version }`) si el diseño emite ese hecho. El cuerpo del show está en el `oneshot`. |
 | `broadcast_has_no_frame_bytes` | El enum `Event` no tiene variante con `Vec<u8>`, `Bytes` ni un show entero. Un test de compilación o una aserción sobre el tamaño serializado de cada variante de hecho (un tope, por ejemplo 4 KiB) traba un PNG embebido. |
 | `lagged_resync_uses_oneshot` | Se llena el broadcast (capacidad chica, por ejemplo 64) hasta `RecvError::Lagged(n)`. El cliente loguea el `n`, tira su estado derivado, manda `RequestSnapshot` y aplica el `Snapshot` del `oneshot` (versión actual, no la perdida). Los hechos con `version <= snapshot.version` se ignoran. Un segundo `Lagged` antes de aplicar repite el pedido. Un solo snapshot en vuelo por cliente. |
-| `frames_do_not_lag_the_document` | Un productor pisa un `arc_swap::ArcSwap<Frame>` (o el generation de una textura) miles de veces. En paralelo, un `Command` de ping responde por `oneshot` en un tiempo acotado (el test usa un tope holgado, por ejemplo 50 ms en CI, sin carga de GPU). El broadcast no incrementa su contador de `Lagged` por esos frames. |
+| `frames_do_not_lag_the_document` | Un productor pisa un `arc_swap::ArcSwap<Frame>` (o el generation de una textura) N veces (N grande, por ejemplo 10_000). El broadcast no suma `Lagged` por esos frames. Un `Command` de ping responde por `oneshot` antes de que terminen esos N frames. El tope de tiempo es un respaldo holgado de 500 ms, no la aserción principal: en `windows-latest` hay pausas de cientos de ms y un tope de 50 ms falla de casualidad. |
 
-El actor no espera adentro del loop el `JoinHandle` de un `spawn_blocking` (I3, segunda parte). El resultado del disco vuelve como mensaje interno. Test: un save cuya escritura bloquea 200 ms no impide que un `Advance` encolado después del inicio del save se aplique antes de que el save termine. El slide en vivo cambia; el archivo aparece cuando el mensaje de disco vuelve.
+El actor no espera adentro del loop el `JoinHandle` de un `spawn_blocking` (I3 de la revisión del PR #1). El resultado del disco vuelve como mensaje interno. Test `advance_during_slow_save`: un save cuya escritura bloquea 200 ms no impide que un `Advance` encolado después del inicio del save se aplique antes de que el save termine. El slide en vivo cambia; el archivo aparece cuando el mensaje de disco vuelve.
+
+Ese diseño abre otro hueco. Dos `Save` del mismo show, cada uno en su `spawn_blocking`, pueden terminar al revés: el segundo escribe primero y el primero pisa el archivo con contenido viejo. El motor serializa las escrituras **por ruta** (una cola o un lock por path). El último comando gana. Un resultado cuya generación es anterior a la última escritura aceptada para esa ruta se descarta y no toca el archivo.
+
+| Test | Qué afirma |
+| --- | --- |
+| `saves_same_path_are_ordered` | Dos `Save` del mismo `.show`. La escritura del primero tarda más (el test la frena) y termina después de la del segundo. El archivo final es el contenido del **segundo** comando. El primero no lo pisa al completar. |
+| `save_snapshots_state_at_request` | El `Save` serializa el estado del momento en que se aceptó el comando, no el que hay cuando arranca el hilo de disco. Entre la aceptación y el `spawn_blocking` el test muta el show. El archivo tiene el snapshot del comando, no esa mutación posterior. |
 
 ### 4.2 Un incremento de versión, un evento (I2)
 
@@ -184,8 +195,8 @@ Procedimiento que el test exige:
 
 1. Escribir el contenido completo a un temporal **en el mismo directorio** que el destino (`Canto.show.tmp-<id>`, no `%TEMP%` ni `/tmp` si el show está en otro volumen).
 2. `sync` del temporal.
-3. Reemplazar con `rename` en el mismo volumen. En Windows: `ReplaceFileW` o `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`, con reintentos ante `EACCES` / `EPERM` (antivirus, OneDrive, Dropbox).
-4. Borrar el temporal si el reemplazo terminó. Si el proceso muere antes del reemplazo, el destino anterior sigue intacto y el temporal puede quedar: el próximo arranque no lo adopta como `.show`.
+3. Reemplazar con `rename` en el mismo volumen. En Windows: `ReplaceFileW` o `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`. Ante `EACCES`, `EPERM` o violación de uso compartido hay reintentos con tope y backoff: 8 intentos, espera inicial 20 ms, se duplica cada vez y se capa en 500 ms. No hay loop infinito.
+4. Borrar el temporal si el reemplazo terminó. Si el proceso muere antes del reemplazo, el destino anterior sigue intacto. El temporal no se adopta como `.show`. Al abrir la carpeta de datos se borran los `*.tmp-*` con mtime de más de 30 minutos. Uno más nuevo se deja: puede ser un save en curso. Después de varios cortes de luz no se acumulan para siempre.
 
 Tests, en Linux (CI) y en Windows (CI):
 
@@ -193,13 +204,15 @@ Tests, en Linux (CI) y en Windows (CI):
 | --- | --- |
 | `crash_before_rename_keeps_previous` | Se mata el escritor después de crear el temporal y antes del rename (el test usa un hook `failpoint` o cierra el file y no llama a rename). El `.show` anterior parsea igual. El temporal no entra en `load`. |
 | `crash_during_temp_write` | El temporal queda a media escritura. El destino no se tocó. `parse` del destino es el show viejo. No aparece un `.show` truncado. |
-| `rename_replaces_whole_file` | El destino nuevo pasa `semantic_eq` con lo que se quiso guardar. No hay ventana en la que un lector vea un JSON cortado: el lector o ve el archivo viejo completo o el nuevo completo. En Windows se comprueba con un lector en loop durante el replace. |
+| `rename_replaces_whole_file` | El destino nuevo pasa `semantic_eq` con lo que se quiso guardar. No hay ventana en la que un lector vea un JSON cortado: el lector o ve el archivo viejo completo o el nuevo completo. En Windows el lector del loop abre con `OpenOptionsExt::share_mode(FILE_SHARE_READ \| FILE_SHARE_WRITE \| FILE_SHARE_DELETE)`. Sin `FILE_SHARE_DELETE`, `std::fs::File::open` no comparte el delete y `MoveFileExW` / `ReplaceFileW` fallan siempre por uso compartido: ese fallo es del test, no del motor. |
 | `same_directory_temp` | El temporal está en el mismo directorio que el destino. Un mock de «otro volumen» no se usa como carpeta de temporales. |
-| `windows_retry_on_eperm` | En Windows, el primer `MoveFileExW` devuelve acceso denegado y un reintento posterior reemplaza. El test puede simular el primer fallo. Sin el reintento, el PR no pasa. |
+| `windows_retry_on_eperm` | En Windows, el primer `MoveFileExW` devuelve acceso denegado y un reintento posterior, dentro del tope y con el backoff de arriba, reemplaza. El test simula el primer fallo. Sin el reintento, el PR no pasa. |
+| `windows_sharing_violation_gives_up` | Otro proceso tiene el destino abierto **sin** `FILE_SHARE_DELETE` (FreeShow viejo, OneDrive, Dropbox). Después de los 8 intentos el save devuelve un error tipado (`StoreError::SharingViolation`, o el nombre que el PR fije). El archivo anterior sigue entero. No hay un noveno intento ni un loop. |
+| `orphan_tmp_cleanup` | Un `*.tmp-*` de hace más de 30 minutos se borra al abrir la carpeta. Uno más nuevo no se borra y tampoco se carga como `.show`. |
 | `projects_media_settings_same_protocol` | El mismo crash-before-rename para `projects.json`, `media.json` y `settings.json`. |
 | `external_change_not_silent` (M3) | Con el show abierto, otro proceso escribe el archivo (mtime o hash distinto). El `Save` del motor no lo pisa. Devuelve un error tipado (`StoreError::Conflict` o el nombre que el PR fije). El watcher de carpeta puede esperar a la Etapa 2; la detección en el momento de guardar no. |
 
-`read_show` público busca por id (M2). El nombre de archivo sale de `show.name`, cambia con un rename y NTFS no distingue `A.show` de `a.show`. El test de dos archivos que solo difieren en mayúsculas no pierde uno en silencio: error tipado, sin reescritura. Un nombre en NFD (típico de un sync desde macOS) y el mismo nombre en NFC resuelven al mismo id.
+`read_show` público busca por id (M2 de la revisión del PR #1). El nombre de archivo sale de `show.name` y cambia con un rename. NTFS no distingue `A.show` de `a.show`: las dos entradas son una colisión, error tipado, sin reescritura y sin quedarse con una en silencio. `Canción.show` en NFC y el mismo nombre en NFD son **dos archivos distintos** en NTFS y pueden ser dos shows distintos. No se pliegan al mismo id. Se tratan como la misma clase de colisión (error tipado). La comparación NFC + case fold de §6 sigue valiendo solo para «¿es el mismo medio?», no para el nombre del `.show`.
 
 ## 6. Rutas
 
@@ -210,7 +223,7 @@ Tests, en Linux (CI) y en Windows (CI):
 - UNC `\\servidor\recurso\...` y unidad `Z:\` conservados en el JSON. El round-trip no los pasa a slash ni a `\\?\`.
 - `~` no se expande.
 - `CON`, `PRN`, `AUX`, `NUL`, `COM1`, `LPT1`, y nombres que terminan en punto o espacio: `StoreError::InvalidFileName` al guardar. Al leer, un archivo que ya existe se abre.
-- `file://` se decodifica como `locateMediaFile`. La comparación de «¿es el mismo medio?» es NFC + case fold. Las letras del show no pasan por esa función.
+- `file://` se decodifica como `locateMediaFile`. La comparación de «¿es el mismo medio?» es NFC + case fold. Las letras del show no pasan por esa función. El nombre del archivo `.show` no usa ese pliegue: NFC y NFD son colisión, como dice §5.
 
 ## 7. Arnés diferencial (TS contra Rust)
 
@@ -381,6 +394,8 @@ No pasa, en cualquier PR contra `rust-migration`:
 - Una secuencia de `proptest` del actor salta o repite versión.
 - `try_send` con la cola llena bloquea el hilo que llama.
 - Un crash a mitad de escritura deja un `.show`, `projects.json`, `media.json` o `settings.json` truncado, o el temporal se escribe en otro volumen.
+- Dos `Save` del mismo path terminan con el contenido del primero porque la escritura lenta pisó a la nueva.
+- El replace de Windows se prueba con un lector abierto sin `FILE_SHARE_DELETE`, o los reintentos no tienen tope.
 - Un parser prioritario hace panic con el corpus de fuzz.
 - La app hace panic si falta la DLL de NDI o de DeckLink, o si falta `ffmpeg` en el test `media_open_without_ffmpeg`.
 - Rust borra un JSON ilegible, o reescribe ids duplicados al leer.
@@ -429,7 +444,7 @@ Además de los que ya lista ARCHITECTURE §17:
 | Zip-slip en backups | `yauzl` hoy, crate `zip` después | un path `..` en el zip no escribe fuera del destino |
 | Corte de luz a mitad de save | `writeFile` de Electron no es replace atómico en todos los casos | §5 |
 | OneDrive / Dropbox con el archivo abierto | `EPERM` en `safeStoreSet` | reintento de §5 y conflicto M3 |
-| Dos archivos que solo cambian mayúsculas, o NFD/NFC | `loadShows` en Linux los ve distintos; NTFS no | M2 |
+| Dos `.show` que solo cambian mayúsculas, o el mismo nombre en NFC y en NFD | En NTFS la mayúscula es el mismo archivo; NFC y NFD son dos archivos. Los dos casos son colisión con error tipado, no un merge al mismo id | §5 |
 
 ## 16. Qué valida QA en cada etapa
 
@@ -487,7 +502,7 @@ No se mide RAM ni arranque como condición de merge.
 Checklist. Cada ítem es pasa o no pasa, con el comando o el paso manual.
 
 - [ ] Abre la carpeta de datos de FreeShow (`Shows/`, `Bibles/`, `Config/`, userData) sin borrar ni reescribir ids al leer.
-- [ ] Round-trip de `.show`, `.fsb`, `projects.json`, `settings.json`, `media.json` con `semantic_eq`, claves desconocidas vivas, números `f64` idénticos.
+- [ ] Round-trip de `.show`, `.fsb`, `projects.json`, `settings.json`, `media.json` con `semantic_eq`, claves desconocidas vivas, enteros `u64`/`i64` exactos (sin `.0`) y `f64` con `float_roundtrip`. Dos saves del mismo archivo no se pisan al revés.
 - [ ] Escritura atómica: matar el proceso a mitad de un save deja el archivo anterior entero, en Windows y en Linux.
 - [ ] Undo y redo de un renombre y de un edit de texto.
 - [ ] Importa txt, ChordPro, OpenLP SQLite, ProPresenter protobuf y EasyWorship SQLite. El diferencial contra el TS está verde.

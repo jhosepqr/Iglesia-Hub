@@ -25,7 +25,7 @@ Origen y licencia:
 | `show/minimal.show` | Show FreeShow compacto, el formato de `JSON.stringify([id, show])` que escribe `saveShow`. Termina en la secuencia `}}]`. | Generado. |
 | `show/trailing-after-closer.show` | El mismo JSON más basura después de `}}]`. `parseJSON` corta en esa secuencia y vuelve a parsear. | Generado. |
 | `bible/zefania-rv1909-gn1.xml` | Zefania con **un** versículo de Reina-Valera 1909: «En el principio crió Dios los cielos y la tierra.» | Dominio público (RV1909). No usar RV1960, NVI, DHH ni otras versiones con copyright. |
-| `serde/roundtrip-input.json` | Objeto con orden de claves `b` luego `a`, un decimal y `big` = 2^53+1. Ese entero no entra en un `f64`: el test de `float_roundtrip` espera el redondeo de JavaScript, no el entero exacto. Sirve también para el test que documenta por qué `flatten` + `arbitrary_precision` falla. | Generado. |
+| `serde/roundtrip-input.json` | Objeto con orden de claves `b` luego `a`, un decimal y `big` = 2^53+1. En un campo `u64` o en `extra`, serde_json conserva ese entero exacto. `semantic_eq` contra un `f64` convierte los dos a `f64`. También alimenta el test de por qué `flatten` + `arbitrary_precision` falla. | Generado. |
 
 EasyWorship no tiene ejemplo acá: en este código entra como SQLite (`.db`), no como un XML chico. El `.mdb` que nombra el director no es el canal `easyworship` (eso es MediaShout). El fixture binario se genera en la Etapa 1.
 
