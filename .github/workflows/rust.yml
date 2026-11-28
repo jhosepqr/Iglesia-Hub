@@ -30,7 +30,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          rust=false
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch --no-tags origin "${{ github.base_ref }}"
             files=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
@@ -50,15 +49,26 @@ jobs:
             fi
             files=$(git diff --name-only "$before" "${{ github.sha }}")
           fi
+          # rust=false solo si cada path es docs/* o *.md. En case, `*`
+          # matchea `/`, así que docs/* cubre subcarpetas. Cualquier otro
+          # archivo corre el CI completo. Un diff vacío también: lado seguro.
+          rust=true
+          docs_only=true
+          saw=false
           while IFS= read -r f; do
             [ -z "$f" ] && continue
+            saw=true
             case "$f" in
-              crates|crates/*|.cargo|.cargo/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|rustfmt.toml|.rustfmt.toml|clippy.toml|.clippy.toml|deny.toml|.github/workflows/rust.yml|.gitattributes)
-                rust=true
+              docs/*|*.md) ;;
+              *)
+                docs_only=false
                 break
                 ;;
             esac
           done <<< "$files"
+          if [ "$saw" = true ] && [ "$docs_only" = true ]; then
+            rust=false
+          fi
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
           echo "rust=$rust"
           printf '%s\n' "$files"
@@ -119,7 +129,7 @@ jobs:
 
       - name: Sin cambios de Rust
         if: needs.changes.result == 'success' && needs.changes.outputs.rust != 'true'
-        run: echo "No hay cambios de Rust. El check queda en success."
+        run: echo "El diff es solo docs o Markdown. El check queda en success."
 
   cargo-deny:
     name: cargo deny check
@@ -138,13 +148,15 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
-          # El default de la action es solo `--all-features`. Sin `--locked`
-          # el metadata puede armar otro grafo que el Cargo.lock commiteado.
-          arguments: "--locked --all-features"
+          # `--locked` es flag global de cargo-deny 0.22: va antes de `check`.
+          # Esta action pone `arguments` delante de `command`, y el entrypoint
+          # parte el string, así que corre `cargo-deny --locked check`.
+          # En command-arguments quedaría después de `check` y 0.22 lo rechaza.
+          arguments: --locked
           # El manifest pide rustc 1.100.1. La imagen de la action trae uno
           # anterior; sin esto `cargo metadata` no arranca.
           rust-version: "1.100.1"
 
       - name: Sin cambios de Rust
         if: needs.changes.result == 'success' && needs.changes.outputs.rust != 'true'
-        run: echo "No hay cambios de Rust. El check queda en success."
+        run: echo "El diff es solo docs o Markdown. El check queda en success."

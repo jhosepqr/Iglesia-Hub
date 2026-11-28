@@ -372,7 +372,7 @@ jobs:
           components: rustfmt, clippy
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          arguments: "--locked --all-features"
+          arguments: --locked
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

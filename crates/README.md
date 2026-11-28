@@ -8,10 +8,10 @@ Desde la raíz, con el toolchain de `rust-toolchain.toml` (rustup lo elige solo)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo deny check
+cargo deny --locked check
 ```
 
-`cargo deny` es la 0.22.2 (la de CI). La config está en `deny.toml`, en la raíz.
+`cargo deny` es la 0.22.2 (la de CI). `--locked` es flag global y va antes de `check`, igual que en el workflow. La config está en `deny.toml`, en la raíz.
 
 Clippy pedantic está en `allow` en el workspace: es opcional. El gate de CI es `-D warnings`. Para ver pedantic en local, agregar `-W clippy::pedantic` al comando de clippy.
 
