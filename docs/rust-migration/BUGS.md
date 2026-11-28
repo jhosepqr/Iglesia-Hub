@@ -23,10 +23,14 @@ Mezclar los dos loops en el hilo principal no es una opción.
 
 `UI.md` §3.3 acumula los eventos que llegan antes del primer snapshot, y también los que llegan mientras el oneshot sigue abierto. Ese buffer tiene el tope de la capacidad del broadcast (el ejemplo de ARCHITECTURE es 64).
 
-Si el buffer se llena, se descarta y se trata como `RecvError::Lagged`: se tira el estado derivado y se pide otro snapshot. Un solo snapshot en vuelo. Sin el tope, un productor rápido de hechos chicos puede crecer el buffer sin límite mientras la UI espera el oneshot.
+Si el buffer se llena, se descarta y se trata como `RecvError::Lagged`: se tira el estado derivado y se pide otro snapshot. Un solo snapshot en vuelo. Sin el tope, un productor rápido de hechos chicos puede crecer el buffer sin límite mientras la UI espera el oneshot. El test es `pre_snapshot_buffer_is_bounded`. El spike todavía hace `buffered.push` sin tope.
 
 ## M4. `EngineError::Busy` no es el archivo bloqueado
 
-`EngineError::Busy` es la cola de comandos llena (`TrySendError::Full`). Lo muestra el banner «Motor ocupado. No se aplicó. Tocá de nuevo.» en un comando discreto.
+`EngineError::Busy` es la cola de comandos llena (`TrySendError::Full` adentro del handle; afuera solo `EngineError`). Lo muestra el banner «Motor ocupado. No se aplicó. Tocá de nuevo.» en un comando discreto.
 
-`StoreError::Busy` y `StoreError::SharingViolation` son el archivo tomado por otro proceso (ARCHITECTURE §12, `FILE_SHARE_DELETE` y el reintento del rename). La UI los muestra como «el archivo está en uso». No se reintentan como si la cola estuviera llena, y no se unifican con `EngineError::Busy` en un solo variant.
+`StoreError::Busy` y `StoreError::SharingViolation` son el archivo tomado por otro proceso (ARCHITECTURE §12, `FILE_SHARE_DELETE` y el reintento del rename). La UI los muestra como «El archivo está en uso.». No se reintentan como si la cola estuviera llena, y no se unifican con `EngineError::Busy` en un solo variant. `Conflict` y `Superseded` tienen sus propios textos en `UI.md` §3.5.
+
+## M5. Sin GPU, el spike de GPUI en Linux paniquea
+
+QA abrió `ih-app` en esta VM sin un ICD de Vulkan usable. La ventana no muestra un error: el proceso paniquea con `NoSupportedDeviceFound`. El error está en `blade-graphics` (`vulkan/init.rs` de la 0.7.1 que trajo el lock). El camino de Windows es Direct3D 11, así que no frena el checklist de esa PC. Sí queda escrito que el spike de Linux no degrada cuando no hay GPU: un producto tendría que mostrar el aviso y seguir, no abortar.

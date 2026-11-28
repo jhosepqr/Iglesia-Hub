@@ -125,51 +125,89 @@ El spike pinta letras de prueba escritas para el prototipo (un canto propio, una
 
 ### 3.1 Comandos
 
-La UI manda estos nombres, los de ARCHITECTURE §5 y §1.4. El resultado puntual vuelve en el `oneshot` que viaja dentro del comando. El hilo de la UI guarda el `Receiver` y en un cuadro posterior llama `try_recv`. No hace `.await` de ese oneshot y no tiene un `invoke()` que espere 15 s: «en este cuadro todavía no llegó».
+`EngineHandle::try_send` devuelve `Result<(), EngineError>`. Las únicas variantes son `Busy` (la cola no aceptó el comando) y `Closed` (el actor ya no escucha). `TrySendError` de tokio no sale del handle. El spike llama a lo mismo `SendFail`: es el nombre del mock, y un test de producto matchea `EngineError`.
 
-| Acción | Comando | Vuelve por oneshot |
+El resultado puntual vuelve en el `oneshot` que viaja dentro del comando. El hilo de la UI guarda el `Receiver` y en un cuadro posterior llama `try_recv`. No hace `.await` de ese oneshot. «En este cuadro todavía no llegó» reemplaza el timeout de 15 s de `requestToMain`. Si `try_send` no devuelve `Ok`, ese oneshot no nace.
+
+`try_send_full_is_busy_under_100ms`: capacidad 1, actor pausado, vuelve en menos de 100 ms, el botón sigue habilitado, el texto es exactamente «Motor ocupado. No se aplicó. Tocá de nuevo.». `try_send_closed_is_not_busy`: el canal cerrado no se reporta como `Busy`.
+
+#### La consola, con firma
+
+Esto es lo que QA puede assertar de la consola. `Take` y `Fade` siguen siendo pedido: no están en ARCHITECTURE §5 y no son API hasta que el PR del motor les ponga nombre.
+
+| Comando | Quién lo encola | Oneshot | Error |
+| --- | --- | --- | --- |
+| `RequestSnapshot { reply }` | hilo de UI, `try_send` | `Snapshot` | `Busy` o `Closed` en el `try_send`. Si no entró, el oneshot no nace |
+| `ProjectSelectItem { item_id, reply }` | hilo de UI | `Result<BusView, EngineError>` | id que no está en el proyecto: error del oneshot, ni `Busy` ni `Closed`. Carga la previa |
+| `ProjectAdvance { delta: i32, reply }` | hilo de UI | `Result<BusView, EngineError>` | `delta` es `1` o `-1`. Otro valor es error del oneshot y no se aplica |
+| `Take { reply }` | pedido, no está en §5 | `Result<(), EngineError>` | corte de la previa al programa. No es API todavía |
+| `Fade { duration_ms, reply }` | pedido, no está en §5 | `Result<(), EngineError>` | igual, con duración. No es API todavía |
+| `SetFader` | hilo de UI, coalesce. El nombre lo cierra el mismo PR que `coalesce_fader`. El spike dice `AudioGain` | sin oneshot | el hecho versionado confirma el valor. Con la cola llena queda el último pendiente |
+| `ShowSave { reply }` | el task del show, `send().await` | `Result<(), StoreError>`, se completa en `SaveFinished` | `Conflict`, `SharingViolation`, `Superseded`. Cada uno tiene su banner (§3.5) |
+
+`OpenShow { id, reply }` → `Result<ShowFile, EngineError>` es el nombre de producto para abrir. La tabla §5 de ARCHITECTURE dice `ShowOpen`: es el mismo comando. El test usa `OpenShow`.
+
+#### Quién más manda, y no es la consola
+
+Un comando tiene un solo emisor. Si la consola y `ih-output` mandaran el mismo, el test de unplug no sabría a quién mirar.
+
+| Comando | Emisor | Qué vuelve |
 | --- | --- | --- |
-| Engancharse | `RequestSnapshot { reply }` | `Snapshot` |
-| Abrir un show | `OpenShow { id, reply }` | `Result<ShowFile, EngineError>` |
-| Guardar | `ShowSave` | se completa cuando llega `SaveFinished`, no cuando el comando entra a la cola |
-| Renombrar, borrar, listar | `ShowRename`, `ShowDelete`, `LibraryList` | el recorte que corresponda, en el oneshot de ese comando |
-| Proyecto | `ProjectOpen`, `ProjectSelectItem`, `ProjectAdvance` | el ítem o el slide lógico |
-| Escritura | `BibleOpen`, `BibleQuery` | el pasaje |
-| Ajustes | `SettingsGet`, `SettingsSet` | el valor |
-| Salidas, sin píxeles | `OutputsApply`, `DisplayLayoutChanged`, `DisplaysChanged` | el estado lógico |
-| Medios, sin bytes de imagen | `MediaLocate`, `MediaThumb`, `MediaOpen`, `MediaStop` | id de slot o error, §5 |
-| Deshacer | `Undo`, `Redo` | el hecho va además por el broadcast, un evento |
+| `DisplaysChanged { displays }` | el backend de ventana (ARCHITECTURE §10) | la consola no lo manda. Se entera por `OutputDisplaced` |
+| `OutputPresented { output_id, generation }` | `ih-output` | sin píxeles |
+| `TriggerAction` | `ih-net` | la consola se entera por el hecho, si ese hecho sube la versión |
+| `MediaOpen` / `MediaStop` | el crate de medios (ARCHITECTURE §9, no la tabla §5) | sin `ffmpeg` el oneshot es `MediaError::FfmpegMissing` y el actor sigue vivo (TESTING `media_open_without_ffmpeg`) |
+| `MediaThumb` | la consola, cuando pide una miniatura | id de slot y `generation`. Los bytes se leen del slot |
+| `MediaLocate` | la consola | el path, o un `StoreError` de ese archivo |
 
-`OutputPresented { output_id, generation }` lo manda el hilo de `ih-output`, no la consola. `TriggerAction` lo manda `ih-net` (un note-on, un OSC). La consola se entera por el evento del hecho, si ese hecho sube la versión.
+#### Nombres heredados, firma en el PR del crate
+
+`ShowRename`, `ShowDelete`, `LibraryList`, `ProjectOpen`, `BibleOpen`, `BibleQuery`, `SettingsGet`, `SettingsSet`, `OutputsApply`, `DisplayLayoutChanged`, `Undo` y `Redo` están en ARCHITECTURE §5. Este documento no les inventa campos. La firma y el `EngineError` o `StoreError` de cada uno se escriben en el PR del crate que los implemente.
+
+TESTING nombra algunos en corto. El enum es uno solo:
+
+| En TESTING | En el enum |
+| --- | --- |
+| `ShowOpen` | `OpenShow` |
+| `Advance` | `ProjectAdvance` |
+| `RenameShow` | `ShowRename` |
+| `Save` | `ShowSave` |
 
 `Snapshot` es un DTO de solo lectura: shows recortados, proyecto activo, ítem y slide lógicos, salidas con bounds, display id y `displaced`. No lleva `Sender`, ventanas ni frames.
 
 ### 3.2 Eventos
 
-El broadcast lleva hechos chicos. Cada uno es exactamente el incremento de versión que lo produjo. Si `version` pasa de `n` a `n+1`, hay un solo `Event` con esa versión.
+El broadcast lleva un enum cerrado. Cada variante tiene `version`. Si `version` pasa de `n` a `n+1`, hay un solo `Event` con esa versión, y es una de estas:
 
-| Evento | Cuándo |
-| --- | --- |
-| `ShowSaved { version, id }` | el save que ya había entrado terminó y quedó en disco |
-| `SlideChanged { version, … }` | cambió el ítem activo o el slide que la UI tiene que rotular |
-| `OutputDisplaced { version, id }` | una salida quedó sin monitor, o volvió |
-| `ShowOpened { id, version }` | opcional. El cuerpo del show está en el oneshot, no acá (TESTING `open_show_reply_is_oneshot`) |
-| `EngineError` | un fallo que todos los clientes tienen que ver |
-| `EngineBusy` | la traducción visible de la cola llena, si el diseño la publica. La UI también puede mostrar el `Busy` local del `try_send`, que llega antes |
+| Evento | Campos | Qué no lleva |
+| --- | --- | --- |
+| `SlideChanged` | `version`, `bus` (`Preview` o `Program`), `item_id`, `slide_index` | el texto de la letra. El cuerpo queda en el snapshot o en el slot del frame. Sin `bus` el test no sabe qué monitor cambió |
+| `OutputDisplaced` | `version`, `id`, `displaced: bool` | `true`: se deja de presentar y no se salta al primario. `false`: el replug limpió `displaced`. ARCHITECTURE §10 nombra el evento en el unplug; el `bool` es el campo que falta para poder limpiar el aviso |
+| `AudioChanged` | `version` y el canal aceptado | solo cuando el actor aceptó una ganancia o un mute. El nombre de producto sale con `coalesce_fader`. La aguja del medidor no viaja acá |
+| `ShowSaved` | `version`, `id` | el save que ya había entrado y quedó en disco |
+| `ShowOpened` | `id`, `version` | opcional. Si se emite, es el único evento de esa versión. El cuerpo del show está en el oneshot (TESTING `open_show_reply_is_oneshot`) |
+| `OutputStatus` | `version`, `output_id` | a pocos Hz, sin píxeles. Si el actor lo emite, es esta variante y consume ese número. La UI lo aplica y no pide snapshot |
 
-No hay variante `Snapshot` ni `Reply` en el broadcast. No hay PNG, ni bytes de frame, ni el show completo.
+`EngineError` no va al broadcast. Vuelve por el oneshot de ese comando. ARCHITECTURE lo nombra en prosa y TESTING §4.1 no lo lista entre los hechos. Sin `version` rompería el invariante; con `version` se comería el número de un hecho del documento.
+
+`EngineBusy` tampoco va al broadcast. El banner de cola llena sale del `EngineError::Busy` del `try_send` local, y de ningún otro lado. Dos fuentes prenderían el aviso dos veces. `busy_is_visible` se cumple con ese error local.
+
+No hay variante `Snapshot` ni `Reply`. No hay PNG, ni bytes de frame, ni el show completo (TESTING `broadcast_has_no_frame_bytes`, tope de ejemplo 4 KiB).
+
+Una variante que esta UI no conoce, con `version == last + 1`, avanza `last` y no pide snapshot. El test es `unknown_event_does_not_resync`. Un hueco (`version != last + 1`) sigue pidiendo snapshot. Así un hecho futuro contiguo no dispara un resync en cada status.
 
 ### 3.3 La compuerta de versión
 
 La UI guarda `last`, la última versión que aplicó.
 
-1. Antes del primer snapshot, los eventos se acumulan y no se aplican. El buffer tiene tope: la misma capacidad del broadcast (el ejemplo es 64). Si se llena, se descarta y se trata como `Lagged` (estado derivado afuera, snapshot de nuevo). El caso está en [BUGS.md](./BUGS.md) (M3).
+1. Antes del primer snapshot, los eventos se acumulan y no se aplican. El buffer tiene tope: la misma capacidad del broadcast (el ejemplo es 64). Si se llena, se descarta y se trata como `Lagged` (estado derivado afuera, snapshot de nuevo). El test es `pre_snapshot_buffer_is_bounded`. El spike hoy hace `buffered.push` sin tope; el producto no.
 2. `RecvError::Lagged(n)`: se loguea `n`, se tira el estado derivado de eventos, se pide un snapshot. Un solo snapshot en vuelo.
 3. Llega el snapshot con versión `V`. Se instala. `last = V`. Se descartan los eventos acumulados con `version <= V`.
 4. Los que tienen `version > V` se aplican en orden. El siguiente número válido es `last + 1`.
 5. Un hueco (`version != last + 1`) tira el estado derivado y pide otro snapshot.
 6. Un `Lagged` mientras el oneshot del snapshot sigue abierto no abre un segundo oneshot: cuando vuelve la respuesta, se pide de nuevo.
 7. Un evento con `version <= last` se ignora.
+8. Una variante desconocida con `version == last + 1` avanza `last` y no pide snapshot (`unknown_event_does_not_resync`).
 
 El `watch` del `SlideView` que leen `ih-render` e `ih-output` no incrementa la versión del documento. Si el operador tiene que ver el cambio, el actor emite un `SlideChanged` y ese es el único evento de ese incremento.
 
@@ -183,9 +221,7 @@ El medidor de audio es el mismo patrón: un `ArcSwap` que el compositor pisa. La
 
 ### 3.5 Cola llena
 
-Capacidad de ejemplo: 256 comandos, 64 eventos. El hilo de la UI no es un runtime de tokio. El envío es `try_send`. `Ok` significa que el comando quedó en la cola, no que el motor terminó. `TrySendError::Full` significa que no entró. `Closed` significa que el actor ya no escucha.
-
-TESTING nombra el fallo `EngineError::Busy`. La UI matchea ese error, no el tipo de tokio. El mapeo está en los pedidos.
+Capacidad de ejemplo: 256 comandos, 64 eventos. El hilo de la UI no es un runtime de tokio. El envío es `try_send` y el tipo que vuelve es `EngineError` (§3.1). `Ok` significa que el comando quedó en la cola, no que el motor terminó. `Busy` significa que no entró. `Closed` significa que el actor ya no escucha, y no es un `Busy`.
 
 | Clase | Ejemplos | Si `try_send` vuelve `Busy` | Si vuelve `Ok` | Si el canal está cerrado |
 | --- | --- | --- | --- | --- |
@@ -205,7 +241,15 @@ El actor no cambia de regla: escrituras serializadas por ruta, gana el último c
 
 La UI muestra «Guardado pendiente» mientras el payload no entró, y «Guardando…» desde el `Ok` del `send` hasta el oneshot, que se completa en `SaveFinished`. Con el canal cerrado, el texto es «El motor no responde» y el pendiente queda como no guardado.
 
-El spike implementa las tres filas de la tabla en `spikes/ui-gpui/crates/ih-core/src/policy.rs` y las cubre con tests. El save no está en el mock: la regla de arriba es la del `ih-ui` de producto.
+El oneshot de error no usa el banner de «Guardando…» ni el de cola llena. `save_errors_have_a_banner`:
+
+| `StoreError` | Banner |
+| --- | --- |
+| `Conflict` | «El archivo cambió en disco.» |
+| `SharingViolation` | «El archivo está en uso.» |
+| `Superseded` | «Quedó un save más nuevo.» |
+
+El spike implementa las tres clases de la tabla de cola en `spikes/ui-gpui/crates/ih-core/src/policy.rs` y las cubre con tests. El save y los banners de `StoreError` no están en el mock: esas reglas son las del `ih-ui` de producto.
 
 ### 3.6 El lazo, y en qué se diferencia el spike
 
@@ -222,6 +266,29 @@ En producto, cada cuadro del hilo de UI hace solo esto:
 No hay `send().await` ni `blocking_send` en ese hilo. El `send().await` del save vive en el task de tokio del show.
 
 El spike hace una variante que hay que leer como está, sin tomarla por el contrato. `spawn_mock` suscribe al bridge antes de que la consola pueda pedir el snapshot. Un thread con un `LocalSet` espera los oneshot y reenvía `Incoming` por un `async_channel`. La tarea de GPUI espera ese canal (se parquea; no bloquea el `mpsc` del actor). El `try_send` sigue estando solo en el hilo que pinta. El contrato de `ih-ui` cuando exista es el `try_recv` del cuadro, el de ARCHITECTURE §9. El bridge es el sustituto mientras no hay un runtime de tokio dentro de GPUI.
+
+### 3.7 Tests de la consola, sin toolkit
+
+Los 8 tests del spike no cubren esto. Cuatro son la aritmética de la compuerta, tres le pasan un `Err(SendFail::Busy)` ya armado a `queue_notice`, y uno es el `self_test` del mock. Nadie llena el `mpsc`. Nadie inyecta `RecvError::Lagged`. El `--self-test` de GPUI llama a `ih_core::self_test` y no a `gpui`. El de Slint imprime y vuelve antes de `MainWindow::new`. Slint tiene cero tests y no habla con el motor.
+
+Antes de que un PR de `ih-ui` copie §3, hace falta un tipo sin GPUI ni Slint (banner, compuerta, snapshot en vuelo, fader pendiente, salidas) contra un `EngineHandle` falso. Pasa / no pasa:
+
+| Test | Pasa |
+| --- | --- |
+| `view_model_snapshot_then_events` | antes del snapshot se acumulan; `version <= V` se tira; después se aplican en orden |
+| `lagged_requests_one_snapshot` | `Lagged(n)` loguea `n`, tira el estado, un solo `RequestSnapshot` en vuelo; un segundo `Lagged` no abre otro oneshot |
+| `pre_snapshot_buffer_is_bounded` | tope del buffer; si se llena, se trata como `Lagged` |
+| `try_send_full_does_not_block` | el de §3.1, menos de 100 ms, sin reintento del corte |
+| `try_send_closed_is_not_busy` | `Closed` no se reporta como `Busy` |
+| `fader_coalesce_keeps_last` | dos ganancias con la cola llena: queda la última, un comando, texto «sincronizando» hasta el evento |
+| `retried_save_does_not_override_newer` | un solo pendiente por show; el save nuevo reemplaza al que no entró; el viejo no se manda después |
+| `save_errors_have_a_banner` | `Conflict`, `SharingViolation` y `Superseded` tienen el texto de §3.5, distinto de «Guardando…» |
+| `unknown_event_does_not_resync` | variante desconocida con `version == last + 1`: avanza `last` y no pide snapshot |
+| `output_unplug_replug` | `displaced: true` deja de presentar y no salta al primario; `false` limpia; lista vacía, todo `displaced`, cero panic |
+| `unicode_rtl_emoji_lines` | emoji, hebreo y árabe quedan en orden lógico, sin marcas de dirección agregadas. El bitmap es la corrida manual de §7 |
+| `long_windows_path_is_labeled` | path de más de 260 caracteres con `ñ`: la tarjeta lo muestra sin prefijo `\\?\`, sin panic |
+
+Esos tests no están en el spike. El contrato sí.
 
 ## 4. Mapa de pantallas
 
@@ -247,7 +314,7 @@ El spike hace una variante que hay que leer como está, sin tomarla por el contr
 Lo que la consola necesita y ARCHITECTURE `58ea6019` todavía no nombra, o nombra de dos formas. Ninguno de estos ítems se inventa como si ya fuera API.
 
 1. **Un solo nombre para abrir.** La tabla §5 dice `ShowOpen`. La firma de §1.4 y §8 dice `OpenShow { id, reply }`. Es el mismo comando. El enum tiene que quedar con uno. Este documento usa `OpenShow` cuando habla del oneshot, porque esa es la firma escrita.
-2. **`EngineError::Busy` es la cola, nada más.** TESTING `ui_try_send_does_not_block` quiere `EngineError::Busy` cuando la cola de comandos está llena. ARCHITECTURE habla de `TrySendError::Full`. La UI matchea `EngineError::Busy`, mapeado desde `Full` en el handle. `Closed` es otro error («el motor no responde»). `StoreError::Busy` y `StoreError::SharingViolation` son el archivo tomado por otro proceso (ARCHITECTURE §12): la UI los muestra como «el archivo está en uso» y no los reintenta como si la cola estuviera llena. No se unifican. [BUGS.md](./BUGS.md) M4.
+2. **`EngineError::Busy` es la cola, nada más.** TESTING `ui_try_send_does_not_block` quiere `EngineError::Busy` cuando la cola de comandos está llena. ARCHITECTURE habla de `TrySendError::Full`. La UI matchea `EngineError::Busy`, mapeado desde `Full` en el handle. `Closed` es otro error («El motor no responde»). `StoreError::SharingViolation` es el archivo tomado por otro proceso (ARCHITECTURE §12): el banner es «El archivo está en uso.» y no se reintenta como si la cola estuviera llena. `Conflict` y `Superseded` tienen el suyo (§3.5). No se unifican con `EngineError::Busy`. [BUGS.md](./BUGS.md) M4.
 3. **`ProjectAdvance { delta: i32 }`.** La Etapa 2 avanza y retrocede. La tabla solo dice `ProjectAdvance`. Hace falta el signo: `1` siguiente, `-1` anterior. `ProjectSelectItem` elige la tarjeta y, en este diseño, la carga en la previa.
 4. **Dos buses.** `Take` (corte) y `Fade { duration_ms }` copian la previa al programa. No están en la tabla §5. Sin ellos, la consola vuelve al comportamiento de hoy: el toque ya está al aire. Negro, logo y clear tampoco tienen comando. Hacen falta tres nombres, aunque sea `OutputClear { kind }`.
 5. **Fader.** TESTING fija el test `coalesce_fader` sobre `SetFader`. El spike lo llamó `AudioGain` y `AudioMute` para poder pintar. El nombre de producto tiene que ser el del test, o el test tiene que renombrarse en el mismo PR. El nivel del medidor no viaja en ese comando: va por el `ArcSwap`. El evento versionado existe solo cuando el actor acepta la ganancia o el mute.
@@ -270,7 +337,9 @@ Verificado en el tag `gpui-v0.2.2`, commit `69e2130295c2649963eb639fc70b4f2ee8ea
 
 Enlaces en ese commit: [Cargo.toml](https://github.com/zed-industries/zed/blob/69e2130295c2649963eb639fc70b4f2ee8ea1624/crates/gpui/Cargo.toml) y [LICENSE-APACHE](https://github.com/zed-industries/zed/blob/69e2130295c2649963eb639fc70b4f2ee8ea1624/LICENSE-APACHE).
 
-No es GPL-3.0. Apache-2.0 ya está en la allowlist, así que `cargo deny` lo acepta como dependencia. Es compatible para entrar a un programa GPL-3.0-only: el conjunto se distribuye bajo la GPL del programa y se conservan los avisos de Apache. No se relicencia GPUI. El juez lo tiene que ver porque §14 esperaba GPL en el toolkit, y este commit no lo es.
+No es GPL-3.0. Apache-2.0 ya está en la allowlist. Es compatible para entrar a un programa GPL-3.0-only: el conjunto se distribuye bajo la GPL del programa y se conservan los avisos de Apache. No se relicencia GPUI. El juez lo tiene que ver porque §14 esperaba GPL en el toolkit, y este commit no lo es.
+
+El crate `gpui` no alcanza para dar por verde el `cargo deny`. En el `Cargo.lock` del spike, `gpui` depende de `stacksafe` 0.1.4, que depende de `stacker` 0.1.25, que depende de `psm` 0.1.32, que depende de `ar_archive_writer` 0.5.5. El `Cargo.toml` de esa caja declara `license = "Apache-2.0 WITH LLVM-exception"`. Esa expresión no es el `Apache-2.0` de la allowlist. El día que GPUI entre a `/crates`, `cargo deny check` falla aunque `gpui` sea Apache-2.0. En ese PR, o se suma `Apache-2.0 WITH LLVM-exception` a la allowlist nombrando `ar_archive_writer` y el motivo, o se deja de arrastrar `psm`. No se corrió `cargo deny`: el `deny.toml` nace en `rust/1-workspace-ci`. El lock de Slint no trae `ar_archive_writer`.
 
 ### Slint se puede usar bajo GPL-3.0
 
@@ -278,7 +347,7 @@ Verificado en el tag `v1.19.1` (crate publicado, checksum `1c513481458768be8e352
 
 - El `Cargo.toml` del crate declara `license = "GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0"`.
 - El README de esa versión dice que hay tres licencias y se elige una. Para una aplicación de código abierto, la opción que nombra es la GNU GPLv3. El texto está en `LICENSES/GPL-3.0-only.txt` del mismo paquete.
-- La Royalty-free es para aplicación cerrada de escritorio, móvil o web, con atribución. La Software-3.0 es la comercial, para embebido.
+- La Royalty-free es para aplicación cerrada de escritorio, móvil o web, con atribución. La Software-3.0 (`LicenseRef-Slint-Software-3.0.md`, versión 3.0.5 en ese tag) otorga el uso como parte de una aplicación de escritorio, móvil o web, o de un sistema embebido, con un plan pago. El embebido que se distribuye además paga regalías por unidad. No es «solo embebido».
 
 Enlaces en el tag: [README, sección License](https://github.com/slint-ui/slint/blob/v1.19.1/README.md#license), [GPL-3.0-only.txt](https://github.com/slint-ui/slint/blob/v1.19.1/LICENSES/GPL-3.0-only.txt), [Royalty-free](https://github.com/slint-ui/slint/blob/v1.19.1/LICENSES/LicenseRef-Slint-Royalty-free-2.0.md), [comercial](https://github.com/slint-ui/slint/blob/v1.19.1/LICENSES/LicenseRef-Slint-Software-3.0.md).
 
@@ -336,27 +405,26 @@ El pin exacto es el commit `2ce35400` (`toolchain: 1.100.1` y el chequeo de `lib
 
 El verde anterior, con el canal todavía escrito como `stable` y el runner resolviendo el mismo `1.100.1`, queda en [46189511503](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46189511503) (GPUI, 8 min 58 s, 37 ms, mismo tamaño de exe) y [46189511525](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46189511525) (Slint, 8 min 23 s, 39 ms, mismo tamaño). El commit de ese verde es `392ce7fe`.
 
-Esos milisegundos son el arranque del proceso hasta salir de `--self-test`. No abren ventana. No son el tiempo de mostrar la consola ni de crear un HWND. El tamaño es el del `.exe` de release en el runner, sin instalador.
+Esos milisegundos son el arranque del proceso hasta salir de `--self-test`. No abren ventana, no crean un `HWND` y no llaman al toolkit: GPUI corre `ih_core::self_test` y Slint vuelve antes de `MainWindow::new`. No son el tiempo de mostrar la consola y no se comparan entre sí. El tamaño es el del `.exe` de release en el runner, sin instalador.
 
-### Qué no quedó probado
+QA midió en esta misma VM, sobre el commit `392ce7fe`, release, con la página de caché fría. El RSS es `ru_maxrss`. El self-test en caliente (mediana de 5) dio 2,5 ms en GPUI y 2,2 ms en Slint; en frío, 13,8 ms y 9,0 ms. El RSS pico del self-test fue 7,5 MiB y 7,6 MiB. La ventana de Slint (`renderer-software`, 950×634) quedó en 18,0 MiB de RSS y 11,9 MiB de PSS. GPUI sin un ICD de Vulkan usable paniquea (`NoSupportedDeviceFound`, en `blade-graphics`). Con lavapipe, que es Vulkan por software y no D3D11, la consola de 1280×800 quedó en 130,6 MiB de RSS y 99,4 MiB de PSS. Esos números no se comparan entre sí ni contra los 300 MB: Slint no habla con el motor, y GPUI pide un cuadro por frame. No son uso de un culto, ni Windows, ni Iris Xe, ni el arranque de 1,5 s. La medición de TESTING §12 sigue sin hacerse. El detalle del panic está en [BUGS.md](./BUGS.md).
 
-CI compila y corre el self-test sin monitor. El resto es de una PC con Windows, como piden ARCHITECTURE §14 y TESTING §10. No se corrió.
+### Corrida en la PC, pasa o no pasa
 
-| Prueba | Dónde se cierra |
-| --- | --- |
-| Dos monitores a la vez, uno al 100 % y otro al 150 % o al 175 % | PC real. Si el toolkit no puede poner la ventana en el monitor al 175 %, no pasa la decisión |
-| Mover la ventana de un monitor al otro | PC real |
-| Salida en pantalla completa en el segundo monitor, bounds lógicos iguales a los de `settings.json`, sin reescribirlos porque cambió el DPI | PC real para el toolkit. El scale del swapchain es de `ih-output` |
-| Monitor a la izquierda, `x` negativo | `DisplaySource` falso en la Etapa 3, y una pasada manual |
-| Desconectar y volver a conectar: `displaced`, sin salto al primario, sin borrar la salida | igual |
-| Lista de displays vacía: todo `displaced`, cero panic | igual |
-| Una línea con emoji y una línea en hebreo o árabe, con el bitmap de `ih-render` (`cosmic-text` o `parley`) | el prototipo de verdad. Este spike pinta latín de prueba |
-| Actor pausado, `try_send` vuelve enseguida, la ventana sigue pintando y se lee «motor ocupado» | el texto y el `try_send` están testeados sin ventana. Falta verlo pintado, con el actor pausado, en la PC |
+CI compila y corre el self-test sin monitor. No elige toolkit. La corrida de abajo no se hizo. Hasta que no esté hecha en la notebook objetivo (Intel Iris Xe), «GPUI primero» es una hipótesis de layout, no un pasa de QA. Si falta una fila, la decisión sigue abierta. El spike de Slint no habla con el motor: las filas que necesitan actor, `displaced` o `try_send` no se corren sobre esa ventana estática.
+
+1. Binarios de release de los dos spikes. Slint se vuelve a compilar con el renderer de GPU (femtovg), no solo `renderer-software`. Se anota el feature y se adjunta el log. Pasa: los dos abren ventana. El verde actual de Slint es `renderer-software` y no cuenta como esta fila.
+2. El procedimiento de TESTING §12, igual para los dos: proceso en frío, tiempo hasta ventana usable (no `--self-test`), y RAM. En Windows, `PeakWorkingSet64` del árbol. Al lado: umbral de producto, menos de 300 MB en uso típico y arranque menor a 1,5 s, y la base FreeShow 1.6.8-beta.4 (cerca de 1,2 s al cerrar el loading, cerca de 560 MiB de PSS). El self-test no cuenta para esas dos metas.
+3. DPI. Consola en el monitor al 125 % y otra pasada al 150 %. Si no puede poner la ventana en el monitor al 175 %, ese toolkit no pasa. Si hay segundo monitor, mezclar 100 % con 150 % y, si el hardware da, 200 %. Pasa: la ventana cae en el monitor pedido, los bounds lógicos no se reescriben, los controles de 56 px no se recortan, el texto se lee.
+4. Mover la ventana de un monitor al otro. Pasa: no se deforma y no cambia el monitor de la salida en vivo.
+5. Salida a pantalla completa en el segundo monitor. Pasa: bounds lógicos iguales a `settings.json`. El scale del swapchain es de `ih-output`. Si el spike no tiene salida, la fila se marca «no aplica al spike» y no se usa para elegir toolkit.
+6. Desconectar el monitor de la salida en vivo y volver a conectarlo. Pasa: `displaced`, sin salto al primario, sin borrar la salida, sin panic; al volver se limpia. Lista de displays vacía: todo `displaced`. Monitor a la izquierda, `x` negativo: la ventana queda en esas coordenadas.
+7. Una línea con emoji y una en hebreo o árabe, con el bitmap de `ih-render` o el sustituto que nombre el prototipo. Pasa: glifos visibles, orden lógico, sin tofu, y un save no mete marcas de dirección. El latín de prueba del spike no alcanza.
+8. Actor pausado. Pasa: `try_send` vuelve enseguida, la ventana sigue pintando, se lee exactamente «Motor ocupado. No se aplicó. Tocá de nuevo.».
+9. Path de medio de más de 260 caracteres y con `ñ`. Pasa: la tarjeta lo muestra, sin prefijo `\\?\` y sin panic.
 
 ### Recomendación
 
-Los dos jobs de `windows-latest` compilaron y el self-test salió bien. Con esa evidencia, la primera opción para la consola es **GPUI**. La pantalla es un layout a medida (dos monitores, faders, tarjetas, banner) y el spike ya lo habla con el canal del actor. Apache-2.0 está en la allowlist (§6). El pin es un commit, como pide ARCHITECTURE §1.5. Slint queda de respaldo si en la PC real falla el DPI mixto, el unplug o la pantalla completa del segundo monitor.
+Hipótesis de layout, no un pasa de QA: la consola se dibuja con **GPUI**. La pantalla es un layout a medida y el spike ya habla el canal del actor. El pin es un commit, como pide ARCHITECTURE §1.5. Slint queda como la otra corrida de la lista de arriba, con el renderer de GPU, no con el de software que ya compiló.
 
-El verde de Slint corresponde al `renderer-software` con winit. El renderer por GPU queda sin medir. El verde de GPUI corresponde a que ese commit compila con Direct3D 11 y a que el self-test sale sin ventana. La salida en un segundo monitor queda en la tabla de arriba.
-
-La decisión del toolkit sigue abierta. La cierra el prototipo de dos monitores de la tabla de arriba, no este CI.
+Esa hipótesis se cae si en la PC real GPUI no pone la ventana en el monitor al 175 %, o si el unplug o el path largo paniquean y Slint con femtovg no. El verde de `windows-latest` no elige. La decisión la cierra la corrida de nueve pasos, con las filas que falten dejadas en abierto.
