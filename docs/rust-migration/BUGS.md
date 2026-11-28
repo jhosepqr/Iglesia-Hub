@@ -27,10 +27,10 @@ Si el buffer se llena, se descarta y se trata como `RecvError::Lagged`: se tira 
 
 ## M4. `EngineError::Busy` no es el archivo bloqueado
 
-`EngineError::Busy` es la cola de comandos llena (`TrySendError::Full` adentro del handle; afuera solo `EngineError`). Lo muestra el banner «Motor ocupado. No se aplicó. Tocá de nuevo.» en un comando discreto.
+`EngineError::Busy` es la cola de comandos llena (`TrySendError::Full` adentro del handle; afuera solo `EngineError`). En un comando discreto lo muestra el banner «Motor ocupado. No se aplicó. Tocá de nuevo.». En `ShowSave` agenda un reintento con backoff del estado más nuevo (`UI.md` §3.5).
 
-`StoreError::Busy` y `StoreError::SharingViolation` son el archivo tomado por otro proceso (ARCHITECTURE §12, `FILE_SHARE_DELETE` y el reintento del rename). La UI los muestra como «El archivo está en uso.». No se reintentan como si la cola estuviera llena, y no se unifican con `EngineError::Busy` en un solo variant. `Conflict` y `Superseded` tienen sus propios textos en `UI.md` §3.5.
+`StoreError::SharingViolation` es el archivo bloqueado (ARCHITECTURE §12, `FILE_SHARE_DELETE` y el reintento del rename). La UI lo muestra como «El archivo está en uso.». `Conflict` es otro banner. `Superseded` es un estado normal, no un error.
 
-## M5. Sin GPU, el spike de GPUI en Linux paniquea
+## M5. Sin GPU, el aviso tiene que ser legible
 
-QA abrió `ih-app` en esta VM sin un ICD de Vulkan usable. La ventana no muestra un error: el proceso paniquea con `NoSupportedDeviceFound`. El error está en `blade-graphics` (`vulkan/init.rs` de la 0.7.1 que trajo el lock). El camino de Windows es Direct3D 11, así que no frena el checklist de esa PC. Sí queda escrito que el spike de Linux no degrada cuando no hay GPU: un producto tendría que mostrar el aviso y seguir, no abortar.
+En el commit `392ce7fe`, QA abrió `ih-app` en esta VM sin un ICD de Vulkan usable. El proceso se caía con `NoSupportedDeviceFound` (`blade-graphics` 0.7.1, `vulkan/init.rs`). Desde `39ceccd6` el spike atrapa ese fallo, muestra un aviso y sale con código 1. En Windows el aviso es un `MessageBox`. El camino de Direct3D 11 de la notebook se confirma en la Parte C de [WINDOWS-CHECKLIST.md](./WINDOWS-CHECKLIST.md): si no abre, el cuadro se lee y el proceso no queda colgado. Esa parte todavía no se corrió.
