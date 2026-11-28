@@ -376,8 +376,8 @@ Overlays, templates, themes, stage y events son mapas `id → documento` en su J
 ### 3.6 Riesgos de compatibilidad que ya están en el código
 
 - `parseJSON` (`files.ts`) ante un JSON inválido corta en el primer `}}]` y suma 3 caracteres, y reintenta. Puede aceptar un archivo truncado y tirar el resto, o fallar y dejar el show fuera de la librería **sin borrar el archivo**. Settings inválidos sí se borran (`store.ts`, `checkStores`).
-- El save concurrente se pierde (`isSaving` en `save.ts`). El actor no descarta el save que ya entró; dos saves del mismo archivo se ordenan por generación (§12) para que el viejo no pise al nuevo.
-- Windows: `safeStoreSet` reintenta `EPERM` (archivo bloqueado o de solo lectura). El reemplazo atómico reintenta con tope y, si un lector externo no comparte el delete, termina en `StoreError::Busy` (§12).
+- El save concurrente se pierde (`isSaving` en `save.ts`). Acá el último comando de esa ruta se escribe; uno más viejo, todavía en la cola, se descarta antes de escribir (§12).
+- Windows: `safeStoreSet` reintenta `EPERM` (archivo bloqueado o de solo lectura). El reemplazo atómico reintenta con tope y, si un lector externo no comparte el delete, termina en `StoreError::SharingViolation` (§12).
 - Nombres de archivo: `sanitizeFileName` quita `<>:"/\|?*` y controles ASCII, y los puntos o espacios finales. `saveShow` **no** pasa el nombre por esa función: un show llamado `CON` o `Canción.` depende de lo que haga Win32. Ver §12.
 - El filesystem de Windows no distingue mayúsculas. El `Map` de `loadShows` sí. `A.show` y `a.show`, y `Canción.show` en NFC y en NFD, son `StoreError::NameCollision` (§12): dos paths en el error, sin reescritura y sin fundirlos en un id. En NTFS la mayúscula es el mismo archivo; NFC y NFD son dos archivos y pueden ser dos shows.
 - Números de JSON mayores que 2^53 no son exactos en JS (`JSON.stringify(9007199254740993)` ya sale `9007199254740992`). Si el texto trae el entero, serde_json lo guarda en `u64` exacto, también por encima de 2^53 (§1.3). Los timestamps de `Date.now()` entran en el rango seguro y se tipan `u64`, no `f64`.
@@ -605,10 +605,10 @@ ih-cli snapshot
 Un task de tokio dueño de `EngineState` (librería cargada, proyecto abierto, undo, salidas lógicas). Nadie más tiene `&mut EngineState`. No se clona el estado para “irle a mirar un campo” desde la UI.
 
 - Comandos: `mpsc` con capacidad acotada (p. ej. 256). Desde la UI siempre `try_send`. El hilo de GPUI (o Slint) no es un contexto de tokio: `send().await` no tiene runtime ahí y, si se lo empuja a uno, el frame espera la cola. `blocking_send` congela ese hilo y, llamado desde un runtime, puede panic. Cola llena: la UI muestra “motor ocupado” o junta el gesto (un fader se queda con el último valor) y reintenta en un frame posterior. El frame no espera.
-- Un save que **entró** a la cola no se tira. Eso corrige el `isSaving` de `save.ts`, que descarta el save concurrente. Si `try_send` devolvió `Full`, el save no entró: lo reintenta la UI, sin bloquear. No se cambia la espera del `mpsc` por una espera del `oneshot`: la UI también mira `try_recv` en un frame posterior.
+- El último `Save` que entró para una ruta se escribe. Eso corrige el `isSaving` de `save.ts`, que descartaba el save concurrente. Uno más viejo, todavía en la cola de esa ruta, se descarta antes de escribir (§12). Si `try_send` devolvió `Full`, el save no entró: lo reintenta la UI, sin bloquear. No se cambia la espera del `mpsc` por una espera del `oneshot`: la UI también mira `try_recv` en un frame posterior.
 - Eventos: `broadcast` con capacidad acotada (p. ej. 64). Hechos chicos del documento, cada uno con la versión que ese hecho incrementó (§1.4). Ni pixels, ni snapshot, ni la respuesta de un comando.
 - I/O de disco: el actor **no** hace `.await` de un `spawn_blocking` dentro del loop. Un save a `Z:\` no puede dejar `Advance` esperando el disco. El loop sigue; el worker avisa con un mensaje (`SaveFinished { id, result }`) cuando termina. El `oneshot` del comando se completa en ese mensaje. El actor no hace `std::fs` en el task async.
-- Saves: **escrituras serializadas por ruta, gana el último comando.** El orden es el de llegada al actor. El `Save` congela los bytes en el momento en que el comando se acepta, no cuando arranca el hilo. Dos `Save` del mismo path pueden terminar al revés si cada uno va en su `spawn_blocking`; la generación anterior a la última escritura aceptada para esa ruta se descarta y no toca el archivo (§12). El test es `saves_same_path_are_ordered`: dos saves desordenados, y el archivo final es el del segundo comando.
+- Saves: **escrituras serializadas por ruta, gana el último comando.** El orden es el de llegada al actor. Cada ruta tiene una cola y un solo worker: los saves de esa ruta van de a uno, no en dos `spawn_blocking` a la vez. El que ya quedó viejo se descarta antes de escribir. El `Save` congela los bytes al aceptarse el comando. Tres saves seguidos del mismo show no devuelven `Conflict` (§12).
 - Undo/redo: pila dentro del actor (`History` de hoy). Un comando `Undo` emite exactamente un evento, con la versión nueva.
 
 ### Qué no corre en el actor
@@ -760,13 +760,15 @@ La misma clave detecta `A.show`/`a.show` y el par NFC/NFD. El resultado es el mi
 
 Vale para `.show`, `projects.json`, `media.json`, `settings.json` y `settings_synced.json`. Hoy `writeFile` (`files.ts`) es `fs.writeFileSync` sobre el destino: un corte lo deja a medias. `safeStoreSet` solo reintenta `EPERM` tres veces sobre electron-store.
 
-**Escrituras serializadas por ruta, gana el último comando.** El orden es el de llegada al actor.
+**Escrituras serializadas por ruta, gana el último comando.** El orden es el de llegada al actor. Cada ruta tiene un solo worker.
 
-- Al aceptar el `Save`, el actor copia los bytes de ese momento y `ih-store` les asigna una generación monótona **de esa ruta**. El hilo de disco escribe esos bytes. No vuelve a leer el show cuando arranca.
-- Hay una cola (o un lock) por path. Un solo rename en vuelo por ruta. Otra ruta sigue en paralelo.
-- Si la generación que termina es anterior a la última escritura aceptada para esa ruta, se descarta: se borra el temporal y **no se toca** el destino. El oneshot de ese comando vuelve `StoreError::Superseded`. El archivo queda con el último comando.
-- Test `saves_same_path_are_ordered`: dos `Save` del mismo `.show`. La escritura del primero se frena y termina después de la del segundo. El archivo final es el contenido del **segundo** comando. El primero no lo pisa al completar.
-- Test `save_snapshots_state_at_request`: entre la aceptación y el `spawn_blocking` el show cambia. El archivo tiene el snapshot del comando, no esa mutación.
+- Al aceptar el `Save`, el actor copia los bytes de ese momento. El worker escribe esos bytes. No vuelve a leer el show cuando arranca.
+- Cada ruta tiene una cola y un solo worker. Otra ruta sigue en paralelo. El chequeo de hash y el replace corren dentro de esa cola, de a un save por vez.
+- Antes de crear el temporal, el worker mira la cola. Si ya llegó un comando más nuevo para esa ruta, el viejo se descarta **antes** de escribir: no hay temporal, no hay replace, el archivo no se toca. El oneshot de ese comando es `StoreError::Superseded`. El worker sigue con el último comando aceptado.
+- Después de un replace que salió bien, el hash base de esa ruta pasa a ser el de los bytes recién escritos. El próximo save propio compara contra esa base, no contra el hash de la lectura original. Dos o tres guardados seguidos no se ven entre sí como un cambio externo.
+- Test `consecutive_saves_no_self_conflict`: tres `Save` seguidos del mismo show, cero `StoreError::Conflict`.
+- Test `saves_same_path_are_ordered`: dos `Save` del mismo `.show`. El archivo final es el contenido del **segundo** comando, el último que llegó al actor.
+- Test `save_snapshots_state_at_request`: entre la aceptación y el arranque del worker el show cambia. El archivo tiene el snapshot del comando, no esa mutación.
 
 Procedimiento de cada escritura que sí llega a disco:
 
@@ -778,7 +780,7 @@ Procedimiento de cada escritura que sí llega a disco:
 6. `EACCES` y `EPERM` usan el mismo tope y el mismo backoff.
 7. Si el proceso muere antes del replace, el destino anterior sigue intacto. El temporal no se adopta como `.show`. Al abrir la carpeta se borran los `*.tmp-*` con mtime de más de 30 minutos. Uno más nuevo se deja: puede ser un save en curso.
 
-Conflicto con un escritor de afuera (M3): al leer se guarda el hash del contenido (y el mtime, para un chequeo barato). Antes del replace, si el hash cambió, `StoreError::Conflict` y no se escribe. El watcher de la carpeta puede esperar a la Etapa 2; la detección en el momento de guardar no.
+Conflicto con un escritor de afuera (M3): al leer se guarda el hash del contenido, y ese hash es la base de la cola de la ruta. El worker lo compara en el momento del replace, no en paralelo con otro save propio. Si el hash del archivo no es la base (FreeShow viejo, OneDrive, Dropbox escribieron en el medio), `StoreError::Conflict` y no se pisa. Un replace propio actualiza la base, así que el save siguiente no entra por este error. El test `external_change_not_silent` sigue. El watcher de la carpeta puede esperar a la Etapa 2; la detección en el momento de guardar no.
 
 ## 13. FFmpeg frente a GStreamer
 
@@ -841,7 +843,7 @@ La definición de “terminado” del plan no cambia. Acá se parten solo las Et
 | PR | Entrega | Aceptación |
 | --- | --- | --- |
 | `rust/2-core-actor` | Actor, `Command`, `Event` versionado, `RequestSnapshot { reply }` por oneshot, `subscribe()` antes del snapshot, manejo de `Lagged`. Estado todavía chico. | Un receptor lento recibe `Lagged`, pide snapshot por oneshot y queda con la versión del actor; el otro suscriptor no ve ese snapshot. Suscribir primero y pedir snapshot después no pierde el hecho del medio. Un incremento de versión emite un solo evento; el `watch` del slide no sube la versión. `try_send` con la cola llena vuelve `Busy` sin bloquear el hilo. |
-| `rust/2-core-shows` | Abrir, editar en memoria, undo/redo, guardar `.show`, projects, media y settings con el replace de §12. | **Escrituras serializadas por ruta, gana el último comando** (orden de llegada al actor). `saves_same_path_are_ordered`: dos saves desordenados, el archivo final es el del segundo comando. `save_snapshots_state_at_request`: los bytes son los del momento en que el comando se aceptó. Crash antes del rename deja el archivo anterior. Lector Windows con `FILE_SHARE_DELETE`. Sin ese flag, 8 intentos (20 ms, se duplica, tope 500 ms) y `StoreError::SharingViolation`. Hash cambiado afuera: `StoreError::Conflict`. `*.tmp-*` de más de 30 minutos se borra al abrir la carpeta. |
+| `rust/2-core-shows` | Abrir, editar en memoria, undo/redo, guardar `.show`, projects, media y settings con la cola de §12. | **Escrituras serializadas por ruta, gana el último comando** (orden de llegada al actor). Un worker por ruta; el save viejo se descarta antes de escribir. `consecutive_saves_no_self_conflict`: tres saves seguidos, cero `Conflict`. `saves_same_path_are_ordered`: el archivo final es el del segundo comando. `external_change_not_silent`: un cambio que no escribió este worker es `StoreError::Conflict`. Lector Windows con `FILE_SHARE_DELETE`. Sin ese flag, 8 intentos (20 ms, se duplica, tope 500 ms) y `StoreError::SharingViolation`. `*.tmp-*` de más de 30 minutos se borra al abrir la carpeta. |
 | `rust/2-core-projects` | Cargar `projects.json`, elegir ítem, avanzar y retroceder slide según el layout activo. | `ih-cli` aún no; un test de librería recorre un proyecto de tres shows y uno de tipo `video` (el id es un path, no se abre el archivo). |
 | `rust/2-bible` | `ih-bible`: referencia (libro, capítulo, verso) y búsqueda simple sobre un `.fsb`. | Golden de biblia chica. Un libro ausente es error tipado. |
 | `rust/2-import-text` | txt y ChordPro → `ShowFile`, sin escribir disco salvo que el test lo pida en un temp. | Comparar el `Show` con el que producen `txt.ts` y `chordpro.ts` sobre los mismos fixtures (golden). Acordes en `pos` UTF-16. |
@@ -915,6 +917,6 @@ Riesgos ya vistos en el código, que los PRs de store y de output tienen que nom
 
 - Reescritura silenciosa de ids duplicados al cargar (`loadShows`). La lectura Rust no la imita.
 - Borrado de JSON de settings si no parsea (`checkStores`). Rust no borra.
-- `isSaving` que tira un save. Un save que ya entró no se tira. Dos saves del mismo path: escrituras serializadas por ruta, gana el último comando.
+- `isSaving` que tira el save nuevo. Acá se escribe el último comando de la ruta. Uno más viejo, todavía en la cola, se descarta antes de escribir.
 - `getRenderBounds` que cambia de scale factor cuando el monitor desaparece. El present nuevo se pausa en vez de recapturar a otro DPI.
 - Case-folding de NTFS contra un mapa case-sensitive. `A.show`/`a.show` y el par NFC/NFD son `NameCollision`, no un id elegido en silencio (§12).
