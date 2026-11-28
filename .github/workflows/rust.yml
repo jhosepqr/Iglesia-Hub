@@ -53,7 +53,7 @@ jobs:
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             case "$f" in
-              crates|crates/*|.cargo|.cargo/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|rustfmt.toml|clippy.toml|deny.toml|.github/workflows/rust.yml|.gitattributes)
+              crates|crates/*|.cargo|.cargo/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|rustfmt.toml|.rustfmt.toml|clippy.toml|.clippy.toml|deny.toml|.github/workflows/rust.yml|.gitattributes)
                 rust=true
                 break
                 ;;
