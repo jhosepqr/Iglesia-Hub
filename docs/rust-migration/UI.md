@@ -301,18 +301,20 @@ Rust stable 1.100.1, edition 2021 en nuestros crates.
 - GPUI: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (8 tests del actor, la compuerta y la cola) y `cargo run -p ih-app -- --self-test` imprimen éxito. `--self-test` no abre ventana.
 - Slint: `cargo clippy --all-targets -- -D warnings`, `cargo test` (el binario no tiene tests de más) y `--self-test` imprimen `slint-self-test ok`. Tampoco abre ventana.
 
-Eso no mide el arranque de la ventana, ni el tamaño del binario de release, ni un monitor. Esos números los imprime el job de Windows (`self-test ms`, `exe bytes`) cuando el step llega. El linkeo de GPUI en esta imagen pidió `libstdc++`; `windows-latest` usa el toolchain de MSVC y no ese paquete.
+Eso no mide el arranque de la ventana ni un monitor. El linkeo de GPUI en esta imagen pidió `libstdc++`; `windows-latest` usa el toolchain de MSVC y no ese paquete.
 
 ### Evidencia en windows-latest
 
-Los dos workflows están en la rama del spike y corren solo ahí (`on.push.branches: rust/0-ui-spike-gpui`). Cada uno hace `fmt`, `clippy -D warnings`, `test`, `build --release` y `--self-test`. El self-test no crea ventana: un runner de GitHub no tiene un escritorio confiable, y un fallo al abrir HWND no dice nada del compilador.
+Los dos workflows están en la rama del spike y corren solo ahí (`on.push.branches: rust/0-ui-spike-gpui`). Cada uno hace `fmt`, `clippy -D warnings`, `test`, `build --release` y `--self-test`. El self-test no crea ventana: un runner de GitHub no tiene un escritorio confiable.
 
-| Spike | Workflow | Run |
-| --- | --- | --- |
-| GPUI | `spike gpui windows` | https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46189511503 |
-| Slint | `spike slint windows` | https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46189511525 |
+Los dos arrancaron con el push de `392ce7fe` (2026-11-28T21:02:34Z) y terminaron en verde. Toolchain del runner: `rustc 1.100.1` (`stable-x86_64-pc-windows-msvc`).
 
-Los dos arrancaron con el push de `392ce7fe` (2026-11-28T21:02:34Z). Al escribir esta sección seguían en curso. El commit que cierre la evidencia pega acá el verde, o el error exacto del log, más los `self-test ms` y los `exe bytes` si el step los imprimió.
+| Spike | Job | Run | `--self-test` | exe de release |
+| --- | --- | --- | --- | --- |
+| GPUI | `windows` en 8 min 58 s, conclusión `success` | [46189511503](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46189511503) | `self-test ok` en 37 ms | 11 525 632 bytes |
+| Slint | `windows` en 8 min 23 s, conclusión `success` | [46189511525](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46189511525) | `slint-self-test ok` en 39 ms | 10 169 856 bytes |
+
+Esos milisegundos son el arranque del proceso hasta salir de `--self-test`. No abren ventana. No son el tiempo de mostrar la consola ni de crear un HWND. El tamaño es el del `.exe` de release en el runner, sin instalador.
 
 ### Qué no quedó probado
 
@@ -331,10 +333,8 @@ CI compila y corre el self-test sin monitor. El resto es de una PC con Windows, 
 
 ### Recomendación
 
-Provisoria, y condicionada a los dos runs de arriba. No cierra el toolkit.
+Los dos jobs de `windows-latest` compilaron y el self-test salió bien. Con esa evidencia, la primera opción para la consola es **GPUI**. La pantalla es un layout a medida (dos monitores, faders, tarjetas, banner) y el spike ya lo habla con el canal del actor. Apache-2.0 está en la allowlist (§6). El pin es un commit, como pide ARCHITECTURE §1.5. Slint queda de respaldo si en la PC real falla el DPI mixto, el unplug o la pantalla completa del segundo monitor.
 
-Si los dos jobs compilan, la primera opción para la consola es **GPUI**. La pantalla es un layout a medida (dos monitores, faders, tarjetas, banner) y el spike ya lo habla con el canal del actor. Apache-2.0 está en la allowlist. El pin es un commit, como pide §1.5. Slint queda de respaldo si en la PC real falla el DPI mixto, el unplug o la pantalla completa del segundo monitor.
+El verde de Slint corresponde al `renderer-software` con winit. El renderer por GPU queda sin medir. El verde de GPUI corresponde a que ese commit compila con Direct3D 11 y a que el self-test sale sin ventana. La salida en un segundo monitor queda en la tabla de arriba.
 
-Esa frase se retira si el run de GPUI falla y el de Slint pasa: en ese caso no hay primera opción, y el error del log queda citado arriba. Un verde de Slint con `renderer-software` no dice que el renderer por GPU ande. Un rojo de ese spike no dice que femtovg falle.
-
-La decisión sigue abierta después de un CI verde. La cierra el prototipo de dos monitores, no este archivo.
+La decisión del toolkit sigue abierta. La cierra el prototipo de dos monitores de la tabla de arriba, no este CI.
