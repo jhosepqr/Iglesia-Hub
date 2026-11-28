@@ -1,6 +1,13 @@
 name: spike slint windows
 
 on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Ref que se compila. El default es el tag del código probado.
+        required: false
+        default: spike-ui-17a969c8
+        type: string
   push:
     branches:
       - rust/0-ui-spike-gpui
@@ -17,6 +24,8 @@ jobs:
         working-directory: spikes/ui-slint
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.sha }}
       # Commit del action. El toolchain que instala es el input de abajo.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
