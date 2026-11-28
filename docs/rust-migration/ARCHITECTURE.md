@@ -31,8 +31,13 @@ El programa es GPL-3.0-only. La allowlist de `cargo-deny` (archivo `deny.toml` q
 | `MPL-2.0` | copyleft de archivo; compatible con GPL-3.0 |
 | `LGPL-2.0-only`, `LGPL-2.1-only`, `LGPL-2.1-or-later`, `LGPL-3.0-only`, `LGPL-3.0-or-later` | |
 | `GPL-3.0-only`, `GPL-3.0-or-later` | la del propio proyecto |
+| `Unicode-3.0` | `unicode-ident` y el resto de crates `unicode-*` |
+| `ISC` | `ring` |
+| `Zlib` | `libz-sys` y la pila de compresión (`flate2` y similares) |
+| `BSL-1.0` | Boost Software License 1.0, usada por crates del ecosistema |
+| `CC0-1.0` | dedicación al dominio público, usada por crates del ecosistema |
 
-`cargo deny` falla el CI si aparece otra licencia. Excepciones puntuales del ecosistema Rust que también son compatibles con GPL-3.0 (`Unicode-3.0`, `Unicode-DFS-2016`, `Zlib`, `ISC`, `CC0-1.0`) no se anticipan en la allowlist: se agregan en el PR que introduce el crate, con el nombre del crate y el motivo, para que el revisor las vea. No se aceptan licencias propietarias, `GPL-2.0-only` (incompatible con GPL-3.0) ni `AGPL` sin una decisión del juez.
+Esas cinco últimas van en la allowlist desde el primer `deny.toml`. Sin ellas, `cargo deny` de la Etapa 1 falla en cuanto el workspace depende de `unicode-ident`, `ring`, `libz-sys` u otros crates que las declaran. `cargo deny` sigue fallando si aparece cualquier otra licencia. `Unicode-DFS-2016` no entra en esta lista: si un crate la exige, se agrega en ese PR con el nombre del crate y el motivo. No se aceptan licencias propietarias, `GPL-2.0-only` (incompatible con GPL-3.0) ni `AGPL` sin una decisión del juez.
 
 **NDI y DeckLink son SDK propietarios.** No se redistribuyen, no se commitean headers ni DLL, y no entran en la allowlist.
 
