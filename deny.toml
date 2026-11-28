@@ -1,0 +1,60 @@
+# cargo-deny 0.22. Allowlist de Iglesia Hub (GPL-3.0-only).
+# Unicode-DFS-2016 no está: si un crate la trae, se pide en un PR.
+
+[advisories]
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+# La allowlist es la política del repo, no el grafo de hoy. Casi ninguna
+# licencia está en uso todavía; un warning por cada una no aporta.
+unused-allowed-license = "allow"
+# La excepción de ar_archive_writer se declara antes de que el crate entre.
+unused-license-exception = "allow"
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "MPL-2.0",
+    "LGPL-2.0-only",
+    "LGPL-2.1-only",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-only",
+    "LGPL-3.0-or-later",
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "Unicode-3.0",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "CC0-1.0",
+]
+# ar_archive_writer lo publica rust-lang. Escribe los .rlib / archivos
+# estáticos del compilador (el reemplazo de llvm-ar en el toolchain) y
+# entra como dependencia transitiva de build, no como crate de producto.
+# Su SPDX es `Apache-2.0 WITH LLVM-exception`: Apache-2.0 más la excepción
+# LLVM, un identificador distinto de `Apache-2.0`. No se abre esa variante
+# en la allowlist global para que otro crate no la use sin revisión.
+exceptions = [
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "ar_archive_writer" },
+]
+
+[bans]
+multiple-versions = "warn"
+# `foo = "*"` falla. Un path o git con wildcard en un crate privado
+# (`publish = false`, los miembros del workspace) sigue permitido.
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# Solo crates.io. GPUI, si la UI lo elige, no está en crates.io: el PR que
+# lo agregue suma acá la URL git exacta, con rev fijo, y no abre otros git.
+allow-git = []
+required-git-spec = "rev"

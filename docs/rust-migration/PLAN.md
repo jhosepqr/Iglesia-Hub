@@ -14,7 +14,7 @@ Deps nativas clave: better-sqlite3, grandiose (NDI), macadam (Blackmagic), openm
 - Nadie escribe a Antony directo. Nada de deploy ni releases públicas.
 
 ## Reglas técnicas
-- Rust stable, edition 2021+, workspace en `/crates`, `cargo fmt`, `cargo clippy -D warnings`, `cargo test` y `cargo deny` en CI (GitHub Actions, windows-latest + ubuntu-latest).
+- rustc 1.100.1 (fijado en rust-toolchain.toml), edition 2024, workspace en `/crates`, `cargo fmt`, `cargo clippy -D warnings`, `cargo test` y `cargo deny` en CI (GitHub Actions, windows-latest + ubuntu-latest).
 - Cero `unsafe` salvo FFI documentado en crates `*-sys` aislados.
 - Errores con `thiserror` (libs) y `anyhow` (bin). Logs con `tracing`.
 - Async con `tokio`; estado del motor en un actor único (`tokio::sync::mpsc` + `broadcast` para eventos). Nada de `Arc<Mutex>` compartido con la UI: la UI manda comandos y escucha eventos.
