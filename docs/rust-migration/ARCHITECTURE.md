@@ -50,7 +50,7 @@ FFmpeg, si se enlaza, tiene que ser un build LGPL o GPL (entra en la allowlist).
 
 ### 1.3 Serde y criterio de compatibilidad para QA
 
-`ih-model` e `ih-store` usan `serde` + `serde_json` con las features **`preserve_order`** y **`arbitrary_precision`**.
+`ih-model` e `ih-store` usan `serde` + `serde_json` con las features **`preserve_order`** y **`float_roundtrip`**. **`arbitrary_precision` queda apagada.** Prenderla otra vez rompe el parseo de números en los tipos que usan `#[serde(flatten)]` o un enum `untagged` (abajo).
 
 Reglas de los tipos que se escriben de vuelta a disco:
 
@@ -68,7 +68,7 @@ Reglas de los tipos que se escriben de vuelta a disco:
 
 - Objetos: mismas claves, comparación recursiva, **el orden de las claves no importa**.
 - Arrays: mismo largo, mismo orden, comparación recursiva.
-- Números: igualdad numérica (`1` y `1.0` son iguales). No igualdad léxica del texto que emite `arbitrary_precision`.
+- Números: se comparan por valor, no por la grafía (`1.50` y `1.5` no deciden el pasa/no pasa). `1` y `1.0` son el mismo valor. Entre un `u64`/`i64` y un `f64`, `semantic_eq` convierte los dos a `f64` y compara esos bits. El detalle del entero exacto está más abajo.
 - Strings: igualdad exacta de code points. No se normaliza Unicode (ni NFC ni NFD) para decidir igualdad.
 - `null` y clave ausente **no** son iguales.
 - El round-trip de un archivo no editado es `semantic_eq(parse(original), parse(serialize(parse(original))))`.
@@ -76,34 +76,62 @@ Reglas de los tipos que se escriben de vuelta a disco:
 
 `preserve_order` existe para que un camino que reescribe el `serde_json::Value` original (archivo abierto y guardado sin edición de modelo) mantenga el orden de inserción y los diffs de git sean chicos. No es parte del criterio de aceptación. Los structs serializan sus campos en el orden de la declaración y después el `extra`; eso puede reordenar claves y sigue siendo un round-trip válido.
 
+**Por qué `float_roundtrip` y no `arbitrary_precision`.** FreeShow escribe JSON con `JSON.stringify`. Cada número del archivo es un `f64` de JavaScript. Un entero por encima de 2^53 ya llegó redondeado; `Date.now()` entra en 2^53. `float_roundtrip` hace que el **parseo** de un `f64` reproduzca el bit pattern (el `0.1` que escribió JS). Sin la feature el parseo puede quedar a 1 ULP. La escritura de un `f64` ya usa ryu y emite la grafía más corta que reproduce el valor; la feature no se saca “porque igual escribe bien”. `arbitrary_precision` no recupera dígitos que JS nunca tuvo.
+
+Con `arbitrary_precision`, un número que el parser no entrega como `u64`/`i64`/`f64` exacto se pasa a `deserialize_any` como un mapa de un solo campo, clave `$serde_json::private::Number` (`ParserNumber::String` → `visit_map` en `de.rs` de serde_json; `Number::deserialize_any` cae al mismo mapa). El buffer interno de serde —el que usan `#[serde(flatten)]` hacia un mapa de números y los enums `untagged`— le muestra ese mapa al deserializador tipado, y el campo falla con `invalid type: map, expected …`.
+
+Verificado el 2026-11-28 con serde 1.0.229 y serde_json 1.0.154 (rustc 1.83, prueba local, no está en el repo):
+
+| Entrada | `arbitrary_precision` | `float_roundtrip` |
+| --- | --- | --- |
+| `#[serde(flatten)] HashMap<String, f64>` sobre `{"key":1.0}` (serde-rs/json#1157, sigue abierto) | `invalid type: map, expected f64` | deserializa |
+| struct con un campo `#[serde(untagged)]` y otro `#[serde(flatten)] extra: Map` | no matchea ninguna variante | deserializa |
+| flatten de un struct con un `u32` (`{"out":1,"inner":2}`, serde-rs/json#721) | deserializa en esta versión | deserializa |
+| `u64` / `f64` hermanos de un `flatten` a `Map<String, Value>` (`timestamps.created`, `chords[].pos`, `volume: 0.5`) | deserializa en esta versión | deserializa |
+
+El fallo ya no está en “cualquier número al lado de flatten”: en esta pareja de crates el `u32` aplanado y los hermanos tipados pasan. Sigue estando en el camino que bufferiza el número (`flatten` de un mapa de `f64`, enum `untagged`). El modelo de `.show` usa las dos cosas: `extra` aplanado y enums abiertos (`Media`, tipos de ítem). Por eso la feature queda apagada, no “prendida con cuidado”.
+
+**Enteros exactos, también por encima de 2^53.** Lo que FreeShow escribe como entero (`timestamps.created`, `timestamps.modified`, `chords[].pos`, un `9007199254740993` dentro de `extra`) se tipa `i64`/`u64`, o se deja como `serde_json::Value`. serde_json conserva ese entero **exacto**, también por encima de 2^53. No se redondea a `9007199254740992`. Un campo `f64` se compara como `f64`. Si el campo está tipado `f64`, serde_json escribe `1700000000000.0`: por eso los enteros de FreeShow no se tipan `f64`. El round-trip del campo `u64` sigue siendo el entero exacto, sin `.0`.
+
+`semantic_eq` entre un `u64`/`i64` y un `f64` convierte los dos a `f64` y compara esos bits. Así un `u64` exacto `9007199254740993` y el `f64` que JavaScript habría producido de ese literal se consideran el mismo número en el cruce de tipos. Verificado con serde_json 1.0.154: el token `9007199254740993` queda en `u64` y `as_f64()` da `9007199254740992.0`. `JSON.stringify` de ese literal en Node ya emite `9007199254740992`, porque en JS nunca hubo otro valor. Un `1.5` o un `-1` en un campo `u64` es `ParseError` de **todo** el documento: no se trunca a `1` ni se convierte en `0`, y el archivo en disco no se toca. `-1` en un campo `i64` es válido.
+
+`rust/1-model-show` afirma lo mismo que el plan de pruebas: `f64_roundtrip_timestamps_and_pos`, `u64_rejects_fraction_and_negative`, `f64_roundtrip_float_bits` y `u64_above_mantissa_stays_exact` (`big = 9007199254740993`, 2^53+1, en un campo `u64` y dentro de `extra`). El caso que distingue las features (enum `untagged` o `flatten` de un mapa de `f64`, mensaje `invalid type: map`) vive en `crates/ih-serde-regression`, un miembro de workspace que no es producto: en Cargo las features se unifican, y prender `arbitrary_precision` en el test de `ih-model` se la prendería a la librería. Si ese paquete no compila en `rust/1-model-show`, el PR no pasa.
+
 ### 1.4 Actor, eventos y frames
 
 El estado del motor vive en **un solo actor**. No hay `Arc<Mutex<_>>` ni `Arc<RwLock<_>>` del documento compartido con la UI, con el hilo de render ni con el de decodificación.
 
-- La UI y el resto de los crates mandan `Command` por `tokio::sync::mpsc`.
-- El actor emite `Event` por `tokio::sync::broadcast`.
-- Cada evento lleva `version: u64` monótona. El snapshot también lleva esa versión.
-- La UI no lee structs internos. Pide un `Snapshot` o aplica eventos.
+- La UI y el resto de los crates mandan `Command` por `tokio::sync::mpsc` acotado.
+- El actor emite hechos chicos del documento por `tokio::sync::broadcast`. Cada `Event` lleva `version: u64`.
+- El snapshot y cualquier respuesta puntual van **dentro del comando**, por `tokio::sync::oneshot`. No viajan por el broadcast. Un remote lento que se atrasa pediría el snapshot, lo recibiría tarde por el mismo canal y volvería a disparar `Lagged`.
+- La UI no lee structs internos. Aplica eventos, o pide un `Snapshot` por oneshot.
+
+**Invariante: un incremento de versión es un evento de broadcast.** Si `version` pasa de `n` a `n+1`, el actor emite exactamente un `Event` con esa versión. Un hueco (`version != last + 1`) significa que ese receptor perdió un hecho, y entonces pide snapshot. El hueco es la red de seguridad, no el camino normal del slide.
+
+Lo que solo circula por el `watch` del slide en vivo (el frame lógico que leen `ih-render` e `ih-output`) **no incrementa** la versión del documento. Si un cambio de reproducción tiene que ser observable como hecho (el ítem activo del proyecto, el slide que la UI de edición muestra), ese cambio es el único evento de ese incremento. No hay un segundo canal que también suba la versión.
 
 `RecvError::Lagged` no se ignora y no se “sigue desde el último”. El receptor hace esto:
 
 1. Loguea `tracing::warn` con la cantidad de eventos perdidos.
 2. Descarta su estado local derivado de eventos.
-3. Manda `Command::RequestSnapshot`.
-4. Aplica el `Event::Snapshot { version, state }` y, a partir de ahí, solo eventos con `version` mayor. Si llega un evento cuyo `version` no es `last + 1`, pide snapshot de nuevo.
+3. Manda `Command::RequestSnapshot { reply }` y espera el `Snapshot` en ese `oneshot`.
+4. Aplica el snapshot y, a partir de ahí, descarta eventos con `version <= snapshot.version`. Si un evento posterior no es `last + 1`, pide snapshot de nuevo.
+
+Orden de enganche, en §8: primero `subscribe()`, después el snapshot. Al revés se pierden los eventos que ocurrieron entre el snapshot y la suscripción.
 
 API mínima (firmas de referencia, no código de este PR):
 
 ```rust
 pub enum Command {
-    RequestSnapshot,
-    OpenDataRoot { path: Utf8PathBuf },
-    // el resto crece por etapa; ver §15
+    RequestSnapshot { reply: oneshot::Sender<Snapshot> },
+    OpenShow { id: ShowId, reply: oneshot::Sender<Result<ShowFile, EngineError>> },
+    // el resto de las respuestas puntuales llevan su oneshot; ver §5 y §15
 }
 
 pub enum Event {
-    Snapshot { version: u64, state: Snapshot },
-    // variantes versionadas: ShowOpened { version, .. }, etc.
+    // hechos chicos. No hay variante Snapshot ni Reply.
+    ShowSaved { version: u64, id: ShowId },
+    OutputDisplaced { version: u64, id: OutputId },
 }
 
 pub struct EngineHandle {
@@ -111,11 +139,12 @@ pub struct EngineHandle {
 }
 
 impl EngineHandle {
-    pub async fn request_snapshot(&self) -> Result<(), EngineError>;
+    /// Receptor nuevo. Se llama antes de pedir el snapshot.
+    pub fn subscribe(&self) -> broadcast::Receiver<Event>;
 }
 ```
 
-`Snapshot` es un DTO de solo lectura (shows recortados, proyecto activo, salidas lógicas). No contiene `Sender`, ventanas ni frames.
+`Snapshot` es un DTO de solo lectura (shows recortados, proyecto activo, salidas lógicas) y viaja solo por el oneshot. No contiene `Sender`, ventanas ni frames. La UI, que no corre dentro de tokio, no hace `.await` de ese oneshot: en un frame posterior mira `try_recv` (§9).
 
 **Los frames de video y de render no entran al actor ni al broadcast de eventos.** Un frame 1080p a 60 Hz saturaría el canal, dispararía `Lagged` en la UI y metería el documento detrás del pixel. El camino de frames es otro:
 
@@ -347,11 +376,11 @@ Overlays, templates, themes, stage y events son mapas `id → documento` en su J
 ### 3.6 Riesgos de compatibilidad que ya están en el código
 
 - `parseJSON` (`files.ts`) ante un JSON inválido corta en el primer `}}]` y suma 3 caracteres, y reintenta. Puede aceptar un archivo truncado y tirar el resto, o fallar y dejar el show fuera de la librería **sin borrar el archivo**. Settings inválidos sí se borran (`store.ts`, `checkStores`).
-- El save concurrente se pierde (`isSaving` en `save.ts`). El actor serializa los comandos de escritura; no se copia ese descarte.
-- Windows: `safeStoreSet` reintenta `EPERM` (archivo bloqueado o de solo lectura).
+- El save concurrente se pierde (`isSaving` en `save.ts`). El actor no descarta el save que ya entró; dos saves del mismo archivo se ordenan por generación (§12) para que el viejo no pise al nuevo.
+- Windows: `safeStoreSet` reintenta `EPERM` (archivo bloqueado o de solo lectura). El reemplazo atómico reintenta con tope y, si un lector externo no comparte el delete, termina en `StoreError::Busy` (§12).
 - Nombres de archivo: `sanitizeFileName` quita `<>:"/\|?*` y controles ASCII, y los puntos o espacios finales. `saveShow` **no** pasa el nombre por esa función: un show llamado `CON` o `Canción.` depende de lo que haga Win32. Ver §12.
-- El filesystem de Windows no distingue mayúsculas. El `Map` de `loadShows` sí. Dos archivos `A.show` y `a.show` colisionan al leer.
-- Números de JSON mayores que 2^53 no son exactos en JS. Los timestamps de `Date.now()` entran en ese rango. Igual se usa `arbitrary_precision` para no cambiar otros números (posiciones, duraciones) al pasar por Rust.
+- El filesystem de Windows no distingue mayúsculas. El `Map` de `loadShows` sí. `A.show` y `a.show`, y `Canción.show` en NFC y en NFD, son `StoreError::NameCollision` (§12): dos paths en el error, sin reescritura y sin fundirlos en un id. En NTFS la mayúscula es el mismo archivo; NFC y NFD son dos archivos y pueden ser dos shows.
+- Números de JSON mayores que 2^53 no son exactos en JS (`JSON.stringify(9007199254740993)` ya sale `9007199254740992`). Si el texto trae el entero, serde_json lo guarda en `u64` exacto, también por encima de 2^53 (§1.3). Los timestamps de `Date.now()` entran en el rango seguro y se tipan `u64`, no `f64`.
 
 ## 4. `src/server`
 
@@ -397,7 +426,7 @@ Agrupación en comandos del actor (el nombre del comando, no el string IPC):
 | Sync | `CLOUD_SYNC`, `CAN_SYNC` | etapa 6, crate `ih-cloud` |
 | Red | servers | etapa 6, `ih-net` observa eventos; no es un comando de cada tecla |
 
-La UI manda un comando y sigue. El resultado vuelve como evento (`ShowOpened`, `Snapshot`, `EngineError`). No hay un `invoke()` que bloquee el hilo de GPUI. Donde hoy el IPC espera respuesta (`requestToMain`, timeout 15 s), el equivalente es un `request_id` dentro del comando y un evento `Reply { request_id, result }`.
+La UI manda un comando con `try_send` y sigue (§9). El broadcast lleva el hecho (`ShowSaved { version, id }`, `OutputDisplaced`, `EngineError` cuando es un fallo que todos tienen que ver). El resultado puntual —el snapshot, el show que se acaba de abrir, el error de *ese* `OpenShow`— vuelve por el `oneshot::Sender` que viaja dentro del comando (`RequestSnapshot { reply }`, `OpenShow { id, reply }`). No hay un `Reply { request_id }` en el broadcast, y no hay un `invoke()` que bloquee el hilo de GPUI: el hilo de la UI guarda el `Receiver` y en un frame posterior llama `try_recv`. El timeout de 15 s de `requestToMain` pasa a ser “en este frame todavía no llegó”.
 
 ## 6. Tabla de formatos para QA
 
@@ -438,7 +467,7 @@ Riesgo: bajo (reemplazo maduro), medio (hay que envolver o el comportamiento cam
 | Dependencia actual | Dónde | Reemplazo | Riesgo |
 | --- | --- | --- | --- |
 | `better-sqlite3` | `import.ts`, solo lectura de bases ajenas | `rusqlite` en `ih-import` (lectura) y, aparte, en `ih-store` como índice nuevo | Bajo para leer. No hay schema FreeShow que migrar. |
-| `electron-store` | `data/store.ts` | JSON + `serde` en `ih-store`. Escritura atómica (archivo temporal + rename) y reintento ante `EPERM` | Medio. Hay que respetar portable/no portable, minify vs pretty, y no partir claves de `media.json` por `.` |
+| `electron-store` | `data/store.ts` | JSON + `serde` en `ih-store`. Escritura atómica (§12) también para `.show`, `projects.json` y `media.json`, no solo para estas stores. Reintento ante `EPERM`/`EACCES` | Medio. Hay que respetar portable/no portable, minify vs pretty, y no partir claves de `media.json` por `.` |
 | `grandiose` (NDI) | `capture/streamReceiverProcess.ts`, `ndi/` | `libloading` en `ih-output-ndi-sys`, feature off | Alto. SDK propietario, no se redistribuye. Sin la DLL del usuario, NDI no existe y la app igual arranca. |
 | `macadam` (DeckLink) | `blackmagic/` | `libloading` en `ih-output-decklink-sys`, feature off | Alto. Igual que NDI. El SDK es distinto por versión de Desktop Video; se carga en runtime y se prueba contra la DLL instalada, no en CI. |
 | `openmediatransport` | `omt/` | `ih-output-omt-sys` con el mismo patrón hasta ver la licencia | Alto hasta confirmar licencia y estabilidad del protocolo. |
@@ -523,18 +552,27 @@ pub fn semantic_eq(a: &serde_json::Value, b: &serde_json::Value) -> bool;
 pub fn open_root(path: &Utf8Path) -> Result<DataRoot, StoreError>;
 impl DataRoot {
     pub fn list_shows(&self) -> Result<Vec<TrimmedShow>, StoreError>;
-    pub fn read_show(&self, name: &str) -> Result<ShowFile, StoreError>;
+    /// Por id, no por nombre de archivo. El mapa id → path vive en ih-store.
+    pub fn read_show(&self, id: &ShowId) -> Result<ShowFile, StoreError>;
     pub fn write_show(&self, file: &ShowFile) -> Result<(), StoreError>; // etapa posterior a la lectura
 }
 ```
 
+El archivo en disco se llama `(name || id) + ".show"` (`save.ts`). El nombre cambia cuando el usuario renombra el show. Quien llama a `read_show` pasa el `Show.id`. El mapa id → path vive dentro de `ih-store`. `A.show`/`a.show`, y `Canción.show` en NFC y en NFD, son `StoreError::NameCollision`: no se reescribe nada y no se funden en un id (§12). La comparación NFC + case fold de «¿es el mismo medio?» no elige el `.show`.
+
 `ih-core`:
 
 ```rust
-pub fn spawn(root: DataRoot) -> (EngineHandle, broadcast::Receiver<Event>);
-// EngineHandle::send(Command) -> Result<(), EngineError>
-// Command::{RequestSnapshot, OpenShow, Save, Undo, Redo, Advance, ...}
+pub fn spawn(root: DataRoot) -> EngineHandle;
+// EngineHandle::subscribe(&self) -> broadcast::Receiver<Event>
+// EngineHandle::try_send(Command) -> Result<(), TrySendError<Command>>
+// Command::RequestSnapshot { reply: oneshot::Sender<Snapshot> }
+// Command::OpenShow { id, reply: oneshot::Sender<Result<ShowFile, EngineError>> }
 ```
+
+`spawn` devuelve solo el handle. Cada cliente llama `subscribe()` y recibe su propio `Receiver`. Devolver un único `Receiver` desde `spawn` deja a la UI, a `ih-net` y al test compartiendo un canal que solo uno puede recibir.
+
+Orden, siempre: `subscribe()` y **después** `RequestSnapshot`. El cliente tira los eventos con `version <= snapshot.version`. Pedir el snapshot primero y suscribirse después pierde los hechos que el actor emitió en el medio.
 
 `ih-bible`:
 
@@ -566,10 +604,12 @@ ih-cli snapshot
 
 Un task de tokio dueño de `EngineState` (librería cargada, proyecto abierto, undo, salidas lógicas). Nadie más tiene `&mut EngineState`. No se clona el estado para “irle a mirar un campo” desde la UI.
 
-- Comandos: `mpsc` con capacidad acotada (p. ej. 256). Si está lleno, `send` espera; `try_send` solo para eventos de UI que pueden coalescerse (mover un fader). Un save no se descarta: queda en la cola. Eso corrige el `isSaving` de `save.ts`.
-- Eventos: `broadcast` con capacidad acotada (p. ej. 64). Es un canal de hechos de documento, no de pixels.
-- I/O de disco: `tokio::task::spawn_blocking` llamado **desde el actor**, o un worker de disco que responde por otro `mpsc` de vuelta al actor. El actor no hace `std::fs` dentro del task async en un directorio de red.
-- Undo/redo: pila dentro del actor (`History` de hoy). Un comando `Undo` emite el mismo tipo de evento que la edición original, con la versión nueva.
+- Comandos: `mpsc` con capacidad acotada (p. ej. 256). Desde la UI siempre `try_send`. El hilo de GPUI (o Slint) no es un contexto de tokio: `send().await` no tiene runtime ahí y, si se lo empuja a uno, el frame espera la cola. `blocking_send` congela ese hilo y, llamado desde un runtime, puede panic. Cola llena: la UI muestra “motor ocupado” o junta el gesto (un fader se queda con el último valor) y reintenta en un frame posterior. El frame no espera.
+- Un save que **entró** a la cola no se tira. Eso corrige el `isSaving` de `save.ts`, que descarta el save concurrente. Si `try_send` devolvió `Full`, el save no entró: lo reintenta la UI, sin bloquear. No se cambia la espera del `mpsc` por una espera del `oneshot`: la UI también mira `try_recv` en un frame posterior.
+- Eventos: `broadcast` con capacidad acotada (p. ej. 64). Hechos chicos del documento, cada uno con la versión que ese hecho incrementó (§1.4). Ni pixels, ni snapshot, ni la respuesta de un comando.
+- I/O de disco: el actor **no** hace `.await` de un `spawn_blocking` dentro del loop. Un save a `Z:\` no puede dejar `Advance` esperando el disco. El loop sigue; el worker avisa con un mensaje (`SaveFinished { id, result }`) cuando termina. El `oneshot` del comando se completa en ese mensaje. El actor no hace `std::fs` en el task async.
+- Saves: **escrituras serializadas por ruta, gana el último comando.** El orden es el de llegada al actor. El `Save` congela los bytes en el momento en que el comando se acepta, no cuando arranca el hilo. Dos `Save` del mismo path pueden terminar al revés si cada uno va en su `spawn_blocking`; la generación anterior a la última escritura aceptada para esa ruta se descarta y no toca el archivo (§12). El test es `saves_same_path_are_ordered`: dos saves desordenados, y el archivo final es el del segundo comando.
+- Undo/redo: pila dentro del actor (`History` de hoy). Un comando `Undo` emite exactamente un evento, con la versión nueva.
 
 ### Qué no corre en el actor
 
@@ -580,9 +620,9 @@ Un task de tokio dueño de `EngineState` (librería cargada, proyecto abierto, u
 | Present en cada monitor | hilo de `ih-output` | textura compartida; status a pocos Hz |
 | NDI / DeckLink / OMT | hilos del `*-sys`, arrancados por `ih-output` | igual, metadatos |
 | MIDI, OSC, LTC, sockets | tasks de `ih-net` | traducen a `Command` (un note-on puede ser `TriggerAction`) |
-| UI GPUI o Slint | hilo de la UI | `EngineHandle` + `broadcast::Receiver<Event>` |
+| UI GPUI o Slint | hilo de la UI | `try_send` al `EngineHandle`, `subscribe()` para los hechos, `try_recv` del oneshot en un frame posterior |
 
-El `watch` del slide actual es estado de reproducción, lo escribe solo el actor (o un task de playback que el actor posee) y lo leen render y output. Sigue siendo un dueño único. No es un mutex compartido con la UI: la UI recibe el evento `SlideChanged` para dibujar el preview de edición, y el programa en vivo lee el `watch`.
+El `watch` del slide actual es estado de reproducción, lo escribe solo el actor (o un task de playback que el actor posee) y lo leen render y output. Sigue siendo un dueño único. No es un mutex compartido con la UI. Un avance que solo pisa ese `watch` no incrementa la versión del documento y no emite evento. La UI de edición se entera por el evento del hecho que sí cambió el documento (`SlideChanged` con su versión), y el programa en vivo lee el `watch`.
 
 ### `Lagged` y resincronización
 
@@ -591,10 +631,10 @@ El `watch` del slide actual es estado de reproducción, lo escribe solo el actor
 Contrato:
 
 - El cliente tira lo que estaba aplicando.
-- Manda `Command::RequestSnapshot`.
-- El actor responde `Event::Snapshot { version, state }` con la versión **actual**, no con la que el cliente perdió.
+- Manda `Command::RequestSnapshot { reply: oneshot::Sender<Snapshot> }`. El snapshot de ese cliente no entra al broadcast: otro suscriptor no lo recibe y un receptor lento no lo vuelve a perder.
+- El actor responde por ese oneshot con la versión **actual**, no con la que el cliente perdió.
 - El cliente ignora eventos con `version <= snapshot.version`.
-- Si entre el pedido y el snapshot se cuela otro `Lagged`, repite el pedido. Un solo snapshot en vuelo por cliente (`request_id`).
+- Si entre el pedido y el snapshot se cuela otro `Lagged`, repite el pedido. Un solo snapshot en vuelo por cliente (un oneshot abierto).
 
 El snapshot no incluye frames ni el bitmap de la salida. Incluye ids, nombres, el ítem activo del proyecto, el slide lógico en salida y el estado de las salidas (bounds, display id, `displaced`). Quien necesite la imagen se engancha al slot de la salida.
 
@@ -680,10 +720,10 @@ DPI mixto es criterio del prototipo de UI (§14), pero el motor guarda bounds en
 | BOM UTF-8 (`EF BB BF`) | se quita al leer y no se escribe. No es un error. El criterio semántico ignora el BOM. |
 | UTF-16 | `ParseError::Encoding`. FreeShow lee con `utf8`. No se adivina el encoding. SongBeamer (`converters/songbeamer.ts`) sí quita BOM; eso queda en `ih-import`, no en el parser de `.show`. |
 | Surrogates sueltos (`\uD800` sin par) | `serde_json` no los mete en un `String`. Error tipado `ParseError::Encoding`, no un panic. Un emoji bien formado (par subrogado en JSON, scalar en Rust) es un string normal. |
-| Unicode en letras | se guarda tal cual. No hay normalización NFC/NFD al leer ni al escribir. La búsqueda (NDF + quitar diacríticos, como `formatSearch`) es un índice aparte. |
+| Unicode en letras | se guarda tal cual. No hay normalización NFC/NFD al leer ni al escribir. La búsqueda (NFD + quitar diacríticos, como `formatSearch`) es un índice aparte. |
 | RTL | el archivo no guarda dirección. Hebreo y árabe son strings en orden lógico. La UI decide el bidi. No se insertan marcas de dirección al guardar. |
 | Emoji y `chords[].pos` | `pos` se documenta y se testea como offset UTF-16. En Rust se cuenta con `encode_utf16().count()`, no con `.chars()` ni con graphemes. Un emoji en el medio desplaza `pos` dos unidades UTF-16. Un test de golden cubre un acorde después de un emoji y otro después de un carácter combinante. |
-| Números | `arbitrary_precision`. No se convierten a `f64` en el borde del archivo. |
+| Números | `float_roundtrip`. Un token entero queda en `u64`/`i64` exacto, también por encima de 2^53 (`9007199254740993` no pasa a `9007199254740992`). Esos campos no se tipan `f64`: serde_json les pondría `.0`. Un `1.5` o un `-1` en un `u64` es `ParseError` de todo el documento. `semantic_eq` entre entero y `f64` convierte los dos a `f64`. |
 | `NaN` / `Infinity` | JSON estándar no los tiene. Si aparecen, error de sintaxis (JS los habría escrito como `null`). |
 
 Tests de esta tabla entran en `rust/1-model-show`, no en este PR.
@@ -702,7 +742,43 @@ Reglas para `ih-store` / `ih-model`:
 - `~` no se expande. No es el home. Si el usuario guardó un path que contiene el carácter, se respeta.
 - UNC (`\\servidor\recurso\...`) y unidades de red (`Z:\`) se conservan. Un rename entre volúmenes que devuelva el equivalente de `EXDEV` se hace copy + delete, como `moveFileAsync` en `files.ts`.
 - Nombres reservados (`CON`, `PRN`, `AUX`, `NUL`, `COM1`, `LPT1`) y los que terminan en punto o espacio: `save` devuelve `StoreError::InvalidFileName` en vez de dejar que Win32 los recorte en silencio. Al **leer**, un archivo que ya existe se abre igual; no se renombra solo por escanear la carpeta.
-- Comparación de nombres de archivo para “¿es el mismo media?”: NFC + case fold, como `normalizeFileNameForMatch`. Las letras del show no pasan por esa función.
+- «¿Es el mismo medio?» (`show.media`, `locateMediaFile`): NFC + case fold, como `normalizeFileNameForMatch`. Las letras del show no pasan por esa función. El nombre del `.show` **no** usa ese pliegue para elegir un archivo. NFC y NFD en el nombre del show son colisión, como sigue.
+
+### Colisión de nombres de `.show` (mayúsculas, NFC, NFD)
+
+`read_show` sigue siendo por `Show.id`. La colisión se detecta al **listar** `Shows/`, antes de indexar.
+
+1. Cada entrada del directorio es un candidato. En NTFS `A.show` y `a.show` son el mismo archivo; en el CI de Linux pueden ser dos. `Canción.show` en NFC y el mismo nombre en NFD son **dos archivos** en NTFS y pueden ser dos shows.
+2. `ih-store` arma una clave de detección, `case_fold(nfc(file_name))`, y agrupa las entradas. Esa clave no es el id del show y no se escribe en el JSON.
+3. Una sola entrada en la clave: se abre ese path, se lee el `id` de adentro y se guarda en el mapa id → path.
+4. Dos o más entradas en la misma clave: `StoreError::NameCollision { paths }`. No se elige una, no se reescribe, no se borra, no se funden en un id. `open_root` / `list_shows` fallan con ese error y los dos paths van en el error para que la UI los muestre.
+5. Resuelto el caso (el usuario renombra uno de los archivos, afuera del motor), un nuevo `open_root` indexa el que queda. El motor no renombra solo.
+
+La misma clave detecta `A.show`/`a.show` y el par NFC/NFD. El resultado es el mismo error tipado. No es un merge.
+
+### Escritura atómica y saves
+
+Vale para `.show`, `projects.json`, `media.json`, `settings.json` y `settings_synced.json`. Hoy `writeFile` (`files.ts`) es `fs.writeFileSync` sobre el destino: un corte lo deja a medias. `safeStoreSet` solo reintenta `EPERM` tres veces sobre electron-store.
+
+**Escrituras serializadas por ruta, gana el último comando.** El orden es el de llegada al actor.
+
+- Al aceptar el `Save`, el actor copia los bytes de ese momento y `ih-store` les asigna una generación monótona **de esa ruta**. El hilo de disco escribe esos bytes. No vuelve a leer el show cuando arranca.
+- Hay una cola (o un lock) por path. Un solo rename en vuelo por ruta. Otra ruta sigue en paralelo.
+- Si la generación que termina es anterior a la última escritura aceptada para esa ruta, se descarta: se borra el temporal y **no se toca** el destino. El oneshot de ese comando vuelve `StoreError::Superseded`. El archivo queda con el último comando.
+- Test `saves_same_path_are_ordered`: dos `Save` del mismo `.show`. La escritura del primero se frena y termina después de la del segundo. El archivo final es el contenido del **segundo** comando. El primero no lo pisa al completar.
+- Test `save_snapshots_state_at_request`: entre la aceptación y el `spawn_blocking` el show cambia. El archivo tiene el snapshot del comando, no esa mutación.
+
+Procedimiento de cada escritura que sí llega a disco:
+
+1. Temporal en el **mismo directorio** que el destino (`Canto.show.tmp-<id>`). No `%TEMP%` ni `/tmp` si el show está en otro volumen: el rename dejaría de ser atómico (`EXDEV`).
+2. `sync_all` del temporal antes del replace.
+3. En Windows, si el destino existe: `ReplaceFileW`. Si no existe: `MoveFileExW` con `MOVEFILE_REPLACE_EXISTING` y `MOVEFILE_WRITE_THROUGH`. En el resto, `rename` en el mismo directorio.
+4. Los lectores de `ih-store` abren con `std::os::windows::fs::OpenOptionsExt::share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)`. El test `rename_replaces_whole_file` abre el lector del loop con el mismo flag. Sin `FILE_SHARE_DELETE`, `MoveFileExW` / `ReplaceFileW` fallan por violación de uso compartido. En Rust 1.83 el default de `OpenOptions::new` ya trae esos tres flags; se fijan igual, a mano, para que un helper que arme las opciones de cero no los pierda.
+5. Un lector externo abierto **sin** `FILE_SHARE_DELETE` (FreeShow viejo, antivirus, OneDrive, Dropbox) hace fallar el replace. Reintentos con tope y backoff: 8 intentos, espera inicial 20 ms, se duplica cada vez y se capa en 500 ms. No hay un noveno intento ni un loop. Después de los 8, `StoreError::SharingViolation`. El archivo anterior sigue entero.
+6. `EACCES` y `EPERM` usan el mismo tope y el mismo backoff.
+7. Si el proceso muere antes del replace, el destino anterior sigue intacto. El temporal no se adopta como `.show`. Al abrir la carpeta se borran los `*.tmp-*` con mtime de más de 30 minutos. Uno más nuevo se deja: puede ser un save en curso.
+
+Conflicto con un escritor de afuera (M3): al leer se guarda el hash del contenido (y el mtime, para un chequeo barato). Antes del replace, si el hash cambió, `StoreError::Conflict` y no se escribe. El watcher de la carpeta puede esperar a la Etapa 2; la detección en el momento de guardar no.
 
 ## 13. FFmpeg frente a GStreamer
 
@@ -755,17 +831,17 @@ La definición de “terminado” del plan no cambia. Acá se parten solo las Et
 | PR | Entrega | Aceptación |
 | --- | --- | --- |
 | `rust/1-workspace-ci` | `/crates` con el workspace vacío (un `ih-model` que compila y un test trivial), `rust-toolchain.toml` stable, `deny.toml` con la allowlist de §1.2, workflow de GitHub Actions. **Este es el PR que enciende CI.** | `fmt`, `clippy -D warnings`, `test` y `cargo deny check` verdes en `windows-latest` y `ubuntu-latest`. El build de Electron no se toca. Cero `unsafe`. |
-| `rust/1-model-show` | `Show`, `Slide`, `Item`, `Line`, `Layout`, `SlideData`, `Media` y el sobre `[id, show]`. Parseo de §11. `semantic_eq`. | Golden de §16 que cubren show: round-trip semántico, clave desconocida, clave ausente, emoji+`pos` UTF-16, BOM, truncado estricto vs `parse_show_compat`. `cargo test` verde en los dos OS. |
+| `rust/1-model-show` | `Show`, `Slide`, `Item`, `Line`, `Layout`, `SlideData`, `Media` y el sobre `[id, show]`. Parseo de §11. `semantic_eq`. `crates/ih-serde-regression` con `arbitrary_precision` apagada en el crate de producto. | Golden de §16. Además: `timestamps` y `chords[].pos` como `u64` sin `.0`; `9007199254740993` (2^53+1) exacto en un campo `u64` y en `extra`; `semantic_eq` de ese `u64` contra el `f64` del mismo literal es verdadero (los dos se convierten a `f64`); `1.5` o `-1` en un `u64` es `ParseError` de todo el documento; el paquete de regresión falla con `invalid type: map` si la feature prohibida está prendida. |
 | `rust/1-model-library` | `Bible`, `Project`, `Output` (el dato, no la ventana), `Stage`, settings y overlays/templates como tipos. | Un golden por tipo, mismo criterio semántico. Un `.fsb` objeto suelto se lee; un `.show` objeto suelto no. |
-| `rust/1-store-read` | `ih-store` abre una carpeta copiada con la forma de §3.1 y lista shows, proyectos y biblias. Paths con `camino`/`dunce`. Solo lectura. | El test corre en Windows y en Ubuntu. Incluye un path con `ñ` y uno largo. No modifica ningún archivo del fixture (hash del directorio igual al salir). No reescribe ids duplicados. |
+| `rust/1-store-read` | `ih-store` abre una carpeta copiada con la forma de §3.1 y lista shows, proyectos y biblias. Paths con `camino`/`dunce`. Lectura por id. En Windows cada lectura usa `FILE_SHARE_READ \| FILE_SHARE_WRITE \| FILE_SHARE_DELETE`. | El test corre en Windows y en Ubuntu. Incluye un path con `ñ` y uno largo. No modifica ningún archivo del fixture (hash del directorio igual al salir). No reescribe ids duplicados. `A.show`/`a.show` y el par NFC/NFD de `Canción.show` devuelven `StoreError::NameCollision` con los dos paths. |
 | `rust/1-store-index` | SQLite (`rusqlite`) con migraciones, como índice reconstruible (id, nombre, texto de búsqueda). No es la fuente de verdad. | Borrar el `.sqlite` y volver a abrirlo regenera el índice desde los `.show`. Un backup de la Etapa 1 puede ser “copiar la carpeta”; el zip compatible con FreeShow puede esperar a un PR de store posterior si este se pasa de tamaño. |
 
 ### Etapa 2 — núcleo
 
 | PR | Entrega | Aceptación |
 | --- | --- | --- |
-| `rust/2-core-actor` | Actor, `Command`, `Event` versionado, `RequestSnapshot`, manejo de `Lagged`. Estado todavía chico (la raíz abierta y la lista de shows). | Test: un receptor lento recibe `Lagged`, pide snapshot y queda con la misma versión que el actor. Ningún test usa `Mutex` del estado en el hilo del “cliente”. |
-| `rust/2-core-shows` | Abrir, editar en memoria, undo/redo, guardar `.show` con el criterio semántico. | Golden: editar el nombre y guardar cambia `name` y no pierde `extra`. Undo restaura. Lectura de un show corrupto devuelve `ParseError` y el archivo queda igual. |
+| `rust/2-core-actor` | Actor, `Command`, `Event` versionado, `RequestSnapshot { reply }` por oneshot, `subscribe()` antes del snapshot, manejo de `Lagged`. Estado todavía chico. | Un receptor lento recibe `Lagged`, pide snapshot por oneshot y queda con la versión del actor; el otro suscriptor no ve ese snapshot. Suscribir primero y pedir snapshot después no pierde el hecho del medio. Un incremento de versión emite un solo evento; el `watch` del slide no sube la versión. `try_send` con la cola llena vuelve `Busy` sin bloquear el hilo. |
+| `rust/2-core-shows` | Abrir, editar en memoria, undo/redo, guardar `.show`, projects, media y settings con el replace de §12. | **Escrituras serializadas por ruta, gana el último comando** (orden de llegada al actor). `saves_same_path_are_ordered`: dos saves desordenados, el archivo final es el del segundo comando. `save_snapshots_state_at_request`: los bytes son los del momento en que el comando se aceptó. Crash antes del rename deja el archivo anterior. Lector Windows con `FILE_SHARE_DELETE`. Sin ese flag, 8 intentos (20 ms, se duplica, tope 500 ms) y `StoreError::SharingViolation`. Hash cambiado afuera: `StoreError::Conflict`. `*.tmp-*` de más de 30 minutos se borra al abrir la carpeta. |
 | `rust/2-core-projects` | Cargar `projects.json`, elegir ítem, avanzar y retroceder slide según el layout activo. | `ih-cli` aún no; un test de librería recorre un proyecto de tres shows y uno de tipo `video` (el id es un path, no se abre el archivo). |
 | `rust/2-bible` | `ih-bible`: referencia (libro, capítulo, verso) y búsqueda simple sobre un `.fsb`. | Golden de biblia chica. Un libro ausente es error tipado. |
 | `rust/2-import-text` | txt y ChordPro → `ShowFile`, sin escribir disco salvo que el test lo pida en un temp. | Comparar el `Show` con el que producen `txt.ts` y `chordpro.ts` sobre los mismos fixtures (golden). Acordes en `pos` UTF-16. |
@@ -817,7 +893,7 @@ Carpeta “real” para `rust/1-store-read`: un directorio fixture con `Shows/`,
 
 ## 17. Riesgos y lo que todavía hay que escalar
 
-Cerrado en §1 y no se vuelve a preguntar: allowlist de licencias, NDI/DeckLink por `libloading`, criterio semántico del JSON, actor único con snapshot ante `Lagged`, frames fuera del actor, CI en el primer PR de la Etapa 1, motor independiente de la UI.
+Cerrado en §1 y no se vuelve a preguntar: allowlist de licencias, NDI/DeckLink por `libloading`, criterio semántico del JSON (`float_roundtrip`, entero `u64` exacto también por encima de 2^53, `semantic_eq` entre entero y `f64` convierte los dos a `f64`), actor único con snapshot y respuestas puntuales por oneshot, un incremento de versión = un evento, `try_send` desde la UI, escrituras serializadas por ruta (gana el último comando, orden de llegada al actor), replace atómico con `FILE_SHARE_DELETE` en los lectores propios, colisión tipada de `A.show`/`a.show` y de NFC/NFD sin fundir ids, frames fuera del actor, CI en el primer PR de la Etapa 1, motor independiente de la UI.
 
 Sigue abierto, y lo decide el juez (o el prototipo que este documento nombra):
 
@@ -839,6 +915,6 @@ Riesgos ya vistos en el código, que los PRs de store y de output tienen que nom
 
 - Reescritura silenciosa de ids duplicados al cargar (`loadShows`). La lectura Rust no la imita.
 - Borrado de JSON de settings si no parsea (`checkStores`). Rust no borra.
-- `isSaving` que tira un save. El actor no lo tira.
+- `isSaving` que tira un save. Un save que ya entró no se tira. Dos saves del mismo path: escrituras serializadas por ruta, gana el último comando.
 - `getRenderBounds` que cambia de scale factor cuando el monitor desaparece. El present nuevo se pausa en vez de recapturar a otro DPI.
-- Case-folding de NTFS contra un mapa case-sensitive.
+- Case-folding de NTFS contra un mapa case-sensitive. `A.show`/`a.show` y el par NFC/NFD son `NameCollision`, no un id elegido en silencio (§12).
