@@ -34,3 +34,11 @@ Si el buffer se llena, se descarta y se trata como `RecvError::Lagged`: se tira 
 ## M5. Sin GPU, el aviso tiene que ser legible
 
 En el commit `392ce7fe`, QA abrió `ih-app` en esta VM sin un ICD de Vulkan usable. El proceso se caía con `NoSupportedDeviceFound` (`blade-graphics` 0.7.1, `vulkan/init.rs`). Desde `39ceccd6` el spike atrapa ese fallo, muestra un aviso y sale con código 1. En Windows el aviso es un `MessageBox`. El camino de Direct3D 11 de la notebook se confirma en la Parte C de [WINDOWS-CHECKLIST.md](./WINDOWS-CHECKLIST.md): si no abre, el cuadro se lee y el proceso no queda colgado. Esa parte todavía no se corrió.
+
+## N8. En la Etapa 2 el rename no reencamina el save
+
+`UI.md` §3.1 y §3.5 copian ARCHITECTURE §12 en `11727d3`: `ShowRename` reencamina un `ShowSave` pendiente a la ruta nueva, o ese save sale `Superseded`, y el corte de `version` es por ruta.
+
+Lo acordado para la Etapa 2 es otro. El rename sube la `version`. El pendiente sale `Superseded` sin reencaminar. El corte de versión va por `ShowId`, no por ruta. Si el corte queda por ruta, después del rename la ruta nueva arranca sin historial y un save viejo reintentado entra.
+
+`rust/2-core-shows` no implementa el reencaminado al pie de la letra. Cuando se corrija ARCHITECTURE, las frases de `UI.md` cambian en el mismo PR. Hasta entonces el texto de `UI.md` sigue a `11727d3` y esta nota es la que manda para la Etapa 2.

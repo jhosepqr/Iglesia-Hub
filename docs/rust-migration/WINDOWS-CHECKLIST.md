@@ -1,10 +1,10 @@
-Requisitos: bajá los tres zip sin compilar nada (GPUI, Slint por software y Slint por GPU) desde los artifacts de abajo, retención 90 días. La Parte B necesita un monitor externo, o la escala de Windows distinta en el segundo monitor.
+Requisitos: bajá los tres zip sin compilar nada (GPUI, Slint por software y Slint por GPU) desde los artifacts de abajo. Vencen el 26/02/2027 (`expires_at` 2027-02-26T22:37:40Z en los tres). Si ya vencieron, en Actions abrí «spike gpui windows» y «spike slint windows», Run workflow, rama `rust/0-ui-spike-gpui`, y dejá el input `ref` en `spike-ui-17a969c8` (el tag de `17a969c8`): el workflow hace checkout de ese ref y los exe salen de ese código. Re-run del run viejo no regenera: GitHub solo lo permite hasta 30 días después. La Parte B necesita un monitor externo, o la escala de Windows distinta en el segundo monitor.
 
 # Checklist de Windows para Antony
 
-Notebook Dell, Windows 11 Pro, Intel Iris Xe, sin pantalla táctil. Si no hay monitor externo, hacé la Parte A y la Parte C, y en la Parte B escribí «sin monitor». Son unos 15 minutos. Un reinicio alcanza para el arranque en frío: después abrís los tres exe en ese orden y cronometrás cada uno. No hace falta reiniciar tres veces.
+Notebook Dell, Windows 11 Pro, Intel Iris Xe, sin pantalla táctil. Si no hay monitor externo, hacé la Parte A y la Parte C, y en la Parte B escribí «sin monitor». Son unos 15 minutos. Para C2 reiniciá antes de cada exe: abrir uno calienta las DLL de D3D/DXGI del siguiente, así que un solo reinicio no alcanza para los tres.
 
-Cada zip trae un solo exe. Doble clic, sin flags. La ventana tiene que mostrar estas cinco líneas: toolkit, renderer, escala, DPI, px lógicos y px físicos. Copiá esos números a la tabla. El botón «Pantalla completa» entra y sale.
+Cada zip trae un solo exe. Doble clic, sin flags. La ventana tiene que mostrar estos seis datos: toolkit, renderer, escala, DPI, px lógicos y px físicos. No muestra el hash del build: anotá en la planilla el ref del run (en estos links, `17a969c8`; si regenerás, el input `ref`). Copiá escala, DPI y px a la tabla. El botón «Pantalla completa» entra y sale.
 
 | Zip | Exe | Qué tiene que decir el renderer |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ Hacela con los tres exe. Cerrá uno antes de abrir el otro.
 
 Dejá la notebook en 125 % y abrí el exe.
 
-Pasa: el texto se ve nítido, no borroso; las cinco líneas y el botón entran enteros, el layout no se corta; la ventana sigue en la pantalla de la notebook; el proceso no crashea. Anotá escala, DPI, lógicos y físicos.
+Pasa: el texto se ve nítido, no borroso; los seis datos y el botón entran enteros, el layout no se corta; la ventana sigue en la pantalla de la notebook; el proceso no crashea. Anotá escala, DPI, lógicos y físicos.
 
 No pasa: texto lavado, una línea cortada, la ventana se va a un monitor que no está, o el proceso desaparece solo.
 
@@ -112,13 +112,13 @@ No pasa: no aparece el proceso, la columna no se puede leer, o al cerrar la vent
 
 ### C2. Arranque en frío
 
-Después de reiniciar la PC, o en la primera apertura de cada exe, cronometrá desde el doble clic hasta que la ventana es usable (se leen las cinco líneas y el botón responde). Anotá los segundos.
+Antes de cronometrar ese exe: clic derecho al zip → Propiedades → Desbloquear, extraé, y abrilo una vez para pasar el aviso de SmartScreen. El exe no está firmado y ese aviso mete segundos que no son el arranque. Reiniciá la PC. Cronometrá desde el doble clic hasta que la ventana es usable (se leen los seis datos y el botón responde). Anotá los segundos. Cerrá y reiniciá otra vez antes del exe siguiente.
 
 Referencia: menos de 1,5 s, junto con los menos de 300 MB de C1. El `--self-test` de CI no cuenta: no abre ventana.
 
-Pasa: la ventana queda usable y anotaste los segundos.
+Pasa: la ventana queda usable y anotaste los segundos, después del desbloqueo y de un reinicio de esa medición.
 
-No pasa: no llega a mostrar las cinco líneas, o hace falta un flag para que abra.
+No pasa: no llega a mostrar los seis datos, o hace falta un flag para que abra. Si el tiempo incluye el cartel de SmartScreen, la medición no sirve: desbloqueá y medí de nuevo después de reiniciar.
 
 ### C3. Sin GPU, o falla de Direct3D 11
 
@@ -128,14 +128,17 @@ Windows no tiene un interruptor para obligar a un programa a usar WARP si el pro
 
 Pasa, cualquiera de estas dos: la ventana abre y el renderer que muestra es un respaldo (en Slint software, `software` ya es el respaldo), o aparece un cuadro que se puede leer, con el texto «No se pudo abrir la GPU», y al cerrar el cuadro el programa sale. En el Administrador de tareas el proceso no queda.
 
+N/A: la ventana abre y el renderer sigue siendo el de hardware. GPUI dice `D3D11` con la Iris Xe, o Slint GPU dice `femtovg` en la GPU real. En Windows 11 el escritorio remoto puede usar el adaptador de hardware («Usar el adaptador gráfico de hardware para todas las sesiones de Escritorio remoto»). Eso no probó el respaldo: anotá N/A, no PASA.
+
 No pasa: un texto de panic, la ventana se cierra sin ningún aviso, o el proceso se cuelga y hay que matarlo.
 
 ## Planilla
 
-Completá PASA o NO PASA. En C1 el número en MB. En C2 los segundos. En A1 y A2, la escala que muestra la ventana.
+Completá PASA o NO PASA. En C3 también puede ser N/A. En C1 el número en MB. En C2 los segundos. En A1 y A2, la escala que muestra la ventana. En «Ref del run», el hash o el ref que figura en la página del run.
 
 | Paso | GPUI | Slint software | Slint GPU |
 | --- | --- | --- | --- |
+| Ref del run | | | |
 | A1 125 % | | | |
 | A2 150 % | | | |
 | A3 escala con la app abierta | | | |
