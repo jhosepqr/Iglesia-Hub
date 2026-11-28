@@ -53,7 +53,7 @@ jobs:
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             case "$f" in
-              crates|crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|deny.toml|.github/workflows/rust.yml)
+              crates|crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|deny.toml|.github/workflows/rust.yml|.gitattributes)
                 rust=true
                 break
                 ;;
@@ -66,6 +66,9 @@ jobs:
   rust:
     name: ${{ matrix.os }}
     needs: changes
+    # Si `cambios` falla o se salta, result != success: el job igual corre
+    # (no está cancelado) y los pasos de toolchain, fmt, clippy y test
+    # entran. El eco de "sin cambios" solo corre con result == success.
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -121,6 +124,8 @@ jobs:
   cargo-deny:
     name: cargo deny check
     needs: changes
+    # Misma regla que el job de fmt/clippy/test: un `cambios` fallido
+    # corre `cargo deny check`, no un success con el paso pesado salteado.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
