@@ -1,6 +1,6 @@
 # Spike mínimo de Slint
 
-No es la consola. Es una ventana con preview y programa para ver si Slint 1.19.1 compila en `windows-latest`.
+No es la consola. Es una ventana con preview y programa para ver si Slint 1.19.1 compila en `windows-latest`. El toolchain está fijado en `1.100.1` (`rust-toolchain.toml`), el mismo pin que el spike de GPUI.
 
 El crate publicado declara `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0`. Este spike elige GPL-3.0-only, la misma licencia del programa.
 

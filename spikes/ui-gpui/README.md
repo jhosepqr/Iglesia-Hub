@@ -6,7 +6,7 @@ La ventana muestra el layout de la consola (preview, programa, tarjetas y audio)
 
 ## Cómo correrlo
 
-Desde esta carpeta, con Rust stable:
+Desde esta carpeta, con Rust `1.100.1` (lo fija `rust-toolchain.toml`, no el canal `stable`):
 
 ```bash
 cargo run -p ih-app
@@ -17,7 +17,7 @@ cargo run -p ih-app -- --self-test
 
 GPUI está fijado al tag `gpui-v0.2.2`, commit `69e2130295c2649963eb639fc70b4f2ee8ea1624`. En Linux y FreeBSD el crate prende `font-kit`, `wayland` y `x11`. En Windows prende `font-kit` y `windows-manifest`, y deja afuera `wayland` y `x11`: esas features arrastran crates de Unix y no hacen falta para el backend de Windows.
 
-El `Cargo.lock` deja `libc` en 0.2.189 y `mio` en 1.2.4. `libc` 0.2.190 sacó `ENOATTR` en Linux y el árbol de ese commit de GPUI (`xattr` 0.2.3, `nix`) todavía lo nombra. `mio` 1.2.5 pide `libc ^0.2.190`, así que el lock no sube de 1.2.4.
+Política del lock, no un accidente: `libc` queda en 0.2.189 y `mio` en 1.2.4. `libc` 0.2.190 sacó `ENOATTR` en Linux y el árbol de ese commit de GPUI (`xattr` 0.2.3, `nix`) todavía lo nombra. `mio` 1.2.5 pide `libc ^0.2.190`, así que el lock no sube de 1.2.4. `Cargo.lock` no conserva comentarios: el workflow de Windows corre `cargo update -p mio --precise 1.2.4` y `cargo update -p libc --precise 0.2.189`, y falla si eso modifica el lock. Un `cargo update` suelto que suba esas dos cajas rompe el build de Linux.
 
 ## Qué no prueba esto
 
