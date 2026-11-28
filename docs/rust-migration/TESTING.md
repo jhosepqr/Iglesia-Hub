@@ -366,16 +366,19 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.100.1"
           components: rustfmt, clippy
       - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          arguments: "--locked --all-features"
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
 ```
 
-`cargo deny` usa el `deny.toml` de `/crates` con la allowlist §11. El build de Electron no entra en este workflow.
+`cargo deny` usa el `deny.toml` de la raíz del repo con la allowlist §11. El build de Electron no entra en este workflow.
 
 Jobs que se suman cuando hay código, y no en el primer PR:
 
