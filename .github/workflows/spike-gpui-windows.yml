@@ -1,0 +1,41 @@
+name: spike gpui windows
+
+on:
+  push:
+    branches:
+      - rust/0-ui-spike-gpui
+    paths:
+      - "spikes/ui-gpui/**"
+      - ".github/workflows/spike-gpui-windows.yml"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: spikes/ui-gpui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: fmt
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: test
+        run: cargo test --workspace
+      - name: build
+        run: cargo build --release -p ih-app
+      - name: self-test
+        shell: pwsh
+        run: |
+          $exe = "target/release/ih-app.exe"
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          & $exe --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sw.Stop()
+          $bytes = (Get-Item $exe).Length
+          Write-Host "self-test ms: $($sw.ElapsedMilliseconds)"
+          Write-Host "exe bytes: $bytes"

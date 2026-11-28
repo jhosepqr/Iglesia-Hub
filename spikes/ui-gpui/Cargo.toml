@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ih-model",
+    "crates/ih-core",
+    "crates/ih-ui",
+    "crates/ih-app",
+]
+
+[workspace.package]
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+version = "0.0.0"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+arc-swap = "1"
+async-channel = "2"
+thiserror = "2"

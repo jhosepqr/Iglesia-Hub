@@ -1,0 +1,41 @@
+name: spike slint windows
+
+on:
+  push:
+    branches:
+      - rust/0-ui-spike-gpui
+    paths:
+      - "spikes/ui-slint/**"
+      - ".github/workflows/spike-slint-windows.yml"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: spikes/ui-slint
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: fmt
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: test
+        run: cargo test --all-targets
+      - name: build
+        run: cargo build --release
+      - name: self-test
+        shell: pwsh
+        run: |
+          $exe = "target/release/ih-slint-spike.exe"
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          & $exe --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sw.Stop()
+          $bytes = (Get-Item $exe).Length
+          Write-Host "self-test ms: $($sw.ElapsedMilliseconds)"
+          Write-Host "exe bytes: $bytes"

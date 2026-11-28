@@ -1,0 +1,14 @@
+[package]
+name = "ih-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Actor mock: mpsc de comandos, broadcast de hechos, oneshot para respuestas."
+
+[dependencies]
+ih-model = { path = "../ih-model" }
+tokio = { workspace = true }
+arc-swap = { workspace = true }
+async-channel = { workspace = true }
+thiserror = { workspace = true }
