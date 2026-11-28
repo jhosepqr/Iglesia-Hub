@@ -32,7 +32,7 @@ jobs:
           set -euo pipefail
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch --no-tags origin "${{ github.base_ref }}"
-            files=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+            files=$(git diff --name-only --no-renames "origin/${{ github.base_ref }}...HEAD")
           else
             before="${{ github.event.before }}"
             if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ]; then
@@ -47,11 +47,13 @@ jobs:
                 exit 0
               }
             fi
-            files=$(git diff --name-only "$before" "${{ github.sha }}")
+            files=$(git diff --name-only --no-renames "$before" "${{ github.sha }}")
           fi
           # rust=false solo si cada path es docs/* o *.md. En case, `*`
-          # matchea `/`, así que docs/* cubre subcarpetas. Cualquier otro
-          # archivo corre el CI completo. Un diff vacío también: lado seguro.
+          # matchea `/`, así que docs/* cubre subcarpetas. crates/* corre
+          # el CI completo aunque el archivo sea .md. --no-renames lista el
+          # path viejo y el nuevo. Cualquier otro archivo corre el CI
+          # completo. Un diff vacío también: lado seguro.
           rust=true
           docs_only=true
           saw=false
@@ -59,6 +61,10 @@ jobs:
             [ -z "$f" ] && continue
             saw=true
             case "$f" in
+              crates|crates/*)
+                docs_only=false
+                break
+                ;;
               docs/*|*.md) ;;
               *)
                 docs_only=false
