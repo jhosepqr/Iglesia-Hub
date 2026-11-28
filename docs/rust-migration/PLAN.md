@@ -1,0 +1,57 @@
+# Iglesia Hub: plan maestro de migración a Rust (v1, 28/11/2026)
+
+Repo: https://github.com/jhosepqr/Iglesia-Hub (FreeShow, GPL-3.0)
+Hoy: src/electron (motor Node: data, output, audio, ndi, blackmagic, capture, streaming, timecode, contentProviders, cloud, ai, IPC, servers), src/frontend (Svelte, ~590 componentes), src/server (remote, stage, controller, cam, output_stream: web apps servidas por express + socket.io), src/types (modelos: Show, Bible, Scripture, Projects, Output, Stage, Audio, Settings, Save...).
+Deps nativas clave: better-sqlite3, grandiose (NDI), macadam (Blackmagic), openmediatransport, sharp, libltc-wrapper, jzz (MIDI), osc-js, mdb-reader, word-extractor, yauzl/yazl, mp4box, music-metadata, socket.io/ws/express, bonjour, electron-store, electron-updater.
+
+## Flujo de trabajo (bucle continuo)
+- Rama de integración `rust-migration` (crear desde main). main NO se toca: el merge a main lo autoriza solo Antony.
+- Cada tarea = 1 PR chico contra `rust-migration`, rama `rust/<etapa>-<tema>`. Agentes de Cursor: grok-4.7, reasoning_effort xhigh.
+- Ciclo por PR: autor abre PR -> QA corre/agrega tests -> Revisor Senior comenta (bloqueante/importante/menor) -> autor corrige -> Juez da veredicto. Con APROBADO + CI verde, el Juez mergea a `rust-migration` (squash). Nunca a main.
+- Al cerrar un PR, el autor toma el siguiente ítem de su etapa sin esperar instrucciones. Si se queda sin ítems, ayuda a la etapa siguiente o a QA.
+- Bloqueos o desacuerdos: se postean en el grupo; Juez resuelve; si no, Nikao CEO decide. Opus 5.5 (Orquestador, effort medium) solo lo pide Nikao CEO para algo urgente.
+- Al final de cada etapa, el Juez postea un resumen de cierre (PRs, tests, métricas) para que Nikao CEO le reporte a Antony.
+- Nadie escribe a Antony directo. Nada de deploy ni releases públicas.
+
+## Reglas técnicas
+- Rust stable, edition 2021+, workspace en `/crates`, `cargo fmt`, `cargo clippy -D warnings`, `cargo test` y `cargo deny` en CI (GitHub Actions, windows-latest + ubuntu-latest).
+- Cero `unsafe` salvo FFI documentado en crates `*-sys` aislados.
+- Errores con `thiserror` (libs) y `anyhow` (bin). Logs con `tracing`.
+- Async con `tokio`; estado del motor en un actor único (`tokio::sync::mpsc` + `broadcast` para eventos). Nada de `Arc<Mutex>` compartido con la UI: la UI manda comandos y escucha eventos.
+- Serde con `#[serde(default)]` y campos desconocidos preservados (`flatten` a `serde_json::Value`) para no perder datos de FreeShow al reescribir archivos.
+- Compatibilidad: el motor Rust lee y escribe los mismos archivos y carpetas que FreeShow (shows `.show`, projects, settings, biblias). Golden files obligatorios.
+- Rutas: `camino`/`dunce`, soporte largo de Windows, Unicode, unidades de red.
+- Mantener LICENSE GPL-3.0 y créditos a FreeShow/ChurchApps en README y en "Acerca de".
+
+## Crates (propuesta base, Backend puede ajustarla en ARCHITECTURE.md)
+- `ih-model`: tipos de src/types (Show, Slide, Item, Bible, Project, Output, Stage, Settings) + serde compatibles.
+- `ih-store`: lectura/escritura de datos de usuario, migraciones de formato, backups, SQLite (`rusqlite`).
+- `ih-core`: actor del motor: estado, comandos, eventos, historial undo/redo.
+- `ih-import`: conversores (ProPresenter, EasyWorship .mdb, OpenLP, PowerPoint/Word texto, ChordPro, txt, biblias XML/OSIS/Zefania/JSON).
+- `ih-bible`: búsqueda y referencias de escrituras.
+- `ih-render`: composición de slides (texto, imágenes, transiciones) con `wgpu`; layout de texto con `cosmic-text`/`parley`.
+- `ih-media`: video/audio (FFmpeg vía `ffmpeg-next` o GStreamer; decidir en Etapa 0), thumbnails (`image`).
+- `ih-output`: ventanas de salida multipantalla, hot-plug de monitores, NDI (`ndi-sdk` FFI), Blackmagic (DeckLink SDK FFI), OMT.
+- `ih-audio`: playback, niveles, ruteo (`cpal`).
+- `ih-net`: servidor remote/stage/controller (`axum` + WebSocket), descubrimiento (`mdns-sd`), OSC (`rosc`), MIDI (`midir`), timecode LTC.
+- `ih-cloud`: sync Google Drive (`reqwest`), opcional.
+- `ih-app`: binario; UI GPUI (`ih-ui`), updater, tray, settings.
+
+## Etapas
+0. Análisis (en curso): ARCHITECTURE.md, UI.md, TESTING.md. Decidir FFmpeg vs GStreamer y GPUI vs Slint con prototipo mínimo en Windows.
+1. Fundaciones: workspace, CI, `ih-model` completo + golden files de cada tipo (round-trip leer->escribir byte-equivalente semántico). `ih-store` leyendo carpeta real de FreeShow.
+2. Motor núcleo: `ih-core` actor (shows, projects, slides, historial), `ih-bible`, `ih-import` (prioridad: txt, ChordPro, OpenLP, ProPresenter, EasyWorship). CLI de prueba `ih-cli` para cargar un proyecto y avanzar slides.
+3. Render y salida: `ih-render` + `ih-output` (1 salida, luego multipantalla, hot-plug), transiciones básicas, stage display.
+4. Medios y audio: video/imagen en salida, playlist, audio con niveles.
+5. UI GPUI (Frontend lidera desde acá, prototipa desde Etapa 1): layout preview/programa/fuentes/audio, editor de shows, biblia, proyectos, settings. Estilo vMix simplificado y espaciado.
+6. Red e integraciones: remote/stage/controller web (se pueden reusar los frontends web de src/server servidos por axum en una primera vuelta), OSC, MIDI, NDI, Blackmagic, OMT, timecode, streaming/captura.
+7. Paridad y release: comparación funcional contra FreeShow, métricas (RAM, arranque en frío, CPU en vivo), instalador Windows (MSI/WiX), updater, eliminación de Electron/Svelte/TS.
+
+Definición de "terminado": app 100% Rust en Windows que abre la carpeta de datos actual sin pérdidas, presenta canciones/biblia/medios en varias salidas, con remote y stage funcionando, tests verdes, y métricas mejores que FreeShow (objetivo: < 300 MB RAM en uso típico, arranque < 1,5 s).
+
+## Responsables
+- Backend: Etapas 1, 2, 3 (render/salida), 4, 6.
+- Frontend: Etapa 5 y prototipos desde Etapa 1; consume solo la API de `ih-core`.
+- QA: golden files, tests de regresión/propiedad/fuzz por PR, benchmarks de RAM y arranque desde Etapa 3, checklist de paridad en Etapa 7.
+- Revisor Senior: revisa todos los PRs; mantiene un BUGS.md con riesgos abiertos.
+- Juez: veredictos, merge a `rust-migration`, resumen de cierre por etapa.
