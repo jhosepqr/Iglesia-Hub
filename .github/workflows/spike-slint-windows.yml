@@ -75,6 +75,8 @@ jobs:
             if ($log -notmatch "No se pudo abrir la GPU") { exit 1 }
             if ($log -notmatch "código de salida es 1") { exit 1 }
           }
+          # El exe sale 1 a propósito. Sin este exit, el runner se queda con ese LASTEXITCODE.
+          exit 0
       - name: empaquetar
         shell: pwsh
         run: |
