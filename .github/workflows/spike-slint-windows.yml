@@ -11,6 +11,8 @@ on:
   push:
     branches:
       - rust/0-ui-spike-gpui
+    tags:
+      - "spike-ui-rebuild-*"
     paths:
       - "spikes/ui-slint/**"
       - ".github/workflows/spike-slint-windows.yml"
@@ -25,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.sha }}
+          ref: ${{ (github.ref_type == 'tag' && '17a969c8dee72378aa7950972b9bbbf8f0e34db4') || (github.event_name == 'workflow_dispatch' && inputs.ref) || github.sha }}
       # Commit del action. El toolchain que instala es el input de abajo.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
