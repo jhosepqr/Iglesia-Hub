@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<XMLBIBLE biblename="RV1909-muestra">
+  <INFORMATION>
+    <title>Reina-Valera 1909 (muestra de un versículo)</title>
+    <publisher>Dominio público</publisher>
+    <rights>Reina-Valera 1909 es de dominio público. Un solo versículo, generado como fixture.</rights>
+    <language>es</language>
+  </INFORMATION>
+  <BIBLEBOOK bnumber="1" bname="Génesis" babbr="Gn">
+    <CHAPTER cnumber="1">
+      <VERS vnumber="1">En el principio crió Dios los cielos y la tierra.</VERS>
+    </CHAPTER>
+  </BIBLEBOOK>
+</XMLBIBLE>

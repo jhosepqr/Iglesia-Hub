@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<RVPresentationDocument height="1080" width="1920" versionNumber="400" uuid="qa-pro4-001" notes="">
+  <slides>
+    <RVDisplaySlide name="Verso" uuid="qa-group-1" enabled="true">
+      <displayElements>
+        <RVTextElement>
+          <NSString rvXMLIvarName="RTFData">e1xydGYxXGFuc2lcYW5zaWNwZzEyNTJcZGVmZjB7XGZvbnR0Ymx7XGYwIEFyaWFsO319XGYwXGZzOTYgQ2FudG8gZGUgcHJ1ZWJhLlxwYXJ9</NSString>
+        </RVTextElement>
+      </displayElements>
+    </RVDisplaySlide>
+  </slides>
+</RVPresentationDocument>
