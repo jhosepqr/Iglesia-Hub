@@ -1,0 +1,1383 @@
+{
+	"brackets": {
+		"isDefault": true,
+		"name": "Brackets",
+		"color": "#515151",
+		"category": "scripture",
+		"settings": {
+			"mode": "text"
+		},
+		"items": [
+			{
+				"style": "top:88px;left:50px;height:904px;width:1820px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "[Brackets]",
+								"style": "font-style: italic;color: rgb(255 255 255 / 0.6);"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"parentheses": {
+		"isDefault": true,
+		"name": "Parentheses",
+		"color": "#515151",
+		"category": "scripture",
+		"settings": {
+			"mode": "text"
+		},
+		"items": [
+			{
+				"style": "top:88px;left:50px;height:904px;width:1820px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "(Parentheses)",
+								"style": "font-weight: normal;color: rgb(255 255 255 / 0.8);"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"metadata": {
+		"isDefault": true,
+		"name": "Metadata",
+		"color": null,
+		"category": "song",
+		"items": [
+			{
+				"style": "top: 910px;left: 30px;width: 1860px;height: 150px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "Metadata",
+								"style": "font-size: 30px;color: rgb(255 255 255 / 0.8);text-shadow: 2px 2px 4px rgb(0 0 0 / 80%);"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"header": {
+		"isDefault": true,
+		"name": "Header",
+		"color": null,
+		"category": "presentation",
+		"items": [
+			{
+				"style": "top:428.50px;left:208.50px;height:220px;width:1500px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "Header",
+								"style": "font-size: 180px;font-weight: bold;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"text": {
+		"isDefault": true,
+		"name": "Text",
+		"color": null,
+		"category": "presentation",
+		"items": [
+			{
+				"style": "top:35px;left:50.5px;height:220px;width:1820px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "Header",
+								"style": "font-size: 120px;font-weight: bold;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "top:290px;left:50.5px;height:750px;width:1820px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "Text",
+								"style": "font-size: 80px;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"big": {
+		"isDefault": true,
+		"name": "Big",
+		"color": null,
+		"category": "song",
+		"items": [
+			{
+				"style": "top:88px;left:50px;height:904px;width:1820px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "Big",
+								"style": "font-size: 120px;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"default": {
+		"isDefault": true,
+		"name": "Default",
+		"color": null,
+		"category": "song",
+		"items": [
+			{
+				"style": "top:88px;left:50px;height:904px;width:1820px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "Default",
+								"style": "font-size: 100px;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"small": {
+		"isDefault": true,
+		"name": "Small",
+		"color": null,
+		"category": "song",
+		"items": [
+			{
+				"style": "top:88px;left:50px;height:904px;width:1820px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "Small",
+								"style": "font-size: 80px;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"bigBold": {
+		"isDefault": true,
+		"name": "Big Bold",
+		"color": null,
+		"category": "song",
+		"items": [
+			{
+				"style": "top:88px;left:50px;height:904px;width:1820px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "Big Bold",
+								"style": "font-size: 120px;font-weight: bold;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"defaultBold": {
+		"isDefault": true,
+		"name": "Default Bold",
+		"color": null,
+		"category": "song",
+		"items": [
+			{
+				"style": "top:88px;left:50px;height:904px;width:1820px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "Default Bold",
+								"style": "font-size: 100px;font-weight: bold;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"smallBold": {
+		"isDefault": true,
+		"name": "Small Bold",
+		"color": null,
+		"category": "song",
+		"items": [
+			{
+				"style": "top:88px;left:50px;height:904px;width:1820px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "Small Bold",
+								"style": "font-size: 80px;font-weight: bold;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"blur_box": {
+		"isDefault": true,
+		"name": "Blur box",
+		"color": null,
+		"category": "song",
+		"items": [
+			{
+				"style": "top:310px;left:0px;height:460px;width:1920px;background-color: rgb(0 0 0 / 0.5);backdrop-filter: blur(10px);",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "1",
+								"style": "font-size: 90px;line-height:1.2em;letter-spacing:2px;text-shadow: 0 0 #000000;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "2",
+								"style": "font-size: 90px;line-height:1.2em;letter-spacing:2px;text-shadow: 0 0 #000000;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "3",
+								"style": "font-size: 90px;line-height:1.2em;letter-spacing:2px;text-shadow: 0 0 #000000;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "4",
+								"style": "font-size: 90px;line-height:1.2em;letter-spacing:2px;text-shadow: 0 0 #000000;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"faded": {
+		"isDefault": true,
+		"name": "Faded",
+		"color": null,
+		"category": "song",
+		"items": [
+			{
+				"style": "top:0px;left:0px;height:1080px;width:1920px;background-color: rgb(0 0 0 / 0.5);backdrop-filter: blur(10px);",
+				"align": "",
+				"actions": {
+					"transition": {
+						"type": "none",
+						"duration": 0,
+						"easing": "linear"
+					}
+				},
+				"lines": []
+			},
+			{
+				"style": "top:310px;left:0px;height:460px;width:1920px;",
+				"align": "",
+				"actions": {
+					"transition": {
+						"type": "fade",
+						"duration": 500,
+						"easing": "sine"
+					}
+				},
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "1",
+								"style": "font-size: 90px;line-height:1.2em;letter-spacing:2px;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "2",
+								"style": "font-size: 90px;line-height:1.2em;letter-spacing:2px;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "3",
+								"style": "font-size: 90px;line-height:1.2em;letter-spacing:2px;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "4",
+								"style": "font-size: 90px;line-height:1.2em;letter-spacing:2px;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"box": {
+		"isDefault": true,
+		"name": "Box",
+		"color": null,
+		"category": "song",
+		"items": [
+			{
+				"style": "top:387.50px;left:51px;height:307.15px;width:1820px;border-width:8px;background-color: rgb(0 0 0 / 0.4);border-radius: 20px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "1",
+								"style": "font-weight: bold;font-size: 80px;line-height:1.1em;letter-spacing:2px;text-shadow: 0 0 #000000;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "2",
+								"style": "font-weight: bold;font-size: 80px;line-height:1.1em;letter-spacing:2px;text-shadow: 0 0 #000000;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "3",
+								"style": "font-weight: bold;font-size: 80px;line-height:1.1em;letter-spacing:2px;text-shadow: 0 0 #000000;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"trendy": {
+		"isDefault": true,
+		"name": "Trendy",
+		"color": null,
+		"category": "song",
+		"items": [
+			{
+				"style": "top:310px;left:100px;height:460px;width:1720px;",
+				"align": "",
+				"specialStyle": {
+					"lineGap": 20,
+					"lineBg": "#000000"
+				},
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "1",
+								"style": "font-size: 60px;line-height:1.5em;letter-spacing:2px;text-shadow: 0 0 #000000;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "2",
+								"style": "font-size: 60px;line-height:1.5em;letter-spacing:2px;text-shadow: 0 0 #000000;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"trendy_curved": {
+		"isDefault": true,
+		"name": "Trendy Curved",
+		"color": null,
+		"category": "song",
+		"items": [
+			{
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "1",
+								"style": "font-size: 100px;text-shadow: 0px 0px 0px #000000;white-space: nowrap;line-height: 1.7em;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "2",
+								"style": "font-size: 100px;text-shadow: 0px 0px 0px #000000;white-space: nowrap;line-height: 1.7em;"
+							}
+						]
+					}
+				],
+				"style": "top:310.50px;left:50.00px;height:460.36px;width:1820px;padding:50px;border-radius:50px;",
+				"align": "",
+				"specialStyle": {
+					"lineBg": "rgb(0 0 0 / 1);",
+					"lineGap": 15,
+					"lineRadius": 30
+				}
+			}
+		]
+	},
+	"fade": {
+		"isDefault": true,
+		"name": "Fade",
+		"color": null,
+		"category": "song",
+		"items": [
+			{
+				"style": "top:200px;left:0px;height:682px;width:1920px;background:linear-gradient(0deg, transparent 0%, rgba(0,0,0,0.5) 20%, rgba(0,0,0,0.5) 80%, transparent 100%);",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "1",
+								"style": "font-size: 100px;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "2",
+								"style": "font-size: 100px;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "3",
+								"style": "font-size: 100px;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "4",
+								"style": "font-size: 100px;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"lowerThird": {
+		"isDefault": true,
+		"name": "Lower Third",
+		"color": "#800080",
+		"category": "song",
+		"items": [
+			{
+				"style": "top: 820px;left: 50px;width: 1820px;height: 220px;",
+				"align": "",
+				"textFit": "shrinkToFit",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "1",
+								"style": "font-size: 70px;font-weight: bold;text-transform:uppercase;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"lowerThirdWhite": {
+		"isDefault": true,
+		"name": "Lower Third White",
+		"color": "#800080",
+		"category": "song",
+		"items": [
+			{
+				"style": "top: 820px;left: 50px;width: 1820px;height: 220px;background-color: #FFFFFF;border-radius:20px;padding:25px;border-color: #000000;border-style: solid;border-width: 5px;",
+				"align": "",
+				"textFit": "shrinkToFit",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "1",
+								"style": "color: #000000;font-size: 70px;font-weight: bold;text-shadow: 0px 0px 0px #000000;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"lowerThirdBlue": {
+		"isDefault": true,
+		"name": "Lower Third Blue",
+		"color": "#800080",
+		"category": "song",
+		"items": [
+			{
+				"style": "top: 820px;left: 50px;width: 1820px;height: 220px;background: linear-gradient(340deg, rgba(16,28,65) 0%, rgba(18,75,135) 40%, rgba(68,135,196) 76%, rgba(107,212,240) 100%);padding: 25px;border-color: #000000;border-style: solid;border-width: 5px;",
+				"actions": {
+					"transition": {
+						"type": "none",
+						"duration": 0,
+						"easing": "linear"
+					}
+				},
+				"align": "",
+				"textFit": "shrinkToFit",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "1",
+								"style": "font-size: 80px;font-weight: bold;text-shadow: 0px 0px 0px #000000;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"lowerThirdColor": {
+		"isDefault": true,
+		"name": "Lower Third Color",
+		"color": "#800080",
+		"category": "song",
+		"items": [
+			{
+				"style": "top: 820px;left: 50px;width: 1820px;height: 220px;background: linear-gradient(340deg, rgb(154, 12, 114) 0%, rgb(108, 4, 129) 20%, rgb(105, 33, 193) 40%, rgba(33,88,193,1) 80%, rgb(14, 177, 174) 100%);padding: 25px;border-color: #000000;border-style: solid;border-width: 5px;",
+				"actions": {
+					"transition": {
+						"type": "none",
+						"duration": 0,
+						"easing": "linear"
+					}
+				},
+				"align": "",
+				"textFit": "shrinkToFit",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "1",
+								"style": "font-size: 80px;font-weight: bold;text-shadow: 0px 0px 0px #000000;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"lowerThirdPastel": {
+		"isDefault": true,
+		"name": "Lower Third Pastel",
+		"color": "#800080",
+		"category": "song",
+		"items": [
+			{
+				"style": "top: 820px;left: 50px;width: 1820px;height: 220px;background: linear-gradient(340deg, rgba(199,213,255) 0%, rgba(219,187,245) 34%, rgba(137,224,226) 76%, rgba(189,254,220) 100%);padding: 25px;border-color: #000000;border-style: solid;border-width: 5px;",
+				"actions": {
+					"transition": {
+						"type": "none",
+						"duration": 0,
+						"easing": "linear"
+					}
+				},
+				"align": "",
+				"textFit": "shrinkToFit",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "1",
+								"style": "font-size: 80px;font-weight: bold;text-shadow: 0px 0px 0px #000000;color: #000000;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"blueHeader": {
+		"isDefault": true,
+		"name": "Blue Header",
+		"color": "#2957ff",
+		"category": "presentation",
+		"items": [
+			{
+				"style": "left:720px;top:640px;width:1130px;height:210px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "1",
+								"style": "font-weight:bold;font-family:Arial;line-height:1.2em;font-size:120px;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "left:720px;top:850px;width:1130px;height:60px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "2",
+								"style": "color:#ffffff;font-size:50px;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "left:-850px;top:-600px;width:1600px;height:1600px;background-color:#2957ff;transform:rotate(30deg);",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "",
+								"style": ""
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"blueMain": {
+		"isDefault": true,
+		"name": "Blue Content",
+		"color": "#2957ff",
+		"category": "presentation",
+		"items": [
+			{
+				"style": "left:550px;top:50px;width:1320px;height:980px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left",
+						"text": [
+							{
+								"value": "1",
+								"style": "font-weight:bold;font-family:Arial;font-size:80px;line-height:1.2em;"
+							}
+						]
+					},
+					{
+						"align": "text-align: left",
+						"text": [
+							{
+								"value": "2",
+								"style": "font-weight:bold;font-family:Arial;font-size:80px;line-height:1.2em;"
+							}
+						]
+					},
+					{
+						"align": "text-align: left",
+						"text": [
+							{
+								"value": "3",
+								"style": "font-weight:bold;font-family:Arial;font-size:80px;line-height:1.2em;"
+							}
+						]
+					},
+					{
+						"align": "text-align: left",
+						"text": [
+							{
+								"value": "4",
+								"style": "font-weight:bold;font-family:Arial;font-size:80px;line-height:1.2em;"
+							}
+						]
+					},
+					{
+						"align": "text-align: left",
+						"text": [
+							{
+								"value": "5",
+								"style": "font-weight:bold;font-family:Arial;font-size:80px;line-height:1.2em;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "left:0px;top:0px;width:500px;height:1080px;background-color: #2957ff;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "",
+								"style": ""
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"bullets": {
+		"isDefault": true,
+		"name": "Bullets",
+		"color": "#747680",
+		"category": "presentation",
+		"items": [
+			{
+				"style": "top:88px;left:50px;height:904px;width:1820px;",
+				"align": "",
+				"list": {
+					"enabled": true
+				},
+				"lines": [
+					{
+						"align": "text-align: left",
+						"text": [
+							{
+								"value": "Bullet 1",
+								"style": "font-size: 100px;font-weight: bold;line-height:1.2em;"
+							}
+						]
+					},
+					{
+						"align": "text-align: left",
+						"text": [
+							{
+								"value": "Bullet 2",
+								"style": "font-size: 100px;font-weight: bold;line-height:1.2em;"
+							}
+						]
+					},
+					{
+						"align": "text-align: left",
+						"text": [
+							{
+								"value": "Bullet 3",
+								"style": "font-size: 100px;font-weight: bold;line-height:1.2em;"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"scripture": {
+		"isDefault": true,
+		"name": "Scripture",
+		"color": "#876543",
+		"category": "scripture",
+		"settings": {
+			"mode": "scripture",
+			"styleOverrides": [
+				{
+					"id": "brackets",
+					"pattern": "/\\[(.*?)\\]/",
+					"templateId": "brackets"
+				},
+				{
+					"id": "parentheses",
+					"pattern": "/\\((.*?)\\)/",
+					"templateId": "parentheses"
+				}
+			]
+		},
+		"items": [
+			{
+				"style": "top: 30px;left: 30px;width: 1860px;height: 865px;background-color: rgb(0 0 0 / 0.4);border-radius: 20px;padding: 25px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "{scripture_number} ",
+								"style": "font-size: 40px;color: rgb(255 255 255 / 0.6);"
+							},
+							{
+								"value": "{scripture_text}",
+								"style": "font-size: 80px;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "top: 900px;left: 30px;width: 1860px;height: 150px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "{scripture_reference}",
+								"style": "font-size: 55px;color: rgb(255 255 255 / 0.8);"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "{scripture_name}",
+								"style": "font-size: 40px;color: rgb(255 255 255 / 0.7);"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"scripture_2": {
+		"isDefault": true,
+		"name": "Scripture 2",
+		"color": "#876543",
+		"category": "scripture",
+		"settings": {
+			"mode": "scripture"
+		},
+		"items": [
+			{
+				"style": "top: 40px;left: 30px;width: 1860px;height: 400px;background-color: rgb(0 0 0 / 0.4);border-radius: 20px;padding: 25px;border-width: 1px;border-color: #cccccc;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "{scripture1_number} ",
+								"style": "font-size: 35px;color: rgb(255 255 255 / 0.6);"
+							},
+							{
+								"value": "{scripture1_text}",
+								"style": "font-size: 70px;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "top: 475px;left: 30px;width: 1860px;height: 400px;background-color: rgb(0 0 0 / 0.4);border-radius: 20px;padding: 25px;border-width: 1px;border-color: #cccccc;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "{scripture2_number} ",
+								"style": "font-size: 35px;color: rgb(255 255 255 / 0.6);"
+							},
+							{
+								"value": "{scripture2_text}",
+								"style": "font-size: 70px;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "top: 900px;left: 30px;width: 1860px;height: 150px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "{scripture_reference}",
+								"style": "font-size: 55px;color: rgb(255 255 255 / 0.8);"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "{scripture_name}",
+								"style": "font-size: 40px;color: rgb(255 255 255 / 0.7);"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"scripture_3": {
+		"isDefault": true,
+		"name": "Scripture 3",
+		"color": "#876543",
+		"category": "scripture",
+		"settings": {
+			"mode": "scripture"
+		},
+		"items": [
+			{
+				"style": "top: 40px;left: 30px;width: 1860px;height: 250px;background-color: rgb(0 0 0 / 0.4);border-radius: 20px;padding: 25px;border-width: 1px;border-color: #cccccc;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "{scripture1_number} ",
+								"style": "font-size: 30px;color: rgb(255 255 255 / 0.6);"
+							},
+							{
+								"value": "{scripture1_text}",
+								"style": "font-size: 60px;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "top: 320px;left: 30px;width: 1860px;height: 250px;background-color: rgb(0 0 0 / 0.4);border-radius: 20px;padding: 25px;border-width: 1px;border-color: #cccccc;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "{scripture2_number} ",
+								"style": "font-size: 30px;color: rgb(255 255 255 / 0.6);"
+							},
+							{
+								"value": "{scripture2_text}",
+								"style": "font-size: 60px;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "top: 600px;left: 30px;width: 1860px;height: 250px;background-color: rgb(0 0 0 / 0.4);border-radius: 20px;padding: 25px;border-width: 1px;border-color: #cccccc;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "{scripture3_number} ",
+								"style": "font-size: 30px;color: rgb(255 255 255 / 0.6);"
+							},
+							{
+								"value": "{scripture3_text}",
+								"style": "font-size: 60px;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "top: 900px;left: 30px;width: 1860px;height: 150px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "{scripture_reference}",
+								"style": "font-size: 55px;color: rgb(255 255 255 / 0.8);"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "{scripture_name}",
+								"style": "font-size: 40px;color: rgb(255 255 255 / 0.7);"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"scripture_4": {
+		"isDefault": true,
+		"name": "Scripture 4",
+		"color": "#876543",
+		"category": "scripture",
+		"settings": {
+			"mode": "scripture"
+		},
+		"items": [
+			{
+				"style": "top: 40px;left: 30px;width: 1860px;height: 200px;background-color: rgb(0 0 0 / 0.4);border-radius: 20px;padding: 25px;border-width: 1px;border-color: #cccccc;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "{scripture1_number} ",
+								"style": "font-size: 30px;color: rgb(255 255 255 / 0.6);"
+							},
+							{
+								"value": "{scripture1_text}",
+								"style": "font-size: 60px;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "top: 250px;left: 30px;width: 1860px;height: 200px;background-color: rgb(0 0 0 / 0.4);border-radius: 20px;padding: 25px;border-width: 1px;border-color: #cccccc;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "{scripture2_number} ",
+								"style": "font-size: 30px;color: rgb(255 255 255 / 0.6);"
+							},
+							{
+								"value": "{scripture2_text}",
+								"style": "font-size: 60px;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "top: 460px;left: 30px;width: 1860px;height: 200px;background-color: rgb(0 0 0 / 0.4);border-radius: 20px;padding: 25px;border-width: 1px;border-color: #cccccc;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "{scripture3_number} ",
+								"style": "font-size: 30px;color: rgb(255 255 255 / 0.6);"
+							},
+							{
+								"value": "{scripture3_text}",
+								"style": "font-size: 60px;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "top: 670px;left: 30px;width: 1860px;height: 200px;background-color: rgb(0 0 0 / 0.4);border-radius: 20px;padding: 25px;border-width: 1px;border-color: #cccccc;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "{scripture4_number} ",
+								"style": "font-size: 30px;color: rgb(255 255 255 / 0.6);"
+							},
+							{
+								"value": "{scripture4_text}",
+								"style": "font-size: 60px;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "top: 900px;left: 30px;width: 1860px;height: 150px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "{scripture_reference}",
+								"style": "font-size: 55px;color: rgb(255 255 255 / 0.8);"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "{scripture_name}",
+								"style": "font-size: 40px;color: rgb(255 255 255 / 0.7);"
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	"scriptureLT": {
+		"isDefault": true,
+		"name": "Scripture Lower Third",
+		"color": "#876543",
+		"category": "scripture",
+		"settings": {
+			"mode": "scripture"
+		},
+		"items": [
+			{
+				"style": "left:30px;top:765px;width:1860px;height:238px;border-radius:20px;padding:25px;background-color:#FFFFFF;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "{scripture_number} ",
+								"style": "font-size: 40px;color: rgb(255 255 255 / 0.6);text-shadow:0px 0px 0px #000000;"
+							},
+							{
+								"value": "{scripture_text}",
+								"style": "font-size: 80px;color:#000000;text-shadow:0px 0px 0px #000000;"
+							}
+						]
+					}
+				],
+				"auto": true
+			},
+			{
+				"style": "left:1442px;top:960px;width:448px;height:88px;background-color:#ff851b;padding:3px;border-radius:10px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "{scripture_reference}",
+								"style": "text-shadow:0px 0px 0px #000000;font-size:40px;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "{scripture_name}",
+								"style": "text-shadow:0px 0px 0px #000000;font-size:30px;"
+							}
+						]
+					}
+				],
+				"auto": true
+			}
+		]
+	},
+	"scriptureLT_2": {
+		"isDefault": true,
+		"name": "Scripture Lower Third 2",
+		"color": "#876543",
+		"category": "scripture",
+		"settings": {
+			"mode": "scripture"
+		},
+		"items": [
+			{
+				"style": "left:30px;top:765px;width:1860px;height:120px;border-radius:20px;padding:25px;background-color:#FFFFFF;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "{scripture1_number} ",
+								"style": "font-size: 40px;color:rgb(255 255 255 / 0.6);text-shadow:0px 0px 0px #000000;"
+							},
+							{
+								"value": "{scripture1_text}",
+								"style": "font-size: 80px;color:#000000;text-shadow:0px 0px 0px #000000;"
+							}
+						]
+					}
+				],
+				"auto": true
+			},
+			{
+				"style": "left:30px;top:885px;width:1860px;height:120px;border-radius:20px;padding:25px;background-color:#DDDDDD;",
+				"align": "",
+				"lines": [
+					{
+						"align": "text-align: left;",
+						"text": [
+							{
+								"value": "{scripture2_number} ",
+								"style": "font-size: 40px;color:rgb(255 255 255 / 0.6);text-shadow:0px 0px 0px #000000;"
+							},
+							{
+								"value": "{scripture2_text}",
+								"style": "font-size: 80px;color:#000000;text-shadow:0px 0px 0px #000000;"
+							}
+						]
+					}
+				],
+				"auto": true
+			},
+			{
+				"style": "left:1442px;top:960px;width:448px;height:88px;background-color:#ff851b;padding:3px;border-radius:10px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "{scripture_reference}",
+								"style": "text-shadow:0px 0px 0px #000000;font-size:40px;"
+							}
+						]
+					},
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "{scripture_name}",
+								"style": "text-shadow:0px 0px 0px #000000;font-size:30px;"
+							}
+						]
+					}
+				],
+				"auto": true
+			}
+		]
+	},
+	"double": {
+		"isDefault": true,
+		"name": "Double",
+		"color": null,
+		"category": "song",
+		"items": [
+			{
+				"style": "top: 550px;left: 30px;width: 1860px;height: 500px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "2",
+								"style": "font-size: 80px;color: #dddddd;"
+							}
+						]
+					}
+				]
+			},
+			{
+				"style": "top: 30px;left: 30px;width: 1860px;height: 500px;",
+				"align": "",
+				"lines": [
+					{
+						"align": "",
+						"text": [
+							{
+								"value": "1",
+								"style": "font-size: 80px;"
+							}
+						]
+					}
+				]
+			}
+		]
+	}
+}
