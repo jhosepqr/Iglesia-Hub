@@ -237,6 +237,65 @@ fn u64_max_is_exact_and_javascript_spells_the_same_f64() {
     }
 }
 
+/// Casos del review 6100653267. Node 22.23.4 los deja igual con
+/// `JSON.stringify`. Desde `4fd4c5d4` Rust también: el show abre y el
+/// token vuelve byte a byte. Un `null` en un string, un bool como número
+/// y un número adentro de un array de strings entran en el mismo camino.
+#[test]
+fn reviewer_loose_scalars_match_json_stringify() {
+    let cases = [
+        ("ccli-year", r#"["id",{"meta":{"CCLI":12345,"year":2020}}]"#),
+        ("notes", r#"["id",{"slides":{"s":{"notes":5}}}]"#),
+        ("private-string", r#"["id",{"private":"true"}]"#),
+        ("private-numero", r#"["id",{"private":1}]"#),
+        ("locked-string", r#"["id",{"locked":"false"}]"#),
+        ("name", r#"["id",{"name":12}]"#),
+        (
+            "created-string",
+            r#"["id",{"timestamps":{"created":"1700"}}]"#,
+        ),
+        ("created-bool", r#"["id",{"timestamps":{"created":true}}]"#),
+        (
+            "volume-string",
+            r#"["id",{"slides":{"s":{"items":[{"volume":"1"}]}}}]"#,
+        ),
+        (
+            "width-string",
+            r#"["id",{"slides":{"s":{"settings":{"resolution":{"width":"1920"}}}}}]"#,
+        ),
+        (
+            "pos-string",
+            r#"["id",{"slides":{"s":{"items":[{"lines":[{"chords":[{"pos":"8"}]}]}]}}}]"#,
+        ),
+        ("template-bool", r#"["id",{"settings":{"template":false}}]"#),
+        ("name-null", r#"["id",{"name":null}]"#),
+        ("private-null", r#"["id",{"private":null}]"#),
+        ("notes-null", r#"["id",{"slides":{"s":{"notes":null}}}]"#),
+        ("tags-numero", r#"["id",{"metadata":{"tags":[1,"a"]}}]"#),
+        ("tags-null", r#"["id",{"metadata":{"tags":[null]}}]"#),
+        (
+            "children-numero",
+            r#"["id",{"slides":{"s":{"children":[2]}}}]"#,
+        ),
+        (
+            "bindings-bool",
+            r#"["id",{"slides":{"s":{"items":[{"bindings":[true]}]}}}]"#,
+        ),
+        (
+            "overlays-numero",
+            r#"["id",{"layouts":{"L":{"overlays":[1]}}}]"#,
+        ),
+        (
+            "cloud-numero",
+            r#"["id",{"media":{"m":{"cloud":{"a":1}}}}]"#,
+        ),
+    ];
+    for (label, input) in cases {
+        let rust = rewrite(input.as_bytes());
+        assert_eq!(rust, input, "{label}");
+    }
+}
+
 #[test]
 fn duplicate_keys_are_rejected_and_javascript_keeps_the_last() {
     // `JSON.stringify` no escribe claves duplicadas. `JSON.parse` se queda
