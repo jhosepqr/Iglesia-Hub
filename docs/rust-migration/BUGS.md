@@ -55,3 +55,23 @@ Con la opción A de [UI.md](./UI.md) §8, consola y proyector comparten el hilo 
 - Los `expect` de `App::displays()`, que entra por `new_with_handle_and_id`: línea 102 y línea 106. Un test por cada `expect`.
 
 Ninguno de estos tests se corrió.
+
+## Menores del review de `5ef7341` (`ih-model`)
+
+No se arreglan en este PR. Quedan anotados para no perderlos.
+
+### M7. `map_json_error` clasifica por el texto del mensaje
+
+`NotTuple` y el surrogate suelto se reconocen por el texto de serde_json (`ih-model-not-tuple`, `surrogate`, `unexpected end of hex escape`). Un bump de serde_json puede cambiar la variante en silencio. Los tests de `parse_cases` cubren el texto de esta versión. No se clavó la versión con `=` ni `~`.
+
+### M8. `write_show` mapea un error del serializer a `ParseError::Syntax`
+
+La variante es la de parseo. Una `Serialize` o `Io` describiría mejor el caso. No se cambia.
+
+### M9. Un archivo de solo NBSP es `Empty`
+
+`prepare` usa `char::is_whitespace`, así que un archivo que solo tiene NBSP (`U+00A0`) es `ParseError::Empty` y no `Syntax`. Trivial. No se cambia.
+
+### M11. `1e400` en un `f64` es error de sintaxis
+
+Un `volume: 1e400` da `ParseError::Syntax` con `number out of range`. JavaScript lo lee como `Infinity`. Es raro. `ih-model` no lo recupera. El test `number_out_of_range_stays_syntax` afirma que sigue siendo sintaxis.
