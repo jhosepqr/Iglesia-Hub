@@ -39,6 +39,11 @@ pub struct DataRoot {
 /// (`files.ts:133-139`) devuelven `[]` ante cualquier error. La sección
 /// queda vacía y el resto de la raíz carga.
 ///
+/// `failure.kind` distingue el caso. [`std::io::ErrorKind::NotFound`] es
+/// que la carpeta no está: en una raíz nueva es lo normal. Otro kind
+/// ([`std::io::ErrorKind::NotADirectory`],
+/// [`std::io::ErrorKind::PermissionDenied`], …) es que no se pudo leer.
+///
 /// `Bibles` es `dataFolderNames.scriptures` (`files.ts:359`). No hay una
 /// carpeta llamada `scriptures`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -300,6 +305,12 @@ impl DataRoot {
 
     /// Secciones que no se pudieron listar. El resto de la raíz igual cargó.
     /// `open_root` solo falla si no se puede leer la raíz misma.
+    ///
+    /// `failure.kind` distingue «no está» de «no se pudo leer».
+    /// [`std::io::ErrorKind::NotFound`] es que `Shows/`, `Bibles/` o
+    /// `Config/` no existe: en una carpeta nueva es lo esperable y la
+    /// sección queda vacía. Otro kind es un error de lectura. La UI los
+    /// distingue por `failure.kind`.
     #[must_use]
     pub fn diagnostics(&self) -> &[FolderDiagnostic] {
         &self.folders

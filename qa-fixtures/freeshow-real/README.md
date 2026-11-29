@@ -94,6 +94,14 @@ Copias (mismos bytes que el original): `A.show` = `Vacío.show`,
 `CANCIÓN ALELUYA.show`, `algo.show.tmp-123` = `Vacío.show`,
 `B.FSB` = `RV1909 muestra.fsb`.
 
+`Shows/A.show` y `Shows/a.show` solo se distinguen por las mayúsculas.
+En un checkout sin distinción (Windows, y macOS por defecto) git avisa
+*paths have collided*, deja uno de los dos según el orden y el working
+tree queda sucio. `X.SHOW` no choca con `Welcome.show`: no son el mismo
+nombre. Un test multiplataforma no cuenta los shows de este fixture:
+afirma `Welcome` (id `default`), la biblia `ba68940aaa8` y los proyectos
+`Example` y `Culto de prueba`.
+
 `settings.json`, `shows.json` y `config.json` viven en el user-data de
 Electron, no en esta raíz. No van en el fixture.
 
