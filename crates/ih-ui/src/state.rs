@@ -509,6 +509,7 @@ fn fade_progress(start: Duration, now: Duration) -> f32 {
     }
 }
 
+// BUGS.md M13: no tira capas por debajo de 1/255 ni corta la lista en tres.
 fn mix(from: &[Layer], to: &Monitor, t: f32) -> Vec<Layer> {
     let keep = 1.0 - t;
     let mut layers = Vec::with_capacity(from.len() + 1);

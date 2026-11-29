@@ -2,7 +2,7 @@
 
 Prototipo de la consola nativa. No habla con el motor.
 
-Los shows de `src/mock.rs` imitan la forma de `Show`, `Slide`, `Layout` y `Meta` de `ih-model` (rama `rust/1-model-show`). Cuando entre ese PR se reemplazan por `ih_model::*`. No hay valores `Raw` ni `Lenient`. Las letras son de prueba, con tildes y eñe.
+Los shows de `src/mock.rs` imitan la forma de `Show`, `Slide`, `Layout` y `Meta` de `ih-model`, sin depender de ese crate. Se reemplazan por `ih_model::*` cuando se conecte el motor. No hay valores `Raw` ni `Lenient`. Las letras son de prueba, con tildes y eñe.
 
 ```bash
 cargo run -p ih-ui

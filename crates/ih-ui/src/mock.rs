@@ -1,8 +1,7 @@
-//! Espejo mínimo de los tipos de `ih_model` (PR #6, rama `rust/1-model-show`).
-//!
-//! Se reemplazan por `ih_model::*` cuando entre el #6. Este prototipo no
-//! depende de ese crate. Los valores `Raw` y `Lenient` no hacen falta para
-//! mostrar el título y el texto de cada diapositiva.
+//! Espejo mínimo de los tipos de `ih_model`. Este prototipo no depende de
+//! ese crate. Se reemplazan por `ih_model::*` cuando se conecte el motor.
+//! Los valores `Raw` y `Lenient` no hacen falta para mostrar el título y el
+//! texto de cada diapositiva.
 //!
 //! En el modelo, `slides` es un `IndexMap` (orden de inserción) y el orden
 //! de reproducción lo marca `Layout.slides`. Acá el `Vec` conserva ese
@@ -75,8 +74,9 @@ impl Show {
         }
     }
 
-    /// Diapositivas en el orden del layout. Sin layout, el orden del vec.
-    /// Un id que no está en `slides` se saltea.
+    /// Diapositivas en el orden del primer layout con slides, no de
+    /// `settings.activeLayout`. Sin layout, el orden del vec. Un id que no
+    /// está en `slides` se saltea. BUGS.md M14.
     #[must_use]
     pub fn playback(&self) -> Vec<&Slide> {
         let Some(layout) = self.layouts.iter().find(|layout| !layout.slides.is_empty()) else {
@@ -91,7 +91,8 @@ impl Show {
 }
 
 impl Slide {
-    /// Texto visible, una entrada por línea, uniendo los tramos.
+    /// Texto visible, una entrada por línea, uniendo los tramos. Una línea
+    /// vacía se descarta. BUGS.md M15.
     #[must_use]
     pub fn plain_lines(&self) -> Vec<String> {
         self.items

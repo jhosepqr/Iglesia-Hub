@@ -631,7 +631,7 @@ Antes de la Etapa 3 quedan este contrato y el parche de §8.3, cada panic con su
 
 ## 9. Prototipo de layout (`crates/ih-ui`)
 
-`ih-ui` es un binario de layout, sin motor. Dibuja la consola de §2: previa y programa en 16:9, grilla de fuentes y una columna de audio con faders de mentira. Los shows viven en `crates/ih-ui/src/mock.rs`. Tienen la forma de `Show`, `Slide`, `Layout` y `Meta` de `ih-model` (PR #6) y se reemplazan por `ih_model::*` cuando ese PR entre. No hay `Raw` ni `Lenient`. Las letras son de prueba.
+`ih-ui` es un binario de layout, sin motor. Dibuja la consola de §2: previa y programa en 16:9, grilla de fuentes y una columna de audio con faders de mentira. Los shows viven en `crates/ih-ui/src/mock.rs`. Tienen la forma de `Show`, `Slide`, `Layout` y `Meta` de `ih-model` y no dependen de ese crate. Se reemplazan por `ih_model::*` cuando se conecte el motor. No hay `Raw` ni `Lenient`. Las letras son de prueba. Los cuatro apuntes del prototipo están en [BUGS.md](./BUGS.md): M13 (capas del fundido), M14 (`playback()`), M15 (línea vacía) y M16 (tamaño mal escrito en Windows).
 
 ```bash
 cargo run -p ih-ui

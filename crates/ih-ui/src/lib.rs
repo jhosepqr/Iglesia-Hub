@@ -23,6 +23,7 @@ pub fn run() {
     let window = match size::resolve_window_size(&args, env.as_deref()) {
         Ok(window) => window,
         Err(message) => {
+            // BUGS.md M16: en Windows no hay consola y este aviso no se ve.
             eprintln!("ih-ui: {message}");
             std::process::exit(1);
         }
@@ -45,6 +46,7 @@ pub fn run() {
     }
 }
 
+// BUGS.md M16: pisa el log con `fs::write` y no llama al hook anterior.
 fn remember_panics() {
     let path = std::env::temp_dir().join("ih-ui-panic.log");
     let _ = std::fs::remove_file(&path);
