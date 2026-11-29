@@ -176,6 +176,22 @@ class IhShot
         Console.WriteLine(message);
     }
 
+    // Ventana ya pintada, sin input. % de un núcleo: 100 es un núcleo entero.
+    static void NoteIdleCpu(Process proc)
+    {
+        if (proc == null || proc.HasExited) return;
+        proc.Refresh();
+        TimeSpan start = proc.TotalProcessorTime;
+        System.Threading.Thread.Sleep(3000);
+        if (proc.HasExited) return;
+        proc.Refresh();
+        double used = (proc.TotalProcessorTime - start).TotalMilliseconds;
+        double pct = used / 3000.0 * 100.0;
+        Note(string.Format(
+            "CPU idle de ih-ui: {0:0.0}% de un núcleo ({1:0} ms en 3 s).",
+            pct, used));
+    }
+
     // Hay que llamarlo antes de leer la pantalla. Si no, un proceso DPI-unaware
     // ve una resolución virtual y la ventana no coincide con el escritorio.
     static void BecomeDpiAware()
@@ -438,6 +454,7 @@ class IhShot
                 Note(detail + " No es un color plano, pero el rectángulo se sale de la pantalla.");
                 return 1;
             }
+            NoteIdleCpu(proc);
             Note(detail + " No es un color plano.");
             return 0;
         }
