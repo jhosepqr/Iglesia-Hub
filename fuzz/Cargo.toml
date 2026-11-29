@@ -1,0 +1,25 @@
+[package]
+name = "ih-model-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Fuzz de parse_show. No es un crate de producto."
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+ih-model = { path = "../crates/ih-model" }
+libfuzzer-sys = "0.4"
+serde_json = { version = "1.0.154", features = ["float_roundtrip", "preserve_order", "raw_value"] }
+
+[[bin]]
+name = "parse_show"
+path = "fuzz_targets/parse_show.rs"
+test = false
+doc = false
+bench = false
+
+# Workspace aparte: libFuzzer pide nightly y no entra en `cargo test --workspace`.
+[workspace]
