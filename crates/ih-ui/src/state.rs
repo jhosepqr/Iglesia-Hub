@@ -2,8 +2,29 @@
 //!
 //! No habla con el motor. Un click elige la previa, «Mandar a programa»
 //! copia esa previa, y las flechas se mueven solo dentro del show elegido.
+//! Mandar a programa o a negro arranca un fundido. Los faders, el mute y el
+//! medidor también viven acá: la ventana solo los pinta.
+
+use std::time::Duration;
 
 use crate::mock::{Show, demo_shows};
+
+/// Duración del fundido entre el programa anterior y el nuevo.
+///
+/// Es la perilla del prototipo. Los tests de inicio, mitad y fin usan este valor.
+pub const FADE_MS: u64 = 300;
+
+/// Fundido. `FADE_MS` milisegundos.
+pub const FADE: Duration = Duration::from_millis(FADE_MS);
+
+/// Frecuencia del seno izquierdo del medidor, en hertz.
+pub const METER_LEFT_HZ: f64 = 1.5;
+
+/// Frecuencia del seno derecho del medidor, en hertz.
+pub const METER_RIGHT_HZ: f64 = 2.3;
+
+/// Fase del seno derecho, en radianes.
+pub const METER_RIGHT_PHASE: f64 = 0.7;
 
 /// Show y diapositiva elegidos. Los índices siguen el orden de [`Show::playback`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,12 +51,178 @@ pub enum Monitor {
     },
 }
 
-/// Previa, programa y el catálogo de shows de mentira.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Una capa del programa, con su opacidad de 0 a 1.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layer {
+    pub monitor: Monitor,
+    pub opacity: f32,
+}
+
+/// Lo que el monitor de programa pinta en un instante.
+///
+/// `progress` es `None` cuando no hay un fundido en curso. Durante el fundido
+/// va de 0 (todavía se ve el contenido anterior) a menos de 1.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub progress: Option<f32>,
+    pub layers: Vec<Layer>,
+}
+
+/// Un fader. El nivel es lineal, de 0 (silencio) a 1 (0 dB).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Channel {
+    name: &'static str,
+    level: f32,
+    muted: bool,
+}
+
+impl Channel {
+    fn new(name: &'static str, level: f32) -> Self {
+        Self {
+            name,
+            level,
+            muted: false,
+        }
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    #[must_use]
+    pub fn level(&self) -> f32 {
+        self.level
+    }
+
+    #[must_use]
+    pub fn is_muted(&self) -> bool {
+        self.muted
+    }
+
+    /// Nivel que sale al medidor. Muteado es silencio, aunque el fader esté arriba.
+    #[must_use]
+    pub fn effective(&self) -> f32 {
+        if self.muted { 0.0 } else { self.level }
+    }
+}
+
+/// Los tres canales de mentira y la señal del medidor.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mixer {
+    channels: [Channel; 3],
+}
+
+impl Mixer {
+    #[must_use]
+    pub fn demo() -> Self {
+        Self {
+            channels: [
+                Channel::new("Pista", 0.72),
+                Channel::new("Micrófono", 0.46),
+                Channel::new("Ambiente", 0.3),
+            ],
+        }
+    }
+
+    #[must_use]
+    pub fn channels(&self) -> &[Channel] {
+        &self.channels
+    }
+
+    /// Deja el nivel entre 0 y 1. `None` si el canal no existe.
+    pub fn set_level(&mut self, index: usize, level: f32) -> Option<f32> {
+        let channel = self.channels.get_mut(index)?;
+        channel.level = clamp_level(level);
+        Some(channel.level)
+    }
+
+    /// Invierte el mute. `None` si el canal no existe.
+    pub fn toggle_mute(&mut self, index: usize) -> Option<bool> {
+        let channel = self.channels.get_mut(index)?;
+        channel.muted = !channel.muted;
+        Some(channel.muted)
+    }
+
+    /// Promedio de los niveles efectivos, recortado a 1.
+    #[must_use]
+    pub fn meter_gain(&self) -> f32 {
+        let sum: f32 = self.channels.iter().map(Channel::effective).sum();
+        (sum / self.channels.len() as f32).clamp(0.0, 1.0)
+    }
+
+    /// Dos barras. Cada una es un seno rectificado, escalado por [`Self::meter_gain`].
+    #[must_use]
+    pub fn meters(&self, now: Duration) -> [f32; 2] {
+        let gain = self.meter_gain();
+        [
+            pulse(now, METER_LEFT_HZ, 0.0) * gain,
+            pulse(now, METER_RIGHT_HZ, METER_RIGHT_PHASE) * gain,
+        ]
+    }
+
+    /// 0 arriba del recorrido, 1 abajo. Fuera del track, queda en el extremo.
+    #[must_use]
+    pub fn level_from_track(ratio_from_top: f32) -> f32 {
+        clamp_level(1.0 - ratio_from_top)
+    }
+}
+
+/// dB del nivel lineal. 1 es 0 dB. 0 es silencio, sin número.
+#[must_use]
+pub fn gain_to_db(level: f32) -> Option<f32> {
+    let level = clamp_level(level);
+    if level <= f32::EPSILON {
+        None
+    } else {
+        Some(20.0 * level.log10())
+    }
+}
+
+/// Etiqueta del fader. Usa coma decimal y el signo menos tipográfico.
+#[must_use]
+pub fn format_db(level: f32) -> String {
+    let Some(db) = gain_to_db(level) else {
+        return "−∞".to_string();
+    };
+    if db.abs() < 0.05 {
+        return "0 dB".to_string();
+    }
+    let mut text = format!("{db:.1}").replace('.', ",");
+    if let Some(rest) = text.strip_prefix('-') {
+        text = format!("−{rest}");
+    }
+    format!("{text} dB")
+}
+
+fn clamp_level(level: f32) -> f32 {
+    if level.is_nan() {
+        0.0
+    } else {
+        level.clamp(0.0, 1.0)
+    }
+}
+
+fn pulse(now: Duration, hz: f64, phase: f64) -> f32 {
+    let t = now.as_secs_f64();
+    (t.mul_add(std::f64::consts::TAU * hz, phase)).sin().abs() as f32
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Fade {
+    from: Vec<Layer>,
+    to: Monitor,
+    start: Duration,
+}
+
+/// Previa, programa, fundido y el catálogo de shows de mentira.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ConsoleState {
     shows: Vec<Show>,
     preview: Option<Slot>,
     program: Option<Slot>,
+    fade: Option<Fade>,
+    mixer: Mixer,
 }
 
 impl ConsoleState {
@@ -45,6 +232,8 @@ impl ConsoleState {
             shows,
             preview: None,
             program: None,
+            fade: None,
+            mixer: Mixer::demo(),
         }
     }
 
@@ -93,26 +282,91 @@ impl ConsoleState {
         true
     }
 
-    /// Copia la previa al programa. Sin previa, el programa queda igual.
-    pub fn take(&mut self) -> bool {
+    /// Copia la previa al programa y arranca el fundido. Sin previa, no cambia nada.
+    pub fn take_at(&mut self, now: Duration) -> bool {
         let Some(preview) = self.preview else {
             return false;
         };
+        let from = self.picture(now).layers;
         self.program = Some(preview);
+        self.fade_to(from, self.program_monitor(), now);
         true
     }
 
-    /// Programa en negro. La previa no se toca.
-    pub fn clear(&mut self) {
+    /// Igual que [`Self::take_at`] en el instante cero. Lo usan los tests que no miran el fundido.
+    pub fn take(&mut self) -> bool {
+        self.take_at(Duration::ZERO)
+    }
+
+    /// Programa en negro, con fundido. La previa no se toca.
+    pub fn clear_at(&mut self, now: Duration) {
+        let from = self.picture(now).layers;
         self.program = None;
+        self.fade_to(from, self.program_monitor(), now);
+    }
+
+    /// Igual que [`Self::clear_at`] en el instante cero.
+    pub fn clear(&mut self) {
+        self.clear_at(Duration::ZERO);
     }
 
     /// Click doble: elige el show y lo manda al programa.
-    pub fn send(&mut self, show: usize) -> bool {
+    pub fn send_at(&mut self, show: usize, now: Duration) -> bool {
         if !self.select(show) {
             return false;
         }
-        self.take()
+        self.take_at(now)
+    }
+
+    /// Igual que [`Self::send_at`] en el instante cero.
+    pub fn send(&mut self, show: usize) -> bool {
+        self.send_at(show, Duration::ZERO)
+    }
+
+    /// Capas del programa en `now`. El slot lógico ya es el destino; esto es el fundido.
+    #[must_use]
+    pub fn picture(&self, now: Duration) -> Picture {
+        let Some(fade) = &self.fade else {
+            return still(self.program_monitor());
+        };
+        let t = fade_progress(fade.start, now);
+        if t >= 1.0 {
+            return still(fade.to.clone());
+        }
+        Picture {
+            progress: Some(t),
+            layers: mix(&fade.from, &fade.to, t),
+        }
+    }
+
+    #[must_use]
+    pub fn mixer(&self) -> &Mixer {
+        &self.mixer
+    }
+
+    pub fn set_fader(&mut self, index: usize, level: f32) -> Option<f32> {
+        self.mixer.set_level(index, level)
+    }
+
+    pub fn toggle_mute(&mut self, index: usize) -> Option<bool> {
+        self.mixer.toggle_mute(index)
+    }
+
+    #[must_use]
+    pub fn meters(&self, now: Duration) -> [f32; 2] {
+        self.mixer.meters(now)
+    }
+
+    fn fade_to(&mut self, from: Vec<Layer>, to: Monitor, now: Duration) {
+        if already_showing(&from, &to) {
+            self.fade = None;
+            return;
+        }
+        self.fade = Some(Fade {
+            from,
+            to,
+            start: now,
+        });
     }
 
     /// Diapositiva siguiente de la previa. En la última, no se mueve.
@@ -186,9 +440,67 @@ fn paint(shows: &[Show], slot: Option<Slot>, black_if_empty: bool) -> Monitor {
     }
 }
 
+fn still(monitor: Monitor) -> Picture {
+    Picture {
+        progress: None,
+        layers: vec![Layer {
+            monitor,
+            opacity: 1.0,
+        }],
+    }
+}
+
+fn fade_progress(start: Duration, now: Duration) -> f32 {
+    if now <= start {
+        return 0.0;
+    }
+    let elapsed = now.saturating_sub(start).as_millis();
+    let total = FADE.as_millis();
+    if total == 0 || elapsed >= total {
+        1.0
+    } else {
+        elapsed as f32 / total as f32
+    }
+}
+
+fn mix(from: &[Layer], to: &Monitor, t: f32) -> Vec<Layer> {
+    let keep = 1.0 - t;
+    let mut layers = Vec::with_capacity(from.len() + 1);
+    for layer in from {
+        let opacity = layer.opacity * keep;
+        if opacity > 0.0 {
+            layers.push(Layer {
+                monitor: layer.monitor.clone(),
+                opacity,
+            });
+        }
+    }
+    layers.push(Layer {
+        monitor: to.clone(),
+        opacity: t,
+    });
+    layers
+}
+
+fn already_showing(from: &[Layer], to: &Monitor) -> bool {
+    let mut saw = false;
+    for layer in from {
+        if layer.opacity <= 0.0 {
+            continue;
+        }
+        if saw || layer.monitor != *to || (layer.opacity - 1.0).abs() > 1e-3 {
+            return false;
+        }
+        saw = true;
+    }
+    saw
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ConsoleState, Monitor, Slot};
+    use std::time::Duration;
+
+    use super::{ConsoleState, FADE_MS, Mixer, Monitor, Picture, Slot, format_db, gain_to_db};
     use crate::mock::{Layout, Show, SlideData, show, slide};
 
     fn dos() -> ConsoleState {
@@ -459,5 +771,193 @@ mod tests {
         assert!(estado.select(index));
         let (_, lines) = slide_de(&estado.preview_monitor());
         assert!(lines.iter().any(|line| line.contains('ñ')));
+    }
+
+    fn linea(picture: &Picture, index: usize) -> Option<&str> {
+        match picture.layers.get(index).map(|layer| &layer.monitor) {
+            Some(Monitor::Slide { lines, .. }) => lines.first().map(String::as_str),
+            Some(Monitor::Empty | Monitor::Black) | None => None,
+        }
+    }
+
+    #[test]
+    fn el_fundido_dura_300_ms() {
+        assert_eq!(FADE_MS, 300);
+    }
+
+    #[test]
+    fn el_fundido_empieza_en_el_contenido_anterior() {
+        let mut estado = dos();
+        assert!(estado.select(0));
+        assert!(estado.take_at(Duration::ZERO));
+        let foto = estado.picture(Duration::ZERO);
+        assert_eq!(foto.progress, Some(0.0));
+        assert!(matches!(foto.layers[0].monitor, Monitor::Black));
+        assert_eq!(foto.layers[0].opacity, 1.0);
+        assert_eq!(linea(&foto, 1), Some("alfa"));
+        assert_eq!(foto.layers[1].opacity, 0.0);
+        let (_, lines) = slide_de(&estado.program_monitor());
+        assert_eq!(lines, vec!["alfa".to_string()]);
+        let (_, previa) = slide_de(&estado.preview_monitor());
+        assert_eq!(previa, vec!["alfa".to_string()]);
+    }
+
+    #[test]
+    fn el_fundido_va_por_la_mitad() {
+        let mut estado = dos();
+        assert!(estado.select(0));
+        assert!(estado.take_at(Duration::ZERO));
+        let foto = estado.picture(Duration::from_millis(FADE_MS / 2));
+        assert_eq!(foto.progress, Some(0.5));
+        assert_eq!(foto.layers.len(), 2);
+        assert!(matches!(foto.layers[0].monitor, Monitor::Black));
+        assert_eq!(foto.layers[0].opacity, 0.5);
+        assert_eq!(linea(&foto, 1), Some("alfa"));
+        assert_eq!(foto.layers[1].opacity, 0.5);
+    }
+
+    #[test]
+    fn el_fundido_termina_en_el_destino() {
+        let mut estado = dos();
+        assert!(estado.select(0));
+        assert!(estado.take_at(Duration::ZERO));
+        let casi = estado.picture(Duration::from_millis(FADE_MS - 1));
+        assert_eq!(casi.progress, Some(299.0 / 300.0));
+        let foto = estado.picture(Duration::from_millis(FADE_MS));
+        assert_eq!(foto.progress, None);
+        assert_eq!(foto.layers.len(), 1);
+        assert_eq!(foto.layers[0].opacity, 1.0);
+        assert_eq!(linea(&foto, 0), Some("alfa"));
+    }
+
+    #[test]
+    fn un_fundido_interrumpido_arranca_de_nuevo() {
+        let mut estado = dos();
+        assert!(estado.select(0));
+        assert!(estado.take_at(Duration::ZERO));
+        let mitad = Duration::from_millis(FADE_MS / 2);
+        assert!(estado.select(1));
+        assert!(estado.take_at(mitad));
+
+        let corte = estado.picture(mitad);
+        assert_eq!(corte.progress, Some(0.0));
+        assert_eq!(corte.layers.len(), 3);
+        assert!(matches!(corte.layers[0].monitor, Monitor::Black));
+        assert_eq!(corte.layers[0].opacity, 0.5);
+        assert_eq!(linea(&corte, 1), Some("alfa"));
+        assert_eq!(corte.layers[1].opacity, 0.5);
+        assert_eq!(linea(&corte, 2), Some("delta"));
+        assert_eq!(corte.layers[2].opacity, 0.0);
+
+        let medio = estado.picture(Duration::from_millis(FADE_MS));
+        assert_eq!(medio.progress, Some(0.5));
+        assert_eq!(medio.layers[0].opacity, 0.25);
+        assert_eq!(medio.layers[1].opacity, 0.25);
+        assert_eq!(medio.layers[2].opacity, 0.5);
+
+        let fin = estado.picture(mitad + Duration::from_millis(FADE_MS));
+        assert_eq!(fin.progress, None);
+        assert_eq!(fin.layers.len(), 1);
+        assert_eq!(fin.layers[0].opacity, 1.0);
+        assert_eq!(linea(&fin, 0), Some("delta"));
+    }
+
+    #[test]
+    fn negro_fundido_sale_del_programa_y_no_toca_la_previa() {
+        let mut estado = dos();
+        assert!(estado.select(0));
+        assert!(estado.take_at(Duration::ZERO));
+        let listo = Duration::from_millis(FADE_MS);
+        estado.clear_at(listo);
+        let foto = estado.picture(listo);
+        assert_eq!(foto.progress, Some(0.0));
+        assert_eq!(linea(&foto, 0), Some("alfa"));
+        assert_eq!(foto.layers[0].opacity, 1.0);
+        assert!(matches!(foto.layers[1].monitor, Monitor::Black));
+        assert_eq!(foto.layers[1].opacity, 0.0);
+        assert_eq!(estado.preview_slot(), Some(Slot { show: 0, slide: 0 }));
+        let fin = estado.picture(listo + Duration::from_millis(FADE_MS));
+        assert_eq!(fin.progress, None);
+        assert!(matches!(fin.layers[0].monitor, Monitor::Black));
+    }
+
+    #[test]
+    fn limpiar_cuando_ya_esta_en_negro_no_arranca_fundido() {
+        let mut estado = dos();
+        estado.clear_at(Duration::ZERO);
+        let foto = estado.picture(Duration::ZERO);
+        assert_eq!(foto.progress, None);
+        assert!(matches!(foto.layers[0].monitor, Monitor::Black));
+    }
+
+    #[test]
+    fn el_fader_se_recorta_entre_cero_y_uno() {
+        let mut mixer = Mixer::demo();
+        assert_eq!(mixer.set_level(0, -0.2), Some(0.0));
+        assert_eq!(mixer.channels()[0].level(), 0.0);
+        assert_eq!(mixer.set_level(0, 1.4), Some(1.0));
+        assert_eq!(mixer.channels()[0].level(), 1.0);
+        assert_eq!(mixer.set_level(1, 0.25), Some(0.25));
+        assert_eq!(mixer.set_level(0, f32::NAN), Some(0.0));
+        assert_eq!(mixer.set_level(3, 0.5), None);
+        assert_eq!(mixer.channels().len(), 3);
+    }
+
+    #[test]
+    fn la_posicion_del_mouse_en_el_track_es_el_nivel() {
+        assert_eq!(Mixer::level_from_track(0.0), 1.0);
+        assert_eq!(Mixer::level_from_track(1.0), 0.0);
+        assert_eq!(Mixer::level_from_track(0.25), 0.75);
+        assert_eq!(Mixer::level_from_track(-0.4), 1.0);
+        assert_eq!(Mixer::level_from_track(1.8), 0.0);
+    }
+
+    #[test]
+    fn el_mute_apaga_el_medidor_y_deja_el_fader() {
+        let mut estado = ConsoleState::demo();
+        assert_eq!(estado.set_fader(0, 1.0), Some(1.0));
+        assert_eq!(estado.set_fader(1, 0.0), Some(0.0));
+        assert_eq!(estado.set_fader(2, 0.0), Some(0.0));
+        let ahora = Duration::from_millis(166);
+        let antes = estado.meters(ahora);
+        assert!(antes[0] > 0.05, "el seno tiene que mover el medidor");
+        assert_eq!(estado.toggle_mute(0), Some(true));
+        assert_eq!(estado.mixer().channels()[0].level(), 1.0);
+        assert_eq!(estado.meters(ahora), [0.0, 0.0]);
+        assert_eq!(estado.toggle_mute(0), Some(false));
+        assert_eq!(estado.meters(ahora), antes);
+        assert_eq!(estado.toggle_mute(4), None);
+    }
+
+    #[test]
+    fn el_medidor_es_proporcional_al_nivel_y_cambia_con_el_tiempo() {
+        let mut lleno = Mixer::demo();
+        lleno.set_level(0, 1.0);
+        lleno.set_level(1, 0.0);
+        lleno.set_level(2, 0.0);
+        let mut mitad = lleno.clone();
+        assert_eq!(mitad.set_level(0, 0.5), Some(0.5));
+        let ahora = Duration::from_millis(166);
+        let a = lleno.meters(ahora);
+        let b = mitad.meters(ahora);
+        assert!(a[0] > 0.05);
+        assert!((b[0] - a[0] * 0.5).abs() < 1e-4);
+        assert!((b[1] - a[1] * 0.5).abs() < 1e-4);
+        let despues = lleno.meters(Duration::from_millis(400));
+        assert!(
+            (a[0] - despues[0]).abs() > 0.05 || (a[1] - despues[1]).abs() > 0.05,
+            "la señal de mentira tiene que moverse"
+        );
+    }
+
+    #[test]
+    fn los_db_salen_de_la_amplitud() {
+        assert_eq!(gain_to_db(0.0), None);
+        assert_eq!(gain_to_db(1.0), Some(0.0));
+        let medio = gain_to_db(0.5).expect("0.5 tiene dB");
+        assert!((medio - -6.0206).abs() < 1e-3);
+        assert_eq!(format_db(0.0), "−∞");
+        assert_eq!(format_db(1.0), "0 dB");
+        assert_eq!(format_db(0.5), "−6,0 dB");
     }
 }

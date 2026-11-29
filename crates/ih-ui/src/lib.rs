@@ -6,18 +6,40 @@
 #![forbid(unsafe_code)]
 
 pub mod mock;
+pub mod size;
 pub mod state;
 
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
 mod view;
 
 /// Abre la consola. En un sistema sin este pin de GPUI, avisa y sale.
+///
+/// El tamaño sale de `--size 1600x900` o de `IH_UI_SIZE`. El argumento gana.
 pub fn run() {
+    let env = std::env::var("IH_UI_SIZE").ok();
+    let window = match size::resolve_window_size(std::env::args().skip(1), env.as_deref()) {
+        Ok(window) => window,
+        Err(message) => {
+            eprintln!("ih-ui: {message}");
+            std::process::exit(1);
+        }
+    };
+    remember_panics();
     #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
-    view::run();
+    view::run(window);
     #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "windows")))]
     {
+        let _ = window;
         eprintln!("ih-ui: este prototipo no abre ventana en este sistema.");
         std::process::exit(1);
     }
+}
+
+fn remember_panics() {
+    let path = std::env::temp_dir().join("ih-ui-panic.log");
+    let _ = std::fs::remove_file(&path);
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = std::fs::write(&path, format!("{info}"));
+        eprintln!("ih-ui: {info}");
+    }));
 }
