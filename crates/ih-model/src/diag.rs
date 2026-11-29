@@ -147,6 +147,10 @@ impl CollectDiagnostics for u64 {
     fn collect_diagnostics(&self, _path: &str, _out: &mut Vec<Diagnostic>) {}
 }
 
+impl CollectDiagnostics for i64 {
+    fn collect_diagnostics(&self, _path: &str, _out: &mut Vec<Diagnostic>) {}
+}
+
 impl CollectDiagnostics for f64 {
     fn collect_diagnostics(&self, _path: &str, _out: &mut Vec<Diagnostic>) {}
 }

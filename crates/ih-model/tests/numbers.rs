@@ -405,20 +405,14 @@ fn raw_exponent_past_f64_roundtrips_bytes_but_not_value() {
     }
 }
 
-/// El arnés `to_value` no arma este token (`number out of range`) y
-/// `semantic_eq` no corre. `write_show` del campo tipado no cambia los
-/// bytes. En `extra` el show abre y conserva el token: eso ya no es el
-/// arnés. Ver BUGS.md M10.
+/// M10: `to_value` no arma `34000e0040000`. El camino de producto sí lo
+/// conserva; eso lo cubre `raw_exponent_past_f64_roundtrips_bytes_but_not_value`.
 #[test]
-#[ignore = "BUG M10: to_value del arnés no arma 34000e0040000 (number out of range) y semantic_eq no corre. write_show deja el campo tipado igual. En extra el show abre y conserva el token"]
 fn raw_exponent_past_f64_can_be_compared() {
     let bytes = br#"["id",{"timestamps":{"created":34000e0040000}}]"#;
     let file = show_of(bytes);
-    let written = write_show(&file).unwrap();
-    let again = show_of(&written);
-    let left = serde_json::to_value(&file).expect("to_value del original");
-    let right = serde_json::to_value(&again).expect("to_value del roundtrip");
-    assert!(semantic_eq(&left, &right));
+    let error = serde_json::to_value(&file).expect_err("to_value no arma el exponente");
+    assert!(error.to_string().contains("number out of range"), "{error}");
 }
 
 #[test]

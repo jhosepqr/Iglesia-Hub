@@ -11,9 +11,8 @@
 //! `JSON.stringify` (`1` sigue `1`, `1e3` sale `1000`). Un token que no
 //! entra en `f64` queda en bruto y se reescribe byte a byte.
 
-use crate::diag::{CollectDiagnostics, Diagnostic, join};
 use crate::json_value::JsonValue;
-use crate::lenient::Lenient;
+use crate::lenient::{Lenient, collect_fields};
 use crate::presence::Presence;
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -508,49 +507,6 @@ pub struct Media {
     pub cloud: Presence<Lenient<IndexMap<String, Lenient<String>>>>,
     #[serde(flatten)]
     pub extra: IndexMap<String, JsonValue>,
-}
-
-macro_rules! collect_fields {
-    ($ty:ty, $($json:literal => $field:ident),* $(,)?) => {
-        impl CollectDiagnostics for $ty {
-            fn collect_diagnostics(&self, path: &str, out: &mut Vec<Diagnostic>) {
-                $(
-                    self.$field.collect_diagnostics(&join(path, $json), out);
-                )*
-                self.extra.collect_diagnostics(path, out);
-            }
-        }
-
-        // `flatten` rechaza un número fuera de rango antes de entregar el
-        // token. Se lee el objeto como tokens crudos y cada campo se parsea
-        // solo. Una clave conocida repetida sigue siendo `duplicate field`.
-        impl<'de> serde::Deserialize<'de> for $ty {
-            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-            where
-                D: serde::Deserializer<'de>,
-            {
-                let owned = crate::lenient::OwnedRaw::deserialize(deserializer)?;
-                let known = [$($json),*];
-                let duplicates: Vec<&str> = owned
-                    .keys
-                    .iter()
-                    .filter(|key| known.contains(&key.as_str()))
-                    .map(String::as_str)
-                    .collect();
-                if !duplicates.is_empty() {
-                    return Err(serde::de::Error::custom(format!(
-                        "duplicate field {}",
-                        duplicates.join(", ")
-                    )));
-                }
-                let mut fields = owned.fields;
-                Ok(Self {
-                    $($field: crate::lenient::take_field(&mut fields, $json)?,)*
-                    extra: crate::json_value::extra_from_rest(fields)?,
-                })
-            }
-        }
-    };
 }
 
 collect_fields!(

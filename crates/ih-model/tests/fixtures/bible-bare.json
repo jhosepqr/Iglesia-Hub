@@ -1,0 +1,22 @@
+{
+  "name": "Texto de prueba",
+  "metadata": { "language": "es" },
+  "copyright": "Escrito para el test. Sin copyright de terceros.",
+  "books": [
+    {
+      "number": 1,
+      "name": "Prueba",
+      "abbreviation": "Pr",
+      "chapters": [
+        {
+          "number": 1,
+          "verses": [
+            { "number": 1, "text": "En el principio estaba la prueba." },
+            { "number": 2, "text": "Y la prueba vio la ñ y siguió." }
+          ]
+        }
+      ]
+    }
+  ],
+  "futureField": "queda"
+}

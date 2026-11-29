@@ -44,6 +44,16 @@ pub fn semantic_eq(left: &Value, right: &Value) -> bool {
     }
 }
 
+fn numbers_eq(left: &Number, right: &Number) -> bool {
+    if !left.is_f64() && !right.is_f64() {
+        return left.as_u64() == right.as_u64() && left.as_i64() == right.as_i64();
+    }
+    match (left.as_f64(), right.as_f64()) {
+        (Some(left), Some(right)) => left == right,
+        (None, _) | (_, None) => false,
+    }
+}
+
 fn value_tag(value: &Value) -> u8 {
     match value {
         Value::Null => 0,
@@ -55,12 +65,50 @@ fn value_tag(value: &Value) -> u8 {
     }
 }
 
-fn numbers_eq(left: &Number, right: &Number) -> bool {
-    if !left.is_f64() && !right.is_f64() {
-        return left.as_u64() == right.as_u64() && left.as_i64() == right.as_i64();
+#[cfg(test)]
+mod tests {
+    use super::{semantic_eq, value_tag};
+    use serde_json::{Number, Value};
+
+    #[test]
+    fn semantic_eq_ignora_orden_y_grafia() {
+        let left: Value = serde_json::from_str(r#"{"b":1,"a":1.50}"#).unwrap();
+        let right: Value = serde_json::from_str(r#"{"a":1.5,"b":1.0}"#).unwrap();
+        assert!(semantic_eq(&left, &right));
     }
-    match (left.as_f64(), right.as_f64()) {
-        (Some(left), Some(right)) => left == right,
-        (None, _) | (_, None) => false,
+
+    #[test]
+    fn semantic_eq_enteros_distintos_no_se_redondean() {
+        let grande = Value::Number(Number::from(9_007_199_254_740_993_u64));
+        let redondeado = Value::Number(Number::from(9_007_199_254_740_992_u64));
+        assert!(!semantic_eq(&grande, &redondeado));
+    }
+
+    #[test]
+    fn semantic_eq_u64_contra_f64_convierte_los_dos() {
+        let entero = Value::Number(Number::from(9_007_199_254_740_993_u64));
+        let bits = 9_007_199_254_740_993_f64;
+        let flotante = Value::Number(Number::from_f64(bits).unwrap());
+        assert!(semantic_eq(&entero, &flotante));
+        assert_eq!(bits, 9_007_199_254_740_992_f64);
+    }
+
+    #[test]
+    fn semantic_eq_null_no_es_otro_tipo() {
+        assert!(!semantic_eq(&Value::Null, &Value::Bool(false)));
+        assert!(!semantic_eq(
+            &Value::String(String::new()),
+            &Value::Number(0.into())
+        ));
+    }
+
+    #[test]
+    fn value_tag_cubre_las_variantes() {
+        assert_eq!(value_tag(&Value::Null), 0);
+        assert_eq!(value_tag(&Value::Bool(true)), 1);
+        assert_eq!(value_tag(&Value::from(1_u64)), 2);
+        assert_eq!(value_tag(&Value::from("a")), 3);
+        assert_eq!(value_tag(&Value::Array(vec![])), 4);
+        assert_eq!(value_tag(&serde_json::json!({})), 5);
     }
 }

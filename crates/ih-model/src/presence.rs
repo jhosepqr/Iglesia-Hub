@@ -1,5 +1,6 @@
 //! `null` y clave ausente no son lo mismo.
 
+use crate::lenient::Lenient;
 use serde::de::{Deserialize, Deserializer};
 use serde::ser::{Serialize, Serializer};
 
@@ -34,6 +35,21 @@ impl<T> Presence<T> {
             Self::Value(value) => Some(value),
             Self::Absent | Self::Null => None,
         }
+    }
+}
+
+impl<T> Presence<Lenient<T>> {
+    /// El valor tipado, si la clave estaba y el token cerró con `T` o se
+    /// recuperó con last-wins.
+    #[must_use]
+    pub fn typed(&self) -> Option<&T> {
+        self.as_ref().and_then(Lenient::as_valid)
+    }
+
+    /// Texto JSON del token, si la clave estaba y no cerró con `T`.
+    #[must_use]
+    pub fn raw_json(&self) -> Option<&str> {
+        self.as_ref().and_then(Lenient::raw_json)
     }
 }
 
