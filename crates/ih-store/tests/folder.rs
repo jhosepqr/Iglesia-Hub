@@ -1,0 +1,428 @@
+//! Carpeta con la forma de FreeShow. Los fixtures viven en `ih-model`.
+
+use camino::{Utf8Path, Utf8PathBuf};
+use ih_model::{CompatWarning, Project};
+use ih_store::{
+    BIBLES_FOLDER, CONFIG_FOLDER, Document, FileFailure, SHOWS_FOLDER, ShowId, StoreError,
+    open_root,
+};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+fn fixture(name: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../ih-model/tests/fixtures")
+        .join(name);
+    fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+fn raiz(nombre: &str) -> (tempfile::TempDir, Utf8PathBuf) {
+    let dir = tempfile::tempdir().expect("temp");
+    let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf())
+        .expect("temp utf-8")
+        .join(nombre);
+    fs::create_dir_all(&root).expect("mkdir");
+    (dir, root)
+}
+
+fn escribe(path: &Utf8Path, bytes: &[u8]) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("mkdir");
+    }
+    fs::write(path.as_std_path(), bytes).unwrap_or_else(|error| panic!("{path}: {error}"));
+}
+
+/// Archivos con sus bytes y carpetas con `None`. Una carpeta nueva se ve.
+fn foto(root: &Utf8Path) -> BTreeMap<String, Option<Vec<u8>>> {
+    let mut out = BTreeMap::new();
+    recorrer(root, root, &mut out);
+    out
+}
+
+fn recorrer(root: &Utf8Path, dir: &Utf8Path, out: &mut BTreeMap<String, Option<Vec<u8>>>) {
+    for entry in fs::read_dir(dir.as_std_path()).unwrap_or_else(|error| panic!("{dir}: {error}")) {
+        let entry = entry.unwrap_or_else(|error| panic!("{dir}: {error}"));
+        let path = Utf8PathBuf::from_path_buf(entry.path())
+            .unwrap_or_else(|path| panic!("nombre no utf-8 en el fixture: {}", path.display()));
+        let relativo = path
+            .strip_prefix(root)
+            .expect("prefijo")
+            .as_str()
+            .replace('\\', "/");
+        if path.is_dir() {
+            out.insert(format!("{relativo}/"), None);
+            recorrer(root, &path, out);
+        } else {
+            let bytes =
+                fs::read(path.as_std_path()).unwrap_or_else(|error| panic!("{path}: {error}"));
+            out.insert(relativo, Some(bytes));
+        }
+    }
+}
+
+fn ids_de_items(project: &Project) -> Vec<String> {
+    project
+        .shows
+        .typed()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            item.as_valid()
+                .and_then(|item| item.id.typed().map(ToOwned::to_owned))
+        })
+        .collect()
+}
+
+fn carpeta_de_freeshow() -> (tempfile::TempDir, Utf8PathBuf) {
+    let (dir, root) = raiz("Datos");
+    let shows = root.join(SHOWS_FOLDER);
+    let bibles = root.join(BIBLES_FOLDER);
+    let config = root.join(CONFIG_FOLDER);
+    escribe(&shows.join("Welcome.show"), &fixture("show-welcome.show"));
+    escribe(&shows.join("Ñandú.show"), &fixture("show-unicode.show"));
+    escribe(
+        &shows.join(".oculto.show"),
+        br#"["oculto",{"name":"Oculto"}]"#,
+    );
+    escribe(&shows.join("notas.txt"), b"no es un show");
+    escribe(&shows.join(".DS_Store"), b"basura");
+    escribe(&shows.join("Canto.show.tmp-1"), b"temporal");
+    escribe(&shows.join("Thumbs.db"), b"thumbs");
+    escribe(&shows.join("Canto.show~"), b"backup");
+    fs::create_dir_all(shows.join("carpeta.show")).expect("dir show");
+    escribe(
+        &shows.join("carpeta.show").join("adentro.show"),
+        br#"["adentro",{"name":"Adentro"}]"#,
+    );
+    escribe(&bibles.join("Prueba.fsb"), &fixture("bible-mini.fsb"));
+    escribe(&bibles.join("suelta.fsb"), &fixture("bible-bare.json"));
+    escribe(&bibles.join("leeme.txt"), b"no es fsb");
+    escribe(&config.join("projects.json"), &fixture("projects.json"));
+    escribe(
+        &config.join("settings_synced.json"),
+        &fixture("settings-synced.json"),
+    );
+    escribe(&config.join("themes.json"), &fixture("themes.json"));
+    escribe(&config.join("stage.json"), &fixture("stage.json"));
+    escribe(&config.join("overlays.json"), &fixture("overlays.json"));
+    escribe(&config.join("templates.json"), &fixture("templates.json"));
+    escribe(&config.join("events.json"), &fixture("events.json"));
+    escribe(&config.join("settings.json"), br#"{"language":"decoy"}"#);
+    escribe(&config.join("notas.txt"), b"no es un store");
+    escribe(
+        &root.join("settings.json"),
+        &fixture("settings-outputs.json"),
+    );
+    let mut startup = vec![0xEF, 0xBB, 0xBF];
+    startup.extend_from_slice(
+        br#"{"loaded":false,"dataPath":"C:\\Iglesia\\Datos","maximized":true,"disableHardwareAcceleration":null,"graphicsDevice":null,"churchAppsClientSecret":"secreto-de-prueba"}"#,
+    );
+    escribe(&root.join("config.json"), &startup);
+    escribe(
+        &root.join("shows.json"),
+        br#"{"fantasma":{"name":"Fantasma"}}"#,
+    );
+    escribe(
+        &root.join("ACCESS.json"),
+        br#"{"token":"secreto-de-prueba"}"#,
+    );
+    (dir, root)
+}
+
+#[test]
+fn lee_shows_biblias_proyectos_y_no_escribe() {
+    let (_dir, root) = carpeta_de_freeshow();
+    let antes = foto(&root);
+    let data = open_root(&root).expect("abrir");
+
+    assert_eq!(data.list_shows().len(), 2);
+    let welcome = data
+        .read_show(&ShowId::new("default").expect("id"))
+        .expect("welcome");
+    assert_eq!(welcome.name.as_deref(), Some("Welcome"));
+    assert_eq!(welcome.file_name, "Welcome.show");
+    assert!(welcome.diagnostics.is_empty());
+    assert!(welcome.compat.is_none());
+    assert!(welcome.error.is_none());
+    assert!(welcome.same_id.is_empty());
+
+    let unicode = data
+        .read_show(&ShowId::new("uni-1").expect("id"))
+        .expect("unicode");
+    assert_eq!(unicode.name.as_deref(), Some("Ñandú"));
+    assert!(unicode.path.as_str().ends_with("Ñandú.show"));
+    assert!(unicode.error.is_none());
+    assert!(
+        data.shows_named("Ñandú")
+            .iter()
+            .any(|show| show.id.as_ref().map(ShowId::as_str) == Some("uni-1"))
+    );
+
+    assert!(matches!(
+        data.read_show(&ShowId::new("oculto").expect("id")),
+        Err(StoreError::ShowNotFound { .. })
+    ));
+    assert!(matches!(
+        data.read_show(&ShowId::new("fantasma").expect("id")),
+        Err(StoreError::ShowNotFound { .. })
+    ));
+    assert!(matches!(
+        data.read_show(&ShowId::new("adentro").expect("id")),
+        Err(StoreError::ShowNotFound { .. })
+    ));
+    let nombres: Vec<&str> = data
+        .list_shows()
+        .iter()
+        .map(|show| show.file_name.as_str())
+        .collect();
+    assert!(!nombres.iter().any(|nombre| {
+        nombre.starts_with('.')
+            || nombre.contains("tmp")
+            || *nombre == "notas.txt"
+            || *nombre == "Thumbs.db"
+    }));
+
+    assert_eq!(data.list_bibles().len(), 2);
+    let biblia = data.read_bible("biblia-prueba").expect("biblia");
+    assert_eq!(biblia.file_name, "Prueba.fsb");
+    assert!(biblia.error.is_none());
+    assert_eq!(data.bibles_named("Texto de prueba").len(), 2);
+    assert_eq!(data.bibles_named("Prueba").len(), 1);
+    assert_eq!(data.bibles_named("suelta").len(), 1);
+    assert!(data.bibles_named("suelta")[0].id.is_none());
+
+    let domingo = data.read_project("domingo").expect("proyecto");
+    assert_eq!(domingo.name, Some("Domingo"));
+    assert_eq!(
+        ids_de_items(domingo.project),
+        vec![
+            "show-bienvenida".to_owned(),
+            r"\\servidor\media\a.mp4".to_owned(),
+            r"C:\Iglesia\niños\loop.mp4".to_owned(),
+        ]
+    );
+    assert_eq!(data.projects_named("Domingo").len(), 1);
+    assert!(matches!(
+        data.read_project("no-esta"),
+        Err(StoreError::ProjectNotFound { .. })
+    ));
+
+    let settings = data.settings().value().expect("settings de la raíz");
+    let principal = settings.outputs.typed().expect("outputs")["principal"]
+        .as_valid()
+        .expect("principal");
+    assert_eq!(
+        principal.bounds.typed().expect("bounds").x.typed(),
+        Some(&-1920)
+    );
+
+    let startup = data.startup_config().value().expect("config.json");
+    assert_eq!(startup.data_path.as_deref(), Some(r"C:\Iglesia\Datos"));
+    assert_eq!(startup.maximized, Some(true));
+    assert_eq!(startup.loaded, Some(false));
+    assert_eq!(startup.disable_hardware_acceleration, None);
+    assert_eq!(startup.graphics_device, None);
+    assert!(data.startup_config().diagnostics().is_empty());
+    let volcado = format!("{data:?}");
+    assert!(
+        !volcado.contains("secreto-de-prueba"),
+        "el secreto de config.json no se queda en el índice"
+    );
+
+    assert!(data.config().themes.value().is_some());
+    assert!(data.config().stage.value().is_some());
+    assert!(data.config().overlays.value().is_some());
+    assert!(data.config().templates.value().is_some());
+    assert!(data.config().events.value().is_some());
+    assert!(data.config().synced_settings.value().is_some());
+    assert!(data.non_utf8_paths().is_empty());
+    assert_eq!(foto(&root), antes);
+}
+
+#[test]
+fn un_archivo_roto_no_tira_la_carpeta() {
+    let (_dir, root) = raiz("roto");
+    let shows = root.join(SHOWS_FOLDER);
+    escribe(&shows.join("roto.show"), b"{");
+    escribe(&shows.join("cortado.show"), &fixture("show-truncated.show"));
+    escribe(&shows.join("Welcome.show"), &fixture("show-welcome.show"));
+    let config = root.join(CONFIG_FOLDER);
+    escribe(&config.join("projects.json"), &fixture("projects.json"));
+    escribe(&config.join("overlays.json"), b"{");
+    let antes = foto(&root);
+
+    let data = open_root(&root).expect("la carpeta abre igual");
+    let cortado = data
+        .read_show(&ShowId::new("trunc-1").expect("id"))
+        .expect("rescate");
+    assert_eq!(cortado.compat, Some(CompatWarning::Truncated));
+    assert!(cortado.error.is_none());
+    assert_eq!(cortado.name.as_deref(), Some("cortado"));
+
+    let roto = data
+        .list_shows()
+        .iter()
+        .find(|show| show.file_name == "roto.show")
+        .expect("roto está en la lista");
+    assert!(roto.parsed.is_none());
+    assert!(matches!(roto.error, Some(FileFailure::Parse(_))));
+    assert!(data.read_show(&ShowId::new("default").expect("id")).is_ok());
+    assert!(data.read_project("domingo").is_ok());
+    assert!(matches!(data.config().overlays, Document::Failed { .. }));
+    assert_eq!(foto(&root), antes);
+}
+
+#[test]
+fn ids_repetidos_no_se_reescriben() {
+    let (_dir, root) = raiz("duplicados");
+    let shows = root.join(SHOWS_FOLDER);
+    let a = br#"["dup-1",{"name":"Primero"}]"#;
+    let b = br#"["dup-1",{"name":"Segundo"}]"#;
+    escribe(&shows.join("mismo-a.show"), a);
+    escribe(&shows.join("mismo-b.show"), b);
+    escribe(&shows.join("vacio-a.show"), br#"["",{"name":"Sin id"}]"#);
+    escribe(
+        &shows.join("vacio-b.show"),
+        br#"["",{"name":"Otro vacio"}]"#,
+    );
+    let bibles = root.join(BIBLES_FOLDER);
+    escribe(
+        &bibles.join("una.fsb"),
+        br#"["misma",{"name":"Una","books":[]}]"#,
+    );
+    escribe(
+        &bibles.join("otra.fsb"),
+        br#"["misma",{"name":"Otra","books":[]}]"#,
+    );
+    let antes = foto(&root);
+    let data = open_root(&root).expect("abrir");
+
+    let error = data
+        .read_show(&ShowId::new("dup-1").expect("id"))
+        .expect_err("id repetido");
+    let StoreError::DuplicateShowId { paths, .. } = error else {
+        panic!("se esperaba DuplicateShowId");
+    };
+    assert_eq!(paths.len(), 2);
+    let registro = data
+        .list_shows()
+        .iter()
+        .find(|show| show.file_name == "mismo-a.show")
+        .expect("listado");
+    assert_eq!(registro.same_id.len(), 2);
+    assert!(
+        registro
+            .same_id
+            .iter()
+            .any(|path| path.as_str().ends_with("mismo-b.show"))
+    );
+
+    let vacios: Vec<_> = data
+        .list_shows()
+        .iter()
+        .filter(|show| show.file_name.starts_with("vacio"))
+        .collect();
+    assert_eq!(vacios.len(), 2);
+    assert!(
+        vacios
+            .iter()
+            .all(|show| show.id.is_none() && show.same_id.is_empty())
+    );
+
+    let error = data.read_bible("misma").expect_err("biblia repetida");
+    let StoreError::DuplicateBibleId { paths, .. } = error else {
+        panic!("se esperaba DuplicateBibleId");
+    };
+    assert_eq!(paths.len(), 2);
+    assert_eq!(foto(&root), antes);
+}
+
+#[test]
+fn shows_que_es_un_archivo_no_abre() {
+    let (_dir, root) = raiz("mal");
+    escribe(&root.join(SHOWS_FOLDER), b"no es carpeta");
+    let error = open_root(&root).expect_err("Shows archivo");
+    let StoreError::NotADirectory { path } = error else {
+        panic!("se esperaba NotADirectory");
+    };
+    assert!(path.as_str().ends_with(SHOWS_FOLDER));
+}
+
+#[test]
+fn la_raiz_tiene_que_ser_una_carpeta() {
+    let dir = tempfile::tempdir().expect("temp");
+    let archivo = Utf8PathBuf::from_path_buf(dir.path().to_path_buf())
+        .expect("utf-8")
+        .join("datos");
+    fs::write(archivo.as_std_path(), b"archivo").expect("escribir");
+    let error = open_root(&archivo).expect_err("archivo");
+    assert!(matches!(error, StoreError::NotADirectory { .. }));
+
+    let ausente = Utf8PathBuf::from_path_buf(dir.path().to_path_buf())
+        .expect("utf-8")
+        .join("no-existe-674e");
+    let error = open_root(&ausente).expect_err("ausente");
+    assert!(matches!(error, StoreError::NotFound { .. }));
+}
+
+#[test]
+fn maximized_con_otro_tipo_avisa_y_queda_en_none() {
+    let (_dir, root) = raiz("config");
+    escribe(
+        &root.join("config.json"),
+        br#"{"maximized":"si","dataPath":12}"#,
+    );
+    let data = open_root(&root).expect("abre");
+    let startup = data.startup_config();
+    let Document::Loaded {
+        value, diagnostics, ..
+    } = startup
+    else {
+        panic!("config.json es JSON, el tipo mal no tira el archivo");
+    };
+    assert_eq!(value.maximized, None);
+    assert_eq!(value.data_path, None);
+    assert!(diagnostics.iter().any(|item| item.path == "maximized"));
+    assert!(diagnostics.iter().any(|item| item.path == "dataPath"));
+}
+
+#[test]
+fn el_item_conserva_la_tilde() {
+    let (_dir, root) = raiz("tilde");
+    escribe(
+        &root.join(CONFIG_FOLDER).join("projects.json"),
+        br#"{"projects":{"local":{"name":"Local","shows":[{"id":"~/loop.mp4","type":"video","name":"loop.mp4"}]}}}"#,
+    );
+    let data = open_root(&root).expect("abrir");
+    let project = data.read_project("local").expect("proyecto");
+    assert_eq!(ids_de_items(project.project), vec!["~/loop.mp4".to_owned()]);
+}
+
+#[cfg(unix)]
+#[test]
+fn un_symlink_roto_queda_en_la_lista() {
+    let (_dir, root) = raiz("links");
+    let shows = root.join(SHOWS_FOLDER);
+    escribe(&shows.join("real.show"), br#"["real",{"name":"Real"}]"#);
+    std::os::unix::fs::symlink("real.show", shows.join("alias.show")).expect("symlink");
+    std::os::unix::fs::symlink("no-esta.show", shows.join("roto.show")).expect("roto");
+    let data = open_root(&root).expect("abrir");
+    let alias = data
+        .list_shows()
+        .iter()
+        .find(|show| show.file_name == "alias.show")
+        .expect("alias");
+    assert_eq!(alias.id.as_ref().map(ShowId::as_str), Some("real"));
+    assert!(alias.error.is_none());
+    let roto = data
+        .list_shows()
+        .iter()
+        .find(|show| show.file_name == "roto.show")
+        .expect("roto");
+    assert!(matches!(roto.error, Some(FileFailure::Io(_))));
+    let error = data
+        .read_show(&ShowId::new("real").expect("id"))
+        .expect_err("el alias y el archivo tienen el mismo id");
+    assert!(matches!(error, StoreError::DuplicateShowId { .. }));
+}

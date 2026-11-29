@@ -1,0 +1,904 @@
+//! Abre la carpeta y arma el índice. Toda la lectura pasa por `read_shared`.
+
+use crate::document::{
+    BIBLES_FOLDER, BibleRecord, CONFIG_FOLDER, ConfigFiles, Document, ProjectRef, SHOWS_FOLDER,
+    ShowRecord, StartupConfig,
+};
+use crate::error::{DocumentKind, EntryKind, FileFailure, ShowId, StoreError};
+use crate::paths::{self, read_shared};
+use crate::scan::{self, Candidate};
+use camino::{Utf8Path, Utf8PathBuf};
+use ih_model::{
+    BibleFile, CompatShow, CompatWarning, Diagnostic, DiagnosticKind, ParseError, Parsed, Project,
+    ProjectFile, Settings, parse_bible, parse_events, parse_overlays, parse_projects,
+    parse_settings, parse_show_compat, parse_stage, parse_synced_settings, parse_templates,
+    parse_themes,
+};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// Carpeta de datos ya indexada. No tiene métodos de escritura.
+#[derive(Debug)]
+pub struct DataRoot {
+    path: Utf8PathBuf,
+    shows: Vec<ShowRecord>,
+    shows_by_id: HashMap<String, Vec<usize>>,
+    shows_by_name: HashMap<String, Vec<usize>>,
+    bibles: Vec<BibleRecord>,
+    bibles_by_id: HashMap<String, Vec<usize>>,
+    bibles_by_name: HashMap<String, Vec<usize>>,
+    config: ConfigFiles,
+    settings: Document<Settings>,
+    startup: Document<StartupConfig>,
+    non_utf8: Vec<PathBuf>,
+}
+
+impl DataRoot {
+    /// Raíz que se abrió, absoluta y sin prefijo `\\?\`.
+    #[must_use]
+    pub fn path(&self) -> &Utf8Path {
+        &self.path
+    }
+
+    /// Shows, incluidos los que no parsearon. Ordenados por path.
+    #[must_use]
+    pub fn list_shows(&self) -> &[ShowRecord] {
+        &self.shows
+    }
+
+    /// Por id de la tupla. Un id repetido es [`StoreError::DuplicateShowId`].
+    pub fn read_show(&self, id: &ShowId) -> Result<&ShowRecord, StoreError> {
+        let Some(indexes) = self.shows_by_id.get(id.as_str()) else {
+            return Err(StoreError::ShowNotFound { id: id.clone() });
+        };
+        self.one_show(id, indexes)
+    }
+
+    /// Por `name` del JSON o, si hace falta encontrarlo, por el tallo del archivo.
+    ///
+    /// Dos canciones pueden llamarse igual: se devuelven las dos, no es un error.
+    #[must_use]
+    pub fn shows_named(&self, name: &str) -> Vec<&ShowRecord> {
+        indexes(&self.shows_by_name, name)
+            .into_iter()
+            .map(|index| &self.shows[index])
+            .collect()
+    }
+
+    /// Biblias, incluidas las que no parsearon. Ordenadas por path.
+    #[must_use]
+    pub fn list_bibles(&self) -> &[BibleRecord] {
+        &self.bibles
+    }
+
+    /// Por id de la tupla. Un objeto suelto no tiene ese id.
+    pub fn read_bible(&self, id: &str) -> Result<&BibleRecord, StoreError> {
+        let Some(indexes) = self.bibles_by_id.get(id) else {
+            return Err(StoreError::BibleNotFound { id: id.to_owned() });
+        };
+        if indexes.len() > 1 {
+            return Err(StoreError::DuplicateBibleId {
+                id: id.to_owned(),
+                paths: paths_of_bibles(&self.bibles, indexes),
+            });
+        }
+        Ok(&self.bibles[indexes[0]])
+    }
+
+    /// Por `name` del JSON o por el tallo del archivo.
+    #[must_use]
+    pub fn bibles_named(&self, name: &str) -> Vec<&BibleRecord> {
+        indexes(&self.bibles_by_name, name)
+            .into_iter()
+            .map(|index| &self.bibles[index])
+            .collect()
+    }
+
+    #[must_use]
+    pub fn config(&self) -> &ConfigFiles {
+        &self.config
+    }
+
+    #[must_use]
+    pub fn projects(&self) -> &Document<ProjectFile> {
+        &self.config.projects
+    }
+
+    /// Proyectos cuya clave del mapa cierra con un [`Project`].
+    ///
+    /// Si el archivo falta o no parsea, el vec va vacío. El estado está en
+    /// [`Self::projects`].
+    #[must_use]
+    pub fn list_projects(&self) -> Vec<ProjectRef<'_>> {
+        let Some(file) = self.config.projects.value() else {
+            return Vec::new();
+        };
+        let Some(map) = file.projects.as_ref().and_then(ih_model::Lenient::as_valid) else {
+            return Vec::new();
+        };
+        map.iter()
+            .filter_map(|(id, item)| item.as_valid().map(|project| project_ref(id, project)))
+            .collect()
+    }
+
+    /// Por la clave de `projects`, que es el id en FreeShow.
+    pub fn read_project(&self, id: &str) -> Result<ProjectRef<'_>, StoreError> {
+        match &self.config.projects {
+            Document::Missing => Err(StoreError::ProjectNotFound { id: id.to_owned() }),
+            Document::Failed { path, failure } => Err(StoreError::Unreadable {
+                kind: DocumentKind::Projects,
+                path: path.clone(),
+                failure: failure.clone(),
+            }),
+            Document::Loaded { value, path, .. } => {
+                let Some(map) = value
+                    .projects
+                    .as_ref()
+                    .and_then(ih_model::Lenient::as_valid)
+                else {
+                    return Err(StoreError::ProjectShape {
+                        id: id.to_owned(),
+                        path: path.clone(),
+                    });
+                };
+                let Some((key, item)) = map.iter().find(|(key, _)| *key == id) else {
+                    return Err(StoreError::ProjectNotFound { id: id.to_owned() });
+                };
+                let Some(project) = item.as_valid() else {
+                    return Err(StoreError::ProjectShape {
+                        id: id.to_owned(),
+                        path: path.clone(),
+                    });
+                };
+                Ok(project_ref(key, project))
+            }
+        }
+    }
+
+    /// Por el `name` del proyecto. Puede haber más de uno.
+    #[must_use]
+    pub fn projects_named(&self, name: &str) -> Vec<ProjectRef<'_>> {
+        self.list_projects()
+            .into_iter()
+            .filter(|entry| entry.name == Some(name))
+            .collect()
+    }
+
+    /// `settings.json` en la raíz, si esta carpeta es también userData.
+    #[must_use]
+    pub fn settings(&self) -> &Document<Settings> {
+        &self.settings
+    }
+
+    /// `config.json` en la raíz. Sin secretos de providers.
+    #[must_use]
+    pub fn startup_config(&self) -> &Document<StartupConfig> {
+        &self.startup
+    }
+
+    /// Nombres que Win32 devolvió y no son UTF-8. No se reescribieron.
+    #[must_use]
+    pub fn non_utf8_paths(&self) -> &[PathBuf] {
+        &self.non_utf8
+    }
+
+    fn one_show(&self, id: &ShowId, indexes: &[usize]) -> Result<&ShowRecord, StoreError> {
+        if indexes.len() > 1 {
+            return Err(StoreError::DuplicateShowId {
+                id: id.clone(),
+                paths: paths_of_shows(&self.shows, indexes),
+            });
+        }
+        Ok(&self.shows[indexes[0]])
+    }
+}
+
+fn project_ref<'a>(id: &'a str, project: &'a Project) -> ProjectRef<'a> {
+    ProjectRef {
+        id,
+        name: project.name.typed().map(String::as_str),
+        project,
+    }
+}
+
+fn indexes(map: &HashMap<String, Vec<usize>>, key: &str) -> Vec<usize> {
+    map.get(key).cloned().unwrap_or_default()
+}
+
+fn paths_of_shows(records: &[ShowRecord], indexes: &[usize]) -> Vec<Utf8PathBuf> {
+    indexes
+        .iter()
+        .map(|index| records[*index].path.clone())
+        .collect()
+}
+
+fn paths_of_bibles(records: &[BibleRecord], indexes: &[usize]) -> Vec<Utf8PathBuf> {
+    indexes
+        .iter()
+        .map(|index| records[*index].path.clone())
+        .collect()
+}
+
+/// Lee la carpeta y arma el índice. No crea directorios y no escribe archivos.
+///
+/// [`StoreError::NameCollision`] corta la apertura: Shows se mira antes que
+/// Bibles. Un archivo ilegible no corta: queda en la lista con su error.
+pub fn open_root(path: &Utf8Path) -> Result<DataRoot, StoreError> {
+    let path = paths::absolute_utf8(path)?;
+    match paths::metadata(&path) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(StoreError::NotADirectory { path }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(StoreError::NotFound { path });
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => {
+            return Err(StoreError::NotADirectory { path });
+        }
+        Err(source) => return Err(StoreError::Io { path, source }),
+    }
+
+    let mut non_utf8 = Vec::new();
+    let shows = load_shows(&path, &mut non_utf8)?;
+    let bibles = load_bibles(&path, &mut non_utf8)?;
+    let config_dir = path.join(CONFIG_FOLDER);
+    scan::note_non_utf8(&config_dir, &mut non_utf8)?;
+    non_utf8.sort();
+    non_utf8.dedup();
+
+    let shows = index_shows(shows);
+    let bibles = index_bibles(bibles);
+    let config = load_config(&config_dir)?;
+    let settings = load_model(&path.join("settings.json"), parse_settings);
+    let startup = load_startup(&path.join("config.json"));
+
+    Ok(DataRoot {
+        path,
+        shows: shows.records,
+        shows_by_id: shows.by_id,
+        shows_by_name: shows.by_name,
+        bibles: bibles.records,
+        bibles_by_id: bibles.by_id,
+        bibles_by_name: bibles.by_name,
+        config,
+        settings,
+        startup,
+        non_utf8,
+    })
+}
+
+fn load_shows(root: &Utf8Path, non_utf8: &mut Vec<PathBuf>) -> Result<Vec<ShowRecord>, StoreError> {
+    let dir = root.join(SHOWS_FOLDER);
+    let candidates = scan::list_extension(&dir, "show", non_utf8)?;
+    scan::ensure_unique(&candidates, EntryKind::Show)?;
+    Ok(candidates.into_iter().map(read_show_file).collect())
+}
+
+fn load_bibles(
+    root: &Utf8Path,
+    non_utf8: &mut Vec<PathBuf>,
+) -> Result<Vec<BibleRecord>, StoreError> {
+    let dir = root.join(BIBLES_FOLDER);
+    let candidates = scan::list_extension(&dir, "fsb", non_utf8)?;
+    scan::ensure_unique(&candidates, EntryKind::Bible)?;
+    Ok(candidates.into_iter().map(read_bible_file).collect())
+}
+
+fn read_show_file(candidate: Candidate) -> ShowRecord {
+    let stem = scan::stem_of(&candidate.file_name);
+    let bytes = read_candidate_bytes(&candidate.path);
+    let mut record = ShowRecord {
+        id: None,
+        name: stem.clone(),
+        file_name: candidate.file_name,
+        path: candidate.path,
+        parsed: None,
+        diagnostics: Vec::new(),
+        compat: None,
+        error: None,
+        same_id: Vec::new(),
+    };
+    let bytes = match bytes {
+        Ok(bytes) => bytes,
+        Err(failure) => {
+            record.error = Some(failure);
+            return record;
+        }
+    };
+    match parse_show_compat(&bytes) {
+        Ok(CompatShow::Exact(file)) => finish_show(record, file, None, stem),
+        Ok(CompatShow::Recovered { file, warning }) => {
+            finish_show(record, file, Some(warning), stem)
+        }
+        Err(error) => {
+            record.error = Some(FileFailure::Parse(error));
+            record
+        }
+    }
+}
+
+fn finish_show(
+    mut record: ShowRecord,
+    file: ih_model::ShowFile,
+    compat: Option<CompatWarning>,
+    stem: Option<String>,
+) -> ShowRecord {
+    record.diagnostics = file.diagnostics();
+    record.id = ShowId::new(&file.id);
+    record.name = text_of(&file.show.name).or(stem);
+    record.compat = compat;
+    record.parsed = Some(file);
+    debug_assert!(record.error.is_none());
+    record
+}
+
+fn read_bible_file(candidate: Candidate) -> BibleRecord {
+    let stem = scan::stem_of(&candidate.file_name);
+    let mut record = BibleRecord {
+        id: None,
+        name: stem.clone(),
+        file_name: candidate.file_name,
+        path: candidate.path,
+        parsed: None,
+        diagnostics: Vec::new(),
+        error: None,
+        same_id: Vec::new(),
+    };
+    let bytes = match read_candidate_bytes(&record.path) {
+        Ok(bytes) => bytes,
+        Err(failure) => {
+            record.error = Some(failure);
+            return record;
+        }
+    };
+    match parse_bible(&bytes) {
+        Ok(parsed) => {
+            record.id = bible_id(&parsed.value);
+            record.name = bible_name(&parsed.value).or(stem);
+            record.diagnostics = parsed.diagnostics;
+            record.parsed = Some(parsed.value);
+            record
+        }
+        Err(error) => {
+            record.error = Some(FileFailure::Parse(error));
+            record
+        }
+    }
+}
+
+fn read_candidate_bytes(path: &Utf8Path) -> Result<Vec<u8>, FileFailure> {
+    read_shared(path).map_err(|error| FileFailure::io(&error))
+}
+
+fn text_of(value: &ih_model::Presence<ih_model::Lenient<String>>) -> Option<String> {
+    let text = value.typed()?;
+    if text.is_empty() {
+        None
+    } else {
+        Some(text.clone())
+    }
+}
+
+fn bible_id(file: &BibleFile) -> Option<String> {
+    let id = file.id()?.as_str()?;
+    if id.is_empty() {
+        None
+    } else {
+        Some(id.to_owned())
+    }
+}
+
+fn bible_name(file: &BibleFile) -> Option<String> {
+    text_of(&file.bible().as_valid()?.name)
+}
+
+fn load_config(dir: &Utf8Path) -> Result<ConfigFiles, StoreError> {
+    match paths::metadata(dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
+            return Err(StoreError::NotADirectory {
+                path: dir.to_path_buf(),
+            });
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ConfigFiles::all_missing());
+        }
+        Err(source) => {
+            return Err(StoreError::Io {
+                path: dir.to_path_buf(),
+                source,
+            });
+        }
+    }
+    Ok(ConfigFiles {
+        projects: load_model(&dir.join("projects.json"), parse_projects),
+        synced_settings: load_model(&dir.join("settings_synced.json"), parse_synced_settings),
+        themes: load_model(&dir.join("themes.json"), parse_themes),
+        stage: load_model(&dir.join("stage.json"), parse_stage),
+        overlays: load_model(&dir.join("overlays.json"), parse_overlays),
+        templates: load_model(&dir.join("templates.json"), parse_templates),
+        events: load_model(&dir.join("events.json"), parse_events),
+    })
+}
+
+fn load_model<T>(
+    path: &Utf8Path,
+    parse: fn(&[u8]) -> Result<Parsed<T>, ParseError>,
+) -> Document<T> {
+    match classify_file(path) {
+        Ok(FileState::Missing) => Document::Missing,
+        Ok(FileState::File) => match read_shared(path) {
+            Ok(bytes) => match parse(&bytes) {
+                Ok(parsed) => Document::Loaded {
+                    path: path.to_path_buf(),
+                    value: parsed.value,
+                    diagnostics: parsed.diagnostics,
+                },
+                Err(error) => Document::Failed {
+                    path: path.to_path_buf(),
+                    failure: FileFailure::Parse(error),
+                },
+            },
+            Err(error) => Document::Failed {
+                path: path.to_path_buf(),
+                failure: FileFailure::io(&error),
+            },
+        },
+        Err(failure) => Document::Failed {
+            path: path.to_path_buf(),
+            failure: FileFailure::Io(failure),
+        },
+    }
+}
+
+enum FileState {
+    Missing,
+    File,
+}
+
+fn classify_file(path: &Utf8Path) -> Result<FileState, crate::IoFailure> {
+    match paths::metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(FileState::File),
+        Ok(_) => Err(crate::IoFailure::message(
+            std::io::ErrorKind::Other,
+            "no es un archivo",
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(FileState::Missing),
+        Err(error) => Err(crate::IoFailure::new(&error)),
+    }
+}
+
+fn load_startup(path: &Utf8Path) -> Document<StartupConfig> {
+    match classify_file(path) {
+        Ok(FileState::Missing) => Document::Missing,
+        Err(failure) => Document::Failed {
+            path: path.to_path_buf(),
+            failure: FileFailure::Io(failure),
+        },
+        Ok(FileState::File) => match read_shared(path) {
+            Err(error) => Document::Failed {
+                path: path.to_path_buf(),
+                failure: FileFailure::io(&error),
+            },
+            Ok(bytes) => parse_startup(path, &bytes),
+        },
+    }
+}
+
+fn parse_startup(path: &Utf8Path, bytes: &[u8]) -> Document<StartupConfig> {
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return failed_startup(
+            path,
+            ParseError::Encoding {
+                message: "config.json no es UTF-8".to_owned(),
+                path: Some(path.to_string()),
+            },
+        );
+    };
+    if text.trim().is_empty() {
+        return failed_startup(
+            path,
+            ParseError::Empty {
+                path: Some(path.to_string()),
+            },
+        );
+    }
+    let value: Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        Err(error) => {
+            return failed_startup(
+                path,
+                ParseError::Syntax {
+                    message: error.to_string(),
+                    line: Some(error.line()),
+                    column: Some(error.column()),
+                    path: Some(path.to_string()),
+                },
+            );
+        }
+    };
+    let Some(object) = value.as_object() else {
+        return failed_startup(
+            path,
+            ParseError::Shape {
+                message: "config.json tiene que ser un objeto".to_owned(),
+                line: None,
+                column: None,
+                path: Some(path.to_string()),
+            },
+        );
+    };
+    let mut diagnostics = Vec::new();
+    let config = StartupConfig {
+        loaded: take_bool(object, "loaded", &mut diagnostics),
+        maximized: take_bool(object, "maximized", &mut diagnostics),
+        data_path: take_string(object, "dataPath", &mut diagnostics),
+        disable_hardware_acceleration: take_bool(
+            object,
+            "disableHardwareAcceleration",
+            &mut diagnostics,
+        ),
+        graphics_device: take_string(object, "graphicsDevice", &mut diagnostics),
+    };
+    Document::Loaded {
+        path: path.to_path_buf(),
+        value: config,
+        diagnostics,
+    }
+}
+
+fn failed_startup(path: &Utf8Path, error: ParseError) -> Document<StartupConfig> {
+    Document::Failed {
+        path: path.to_path_buf(),
+        failure: FileFailure::Parse(error),
+    }
+}
+
+fn take_bool(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+    out: &mut Vec<Diagnostic>,
+) -> Option<bool> {
+    match object.get(key) {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(value)) => Some(*value),
+        Some(_) => {
+            out.push(type_mismatch(key, "bool o null"));
+            None
+        }
+    }
+}
+
+fn take_string(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+    out: &mut Vec<Diagnostic>,
+) -> Option<String> {
+    match object.get(key) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => Some(value.clone()),
+        Some(_) => {
+            out.push(type_mismatch(key, "string o null"));
+            None
+        }
+    }
+}
+
+fn type_mismatch(key: &str, expected: &str) -> Diagnostic {
+    Diagnostic {
+        path: key.to_owned(),
+        kind: DiagnosticKind::TypeMismatch,
+        message: format!("`{key}` se esperaba {expected}"),
+    }
+}
+
+struct Indexed<T> {
+    records: Vec<T>,
+    by_id: HashMap<String, Vec<usize>>,
+    by_name: HashMap<String, Vec<usize>>,
+}
+
+fn index_shows(records: Vec<ShowRecord>) -> Indexed<ShowRecord> {
+    let mut records = records;
+    records.sort_by(|left, right| left.path.cmp(&right.path));
+    let mut by_id: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, record) in records.iter().enumerate() {
+        if let Some(id) = &record.id {
+            by_id.entry(id.as_str().to_owned()).or_default().push(index);
+        }
+        if let Some(name) = &record.name {
+            push_name(&mut by_name, name.clone(), index);
+        }
+        if let Some(stem) = scan::stem_of(&record.file_name) {
+            push_name(&mut by_name, stem, index);
+        }
+    }
+    for indexes in by_id.values() {
+        if indexes.len() < 2 {
+            continue;
+        }
+        let paths = paths_of_shows(&records, indexes);
+        for index in indexes {
+            records[*index].same_id.clone_from(&paths);
+        }
+    }
+    Indexed {
+        records,
+        by_id,
+        by_name,
+    }
+}
+
+fn index_bibles(records: Vec<BibleRecord>) -> Indexed<BibleRecord> {
+    let mut records = records;
+    records.sort_by(|left, right| left.path.cmp(&right.path));
+    let mut by_id: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, record) in records.iter().enumerate() {
+        if let Some(id) = &record.id {
+            by_id.entry(id.clone()).or_default().push(index);
+        }
+        if let Some(name) = &record.name {
+            push_name(&mut by_name, name.clone(), index);
+        }
+        if let Some(stem) = scan::stem_of(&record.file_name) {
+            push_name(&mut by_name, stem, index);
+        }
+    }
+    for indexes in by_id.values() {
+        if indexes.len() < 2 {
+            continue;
+        }
+        let paths = paths_of_bibles(&records, indexes);
+        for index in indexes {
+            records[*index].same_id.clone_from(&paths);
+        }
+    }
+    Indexed {
+        records,
+        by_id,
+        by_name,
+    }
+}
+
+fn push_name(map: &mut HashMap<String, Vec<usize>>, key: String, index: usize) {
+    if key.is_empty() {
+        return;
+    }
+    let entries = map.entry(key).or_default();
+    if !entries.contains(&index) {
+        entries.push(index);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::open_root;
+    use crate::error::{EntryKind, ShowId, StoreError};
+    use crate::paths::{self, open_shared};
+    use crate::{BIBLES_FOLDER, SHOWS_FOLDER};
+    use camino::{Utf8Path, Utf8PathBuf};
+    use std::io::Write;
+    use unicode_normalization::UnicodeNormalization;
+
+    #[cfg(unix)]
+    use std::ffi::OsString;
+    #[cfg(unix)]
+    use std::os::unix::ffi::OsStringExt;
+
+    fn mkdir_all(path: &Utf8Path) {
+        std::fs::create_dir_all(paths::path_for_os(path))
+            .unwrap_or_else(|error| panic!("mkdir {path}: {error}"));
+    }
+
+    fn write_bytes(path: &Utf8Path, bytes: &[u8]) {
+        if let Some(parent) = path.parent() {
+            mkdir_all(parent);
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(paths::path_for_os(path))
+            .unwrap_or_else(|error| panic!("crear {path}: {error}"));
+        file.write_all(bytes)
+            .unwrap_or_else(|error| panic!("escribir {path}: {error}"));
+    }
+
+    fn temp_root(name: &str) -> (tempfile::TempDir, Utf8PathBuf) {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf())
+            .expect("temp utf-8")
+            .join(name);
+        mkdir_all(&root);
+        (dir, root)
+    }
+
+    #[test]
+    fn no_crea_carpetas_que_faltan() {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = Utf8Path::from_path(dir.path()).expect("utf-8");
+        let data = open_root(root).expect("carpeta vacía");
+        assert!(data.list_shows().is_empty());
+        assert!(data.list_bibles().is_empty());
+        assert!(data.projects().is_missing());
+        assert!(data.settings().is_missing());
+        assert!(data.startup_config().is_missing());
+        assert!(dir.path().read_dir().expect("leer").next().is_none());
+    }
+
+    #[test]
+    fn carpeta_con_enie_y_nombre_unicode() {
+        let (_dir, root) = temp_root("Iglesia ñ");
+        write_bytes(
+            &root.join(SHOWS_FOLDER).join("Canción.show"),
+            r#"["c1",{"name":"Canción"}]"#.as_bytes(),
+        );
+        write_bytes(
+            &root.join(BIBLES_FOLDER).join("Ñandú.fsb"),
+            r#"["b1",{"name":"Ñandú","books":[]}]"#.as_bytes(),
+        );
+        let data = open_root(&root).expect("abrir");
+        let show = data
+            .read_show(&ShowId::new("c1").expect("id"))
+            .expect("show");
+        assert_eq!(show.name.as_deref(), Some("Canción"));
+        assert!(show.path.as_str().contains("Iglesia ñ"));
+        let bible = data.read_bible("b1").expect("biblia");
+        assert_eq!(bible.name.as_deref(), Some("Ñandú"));
+    }
+
+    #[test]
+    fn abre_un_path_de_mas_de_260() {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).expect("utf-8");
+        let part = "a".repeat(50);
+        while root.as_str().len() < 280 {
+            root.push(&part);
+        }
+        let file = root.join(SHOWS_FOLDER).join("Canto.show");
+        assert!(
+            file.as_str().len() > 260,
+            "el path de prueba tiene que pasar MAX_PATH, tiene {}",
+            file.as_str().len()
+        );
+        write_bytes(&file, br#"["largo",{"name":"Largo"}]"#);
+        let data = open_root(&root).expect("path largo");
+        let show = data
+            .read_show(&ShowId::new("largo").expect("id"))
+            .expect("show");
+        assert_eq!(show.name.as_deref(), Some("Largo"));
+        assert!(show.error.is_none());
+    }
+
+    #[test]
+    fn nombre_reservado_se_lee() {
+        let (_dir, root) = temp_root("reservados");
+        write_bytes(
+            &root.join(SHOWS_FOLDER).join("CON.show"),
+            br#"["con",{"name":"CON"}]"#,
+        );
+        let data = open_root(&root).expect("abrir");
+        assert!(data.read_show(&ShowId::new("con").expect("id")).is_ok());
+    }
+
+    #[test]
+    fn la_lectura_comparte_el_delete() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = Utf8Path::from_path(dir.path())
+            .expect("utf-8")
+            .join("Canto.show");
+        std::fs::write(path.as_std_path(), b"[]").expect("escribir");
+        let file = open_shared(&path).expect("abrir");
+        std::fs::remove_file(paths::path_for_os(&path))
+            .expect("FILE_SHARE_DELETE deja borrar con el lector abierto");
+        drop(file);
+    }
+
+    #[test]
+    fn nfc_y_nfd_en_disco_son_colision_y_no_se_reescriben() {
+        let (_dir, root) = temp_root("colision");
+        let shows = root.join(SHOWS_FOLDER);
+        let nfc = "Canción.show";
+        let nfd: String = "Canción".nfd().collect::<String>() + ".show";
+        assert_ne!(nfc, nfd);
+        let bytes_nfc = br#"["nfc",{"name":"NFC"}]"#;
+        let bytes_nfd = br#"["nfd",{"name":"NFD"}]"#;
+        write_bytes(&shows.join(nfc), bytes_nfc);
+        write_bytes(&shows.join(&nfd), bytes_nfd);
+        let error = open_root(&root).expect_err("colisión");
+        let StoreError::NameCollision { kind, paths } = error else {
+            panic!("se esperaba NameCollision");
+        };
+        assert_eq!(kind, EntryKind::Show);
+        assert_eq!(paths.len(), 2);
+        assert!(paths.iter().any(|path| path.as_str().ends_with(nfc)));
+        assert!(paths.iter().any(|path| path.as_str().ends_with(&nfd)));
+        assert_eq!(
+            std::fs::read(paths::path_for_os(&shows.join(nfc))).expect("nfc"),
+            bytes_nfc
+        );
+        assert_eq!(
+            std::fs::read(paths::path_for_os(&shows.join(&nfd))).expect("nfd"),
+            bytes_nfd
+        );
+    }
+
+    #[test]
+    fn biblias_nfc_y_nfd_son_colision() {
+        let (_dir, root) = temp_root("biblias");
+        let bibles = root.join(BIBLES_FOLDER);
+        let nfd: String = "Ñandú".nfd().collect::<String>() + ".fsb";
+        write_bytes(
+            &bibles.join("Ñandú.fsb"),
+            br#"["b1",{"name":"Uno","books":[]}]"#,
+        );
+        write_bytes(&bibles.join(&nfd), br#"["b2",{"name":"Dos","books":[]}]"#);
+        let error = open_root(&root).expect_err("colisión");
+        let StoreError::NameCollision { kind, paths } = error else {
+            panic!("se esperaba NameCollision de biblias");
+        };
+        assert_eq!(kind, EntryKind::Bible);
+        assert_eq!(paths.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn un_nombre_que_no_es_utf8_no_aborta() {
+        let (_dir, root) = temp_root("raro");
+        let shows = root.join(SHOWS_FOLDER);
+        mkdir_all(&shows);
+        let mut nombre = OsString::from("Canto");
+        nombre.push(OsString::from_vec(vec![0xFF, 0xFE]));
+        nombre.push(".show");
+        let raro = shows.as_std_path().join(&nombre);
+        std::fs::write(&raro, br#"["raro",{"name":"Raro"}]"#).expect("escribir");
+        write_bytes(&shows.join("Bien.show"), br#"["bien",{"name":"Bien"}]"#);
+        let data = open_root(&root).expect("abrir");
+        assert!(data.read_show(&ShowId::new("bien").expect("id")).is_ok());
+        assert!(matches!(
+            data.read_show(&ShowId::new("raro").expect("id")),
+            Err(StoreError::ShowNotFound { .. })
+        ));
+        assert_eq!(data.non_utf8_paths().len(), 1);
+        assert_eq!(data.non_utf8_paths()[0], raro);
+        assert_eq!(
+            std::fs::read(&raro).expect("bytes"),
+            br#"["raro",{"name":"Raro"}]"#
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_show_y_a_show_en_disco() {
+        let (_dir, root) = temp_root("caso");
+        let shows = root.join(SHOWS_FOLDER);
+        write_bytes(&shows.join("A.show"), br#"["A",{"name":"A"}]"#);
+        write_bytes(&shows.join("a.show"), br#"["a",{"name":"a"}]"#);
+        let error = open_root(&root).expect_err("colisión");
+        let StoreError::NameCollision { kind, paths } = error else {
+            panic!("se esperaba NameCollision");
+        };
+        assert_eq!(kind, EntryKind::Show);
+        assert_eq!(paths.len(), 2);
+        let names: Vec<&str> = paths.iter().filter_map(|path| path.file_name()).collect();
+        assert!(names.contains(&"A.show"));
+        assert!(names.contains(&"a.show"));
+    }
+
+    #[test]
+    fn la_tilde_no_es_el_home() {
+        let error = open_root(Utf8Path::new("~/ih-store-no-expandir-674e")).expect_err("no existe");
+        let StoreError::NotFound { path } = error else {
+            panic!("se esperaba NotFound");
+        };
+        assert!(
+            path.components()
+                .any(|component| component.as_os_str() == "~"),
+            "el path no tiene que expandir la tilde: {path}"
+        );
+        assert!(path.as_str().ends_with("ih-store-no-expandir-674e"));
+    }
+}
