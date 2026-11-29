@@ -569,7 +569,7 @@ El píxel físico lo resuelve la UI con el scale de cada monitor (100 % es 1, 15
 
 Un panic del hilo principal se lleva la consola y el proyector. El actor está en el otro hilo, con `catch_unwind` o levantando el task de nuevo. Un panic del motor no tumba la UI. El slot sigue con el último `OutputState`.
 
-La condición de los panic del pin es la de §8.3: bloquea el primer PR de la Etapa 3 que abra la ventana de salida. En el fork, `expect` de `WindowsDisplay::new_with_handle`, `assert_eq!(dpi_x, dpi_y)` de `get_scale_factor_for_monitor`, `panic!` de `MacDisplay::all` y los `expect` de `App::displays()` (`new_with_handle_and_id`, líneas 102 y 106) pasan a `Result` y `log_err`, cada uno con su test. El test simula el unplug y deja la consola viva. No es riesgo aceptado. M6 es el ítem abierto que ya los anota; esta sección no lo reescribe.
+La condición de los panic del pin es la de §8.3: bloquea el primer PR de la Etapa 3 que abra la ventana de salida. En el fork, `expect` de `WindowsDisplay::new_with_handle`, `assert_eq!(dpi_x, dpi_y)` de `get_scale_factor_for_monitor`, `panic!` de `MacDisplay::all` y los `expect` de `App::displays()` (`new_with_handle_and_id`, líneas 102 y 106) pasan a `Result` y `log_err`, cada uno con su test. El test simula el unplug y deja la consola viva. M6 es el ítem abierto que ya los anota; esta sección no lo reescribe.
 
 Observación. `body` es un `String`, como en §8.3. En `src/types/Show.ts` cada tramo de `Line` tiene `style` y la línea tiene `align`, y el archivo no guarda dirección (ARCHITECTURE §11). El layout de la ventana puede necesitar ese estilo. No cambio el `FrameContent`.
 
