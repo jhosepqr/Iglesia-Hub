@@ -769,6 +769,43 @@ fn blending_entero_no_gana_punto_cero() {
     assert!(texto.contains("\"rotate\":90.5"), "{texto}");
 }
 
+/// M19: una tupla `[id, show]` abre y se reescribe igual, y avisa que no
+/// es una biblia. No es un `ParseError`.
+#[test]
+fn show_renombrado_a_fsb_avisa() {
+    let bytes = br#"["id",{"name":"Welcome","slides":{},"layouts":{}}]"#;
+    let parsed = parse_bible(bytes).unwrap();
+    assert!(
+        parsed.diagnostics.iter().any(|note| {
+            note.path.is_empty()
+                && note.kind == DiagnosticKind::TypeMismatch
+                && note.message.contains("show")
+                && note.message.contains("books")
+        }),
+        "{:?}",
+        parsed.diagnostics
+    );
+    let bible = parsed.value.bible().as_valid().unwrap();
+    assert!(bible.books.is_absent());
+    assert!(bible.extra.contains_key("slides"));
+    assert!(bible.extra.contains_key("layouts"));
+    assert_eq!(bible.name.typed().map(String::as_str), Some("Welcome"));
+    let text = String::from_utf8(write_bible(&parsed.value).unwrap()).unwrap();
+    assert!(semantic_eq(&json_of(text.as_bytes()), &json_of(bytes)));
+    assert!(text.contains("\"slides\""), "{text}");
+    assert!(!text.contains("\"books\""), "{text}");
+
+    let suelta = parse_bible(br#"{"name":"Suelta"}"#).unwrap();
+    assert!(
+        suelta.diagnostics.iter().any(|note| {
+            note.kind == DiagnosticKind::TypeMismatch && note.message.contains("falta books")
+        }),
+        "{:?}",
+        suelta.diagnostics
+    );
+    assert!(suelta.value.bible().as_valid().unwrap().books.is_absent());
+}
+
 /// Un `.show` objeto suelto no es la tupla `[id, show]`. `parse_show` lo
 /// rechaza. El `.fsb` objeto suelto sí se acepta: `fsb_objeto_suelto_se_lee`.
 #[test]

@@ -11,6 +11,7 @@
 //! Los escalares son [`crate::Open`]. Un libro con la clave repetida sigue
 //! tipado: gana el último valor y el parse lo anota en [`crate::Parsed`].
 
+use crate::diag::{Diagnostic, DiagnosticKind};
 use crate::json_value::JsonValue;
 use crate::lenient::collect_fields;
 use crate::lenient::{Lenient, Open, OpenList, OpenMap};
@@ -117,8 +118,33 @@ pub struct Verse {
 }
 
 /// Lee un `.fsb`. Acepta objeto suelto o tupla `[id, bible, ...]`.
+///
+/// Si el objeto no trae `books`, el archivo igual abre y se reescribe igual.
+/// El parse agrega un [`Diagnostic`]: un `.show` renombrado no queda en silencio.
 pub fn parse_bible(bytes: &[u8]) -> Result<Parsed<BibleFile>, ParseError> {
-    read_bytes(bytes)
+    let mut parsed = read_bytes(bytes)?;
+    note_missing_books(&mut parsed);
+    Ok(parsed)
+}
+
+fn note_missing_books(parsed: &mut Parsed<BibleFile>) {
+    let Some(bible) = parsed.value.bible().as_valid() else {
+        return;
+    };
+    if matches!(bible.books, Presence::Value(_)) {
+        return;
+    }
+    let show = bible.extra.contains_key("slides") || bible.extra.contains_key("layouts");
+    let message = if show {
+        "parece un .show abierto como .fsb: no tiene books"
+    } else {
+        "no tiene estructura de biblia: falta books"
+    };
+    parsed.diagnostics.push(Diagnostic {
+        path: String::new(),
+        kind: DiagnosticKind::TypeMismatch,
+        message: message.to_owned(),
+    });
 }
 
 /// Escribe el `.fsb` en JSON compacto, sin BOM.
