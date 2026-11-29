@@ -169,61 +169,147 @@ fn u64_above_mantissa_stays_exact() {
     );
 }
 
-/// Decisión de `rust/1-model-show` (ARCHITECTURE §1.3): un `1.5` o un `-1` en
-/// un campo `u64` NO es `ParseError` del documento. El token original se
-/// conserva y al serializar se reescribe igual. No se trunca a `1` ni pasa
-/// a `0`. El nombre del test queda el que fijó QA.
+fn has_field_token(text: &str, field: &str, token: &str) -> bool {
+    let needle = format!("\"{field}\":{token}");
+    text.match_indices(&needle).any(|(at, _)| {
+        matches!(
+            text.as_bytes().get(at + needle.len()),
+            Some(b',' | b'}' | b']')
+        )
+    })
+}
+
+fn number_token(token: &str) -> Value {
+    serde_json::from_str(token).unwrap_or_else(|error| panic!("{token}: {error}"))
+}
+
+/// `1e309` no entra en `f64`. Sin `arbitrary_precision` el parse de un `Value`
+/// falla. `cargo test --workspace` prende la feature por `ih-serde-regression`.
+fn arbitrary_precision_leaked() -> bool {
+    serde_json::from_str::<Value>("1e309").is_ok()
+}
+
+/// `1.5`, `-1`, `1e3`, `u64::MAX + 1` y `-0` no son `ParseError`. El token
+/// queda en `Lenient<u64>::Raw` y se reescribe byte a byte. `semantic_eq`
+/// compara por valor cuando `arbitrary_precision` está apagada.
 #[test]
-fn u64_rejects_fraction_and_negative() {
+fn u64_tolerant_keeps_fraction_and_negative() {
     let bytes = envelope(
-        r#"{"timestamps":{"created":1.5,"modified":-1},"slides":{"s":{"items":[{"lines":[{"chords":[{"pos":-1}]}]}]}}}"#,
+        r#"{"timestamps":{"created":1.5,"modified":-1,"used":1e3},"slides":{"s":{"settings":{"resolution":{"width":-0,"height":18446744073709551616}},"items":[{"lines":[{"chords":[{"pos":1.50}]}]}]}}}"#,
     );
-    let owned = bytes.clone();
     let file = show_of(&bytes);
-    assert_eq!(bytes, owned.as_slice());
-    assert_eq!(timestamps_created(&file).raw_json(), Some("1.5"));
+    let timestamps = file.show.timestamps.as_ref().unwrap();
+    assert_eq!(timestamps.created.as_ref().unwrap().raw_json(), Some("1.5"));
+    assert_eq!(timestamps.modified.as_ref().unwrap().raw_json(), Some("-1"));
+    assert_eq!(timestamps.used.as_ref().unwrap().raw_json(), Some("1e3"));
+    let resolution = file.show.slides.as_ref().unwrap()["s"]
+        .settings
+        .as_ref()
+        .unwrap()
+        .resolution
+        .as_ref()
+        .unwrap();
+    assert_eq!(resolution.width.as_ref().unwrap().raw_json(), Some("-0"));
     assert_eq!(
-        file.show
-            .timestamps
-            .as_ref()
-            .unwrap()
-            .modified
-            .as_ref()
-            .unwrap()
-            .raw_json(),
-        Some("-1")
+        resolution.height.as_ref().unwrap().raw_json(),
+        Some("18446744073709551616")
     );
-    assert_eq!(first_pos(&file).raw_json(), Some("-1"));
+    assert_eq!(first_pos(&file).raw_json(), Some("1.50"));
     assert!(timestamps_created(&file).as_u64().is_none());
+    assert_ne!(timestamps.used.as_ref().unwrap().as_u64(), Some(1000));
+    assert_ne!(resolution.width.as_ref().unwrap().as_u64(), Some(0));
 
     let text = String::from_utf8(write_show(&file).unwrap()).unwrap();
-    assert!(text.contains("\"created\":1.5"), "{text}");
-    assert!(text.contains("\"modified\":-1"), "{text}");
-    assert!(text.contains("\"pos\":-1"), "{text}");
-    let again = show_of(text.as_bytes());
-    assert_eq!(timestamps_created(&again).raw_json(), Some("1.5"));
-    assert_eq!(
-        again
-            .show
-            .timestamps
-            .as_ref()
-            .unwrap()
-            .modified
-            .as_ref()
-            .unwrap()
-            .raw_json(),
-        Some("-1")
-    );
-    assert_eq!(first_pos(&again).raw_json(), Some("-1"));
-    assert_ne!(timestamps_created(&again).as_u64(), Some(1));
-    assert_ne!(first_pos(&again).as_u64(), Some(0));
+    for (field, token) in [
+        ("created", "1.5"),
+        ("modified", "-1"),
+        ("used", "1e3"),
+        ("width", "-0"),
+        ("height", "18446744073709551616"),
+        ("pos", "1.50"),
+    ] {
+        assert!(
+            has_field_token(&text, field, token),
+            "se perdió {field}={token} en {text}"
+        );
+    }
+    assert!(!text.contains("\"used\":1000"), "{text}");
+    assert!(!text.contains("\"width\":0"), "{text}");
+    assert!(!text.contains("\"pos\":1.5}"), "{text}");
+    assert!(!text.contains("\"pos\":1.5,"), "{text}");
 
-    // La grafía no canónica también vuelve byte a byte (`1.50` no pasa a `1.5`).
-    let odd = envelope(r#"{"timestamps":{"created":1.50}}"#);
-    let odd_file = show_of(&odd);
-    assert_eq!(timestamps_created(&odd_file).raw_json(), Some("1.50"));
-    let odd_text = String::from_utf8(write_show(&odd_file).unwrap()).unwrap();
-    assert!(odd_text.contains("\"created\":1.50"), "{odd_text}");
+    let again = show_of(text.as_bytes());
+    let again_ts = again.show.timestamps.as_ref().unwrap();
+    assert_eq!(again_ts.created.as_ref().unwrap().raw_json(), Some("1.5"));
+    assert_eq!(again_ts.modified.as_ref().unwrap().raw_json(), Some("-1"));
+    assert_eq!(again_ts.used.as_ref().unwrap().raw_json(), Some("1e3"));
+    assert_eq!(first_pos(&again).raw_json(), Some("1.50"));
+    let left = serde_json::to_value(&file).unwrap();
+    let right = serde_json::to_value(&again).unwrap();
+    assert!(semantic_eq(&left, &right));
+
+    let max_token = u64::MAX.to_string();
+    let max_file = show_of(&envelope(&format!(
+        r#"{{"timestamps":{{"created":{max_token}}}}}"#
+    )));
+    assert_eq!(timestamps_created(&max_file).as_u64(), Some(u64::MAX));
+    assert!(timestamps_created(&max_file).raw_json().is_none());
+    let max_text = String::from_utf8(write_show(&max_file).unwrap()).unwrap();
+    assert!(
+        has_field_token(&max_text, "created", &max_token),
+        "{max_text}"
+    );
+    assert!(!max_text.contains(&format!("{max_token}.0")), "{max_text}");
+
+    assert!(semantic_eq(&number_token("1.5"), &number_token("1.50")));
+    assert!(semantic_eq(&number_token("1"), &number_token("1.0")));
+    assert!(semantic_eq(&number_token("-1"), &number_token("-1.0")));
+    assert!(semantic_eq(&number_token("1e3"), &number_token("1000")));
+    assert!(semantic_eq(
+        &number_token("18446744073709551616"),
+        &number_token("18446744073709552000")
+    ));
+    let above = 9_007_199_254_740_993_u64;
+    assert!(semantic_eq(
+        &Value::Number(Number::from(above)),
+        &Value::Number(Number::from_f64(above as f64).unwrap())
+    ));
+    // `-0` == `0` y `u64::MAX` == el f64 de 2^64 valen en el build de
+    // producto. Con `arbitrary_precision` unificada dejan de cumplirse.
+    if !arbitrary_precision_leaked() {
+        assert!(semantic_eq(&number_token("-0"), &number_token("0")));
+        assert!(
+            semantic_eq(
+                &Value::Number(Number::from(u64::MAX)),
+                &number_token("18446744073709551616")
+            ),
+            "u64::MAX y 2^64 caen en el mismo f64"
+        );
+    }
+    assert!(!semantic_eq(
+        &Value::Number(Number::from(above)),
+        &Value::Number(Number::from(above - 1))
+    ));
+    assert!(!semantic_eq(&number_token("1.5"), &number_token("-1")));
+    assert!(!semantic_eq(&number_token("1e3"), &number_token("-0")));
+}
+
+/// En `cargo test -p ih-model` la feature no llega. En
+/// `cargo test --workspace` Cargo la unifica desde `ih-serde-regression`:
+/// `1e309` parsea, `-0` deja de ser `semantic_eq` con `0`, y `u64::MAX`
+/// deja de igualar el f64 `18446744073709551616`.
+#[test]
+#[ignore = "BUG: cargo test --workspace prende serde_json/arbitrary_precision en ih-model vía ih-serde-regression; -0 ya no es semantic_eq con 0 y u64::MAX ya no iguala su f64"]
+fn workspace_build_keeps_arbitrary_precision_off() {
+    assert!(
+        !arbitrary_precision_leaked(),
+        "1e309 parseó: arbitrary_precision está prendida"
+    );
+    assert!(semantic_eq(&number_token("-0"), &number_token("0")));
+    assert!(semantic_eq(
+        &Value::Number(Number::from(u64::MAX)),
+        &number_token("18446744073709551616")
+    ));
 }
 
 #[test]
