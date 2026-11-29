@@ -376,18 +376,13 @@ fn golden_settings_y_salidas() {
     assert_eq!(bounds.height.typed(), Some(&1080));
     assert_eq!(principal.screen, Presence::Null);
     assert_eq!(principal.bounds_locked, Presence::Absent);
-    assert_eq!(
-        principal
-            .blending
-            .typed()
-            .unwrap()
-            .opacity
-            .typed()
-            .copied()
-            .unwrap()
-            .to_bits(),
-        0.1_f64.to_bits()
-    );
+    let blending = principal.blending.typed().unwrap();
+    assert_eq!(blending.left.as_ref().unwrap().as_u64(), Some(0));
+    assert_eq!(blending.right.as_ref().unwrap().as_u64(), Some(10));
+    assert_eq!(blending.rotate.as_ref().unwrap().as_u64(), Some(90));
+    assert_eq!(blending.opacity.as_ref().unwrap().as_u64(), Some(50));
+    assert_eq!(blending.offset.as_ref().unwrap().as_i64(), Some(-10));
+    assert_eq!(blending.centered.typed(), Some(&false));
     assert!(
         principal
             .show
@@ -416,7 +411,12 @@ fn golden_settings_y_salidas() {
     assert_exact(&text, "\"width\":1920");
     assert_exact(&text, "\"remote\":5510");
     assert_exact(&text, "9007199254740993");
-    assert!(text.contains("\"opacity\":0.1"), "{text}");
+    assert_exact(&text, "\"opacity\":50");
+    assert_exact(&text, "\"rotate\":90");
+    assert_exact(&text, "\"offset\":-10");
+    assert_exact(&text, "\"left\":0");
+    assert_exact(&text, "\"right\":10");
+    assert!(text.contains("\"centered\":false"), "{text}");
     assert!(text.contains("\"screen\":null"), "{text}");
     assert!(text.contains("\"language\":null"), "{text}");
     assert!(text.contains("\"enabled\":false"), "{text}");
@@ -726,21 +726,32 @@ fn tipos_de_archivo_sin_deny_unknown_fields() {
 }
 
 #[test]
-fn f64_de_opacidad_redondea_bits() {
-    let settings = valor(parse_settings(
-        br#"{"outputs":{"p":{"blending":{"opacity":0.1}}}}"#,
+fn blending_entero_no_gana_punto_cero() {
+    let raw = br#"{"outputs":{"p":{"blending":{"left":0,"right":10,"rotate":90,"opacity":50,"centered":false,"offset":-10}}}}"#;
+    let settings = valor(parse_settings(raw));
+    let text = String::from_utf8(write_settings(&settings).unwrap()).unwrap();
+    assert_exact(&text, "\"left\":0");
+    assert_exact(&text, "\"right\":10");
+    assert_exact(&text, "\"rotate\":90");
+    assert_exact(&text, "\"opacity\":50");
+    assert_exact(&text, "\"offset\":-10");
+    assert!(text.contains("\"centered\":false"), "{text}");
+
+    let fraccion = valor(parse_settings(
+        br#"{"outputs":{"p":{"blending":{"rotate":90.5}}}}"#,
     ));
-    let opacity = settings.outputs.typed().unwrap()["p"]
+    let rotate = fraccion.outputs.typed().unwrap()["p"]
         .as_typed()
         .unwrap()
         .blending
         .typed()
         .unwrap()
-        .opacity
-        .typed()
-        .copied()
+        .rotate
+        .as_ref()
         .unwrap();
-    assert_eq!(opacity.to_bits(), 0.1_f64.to_bits());
+    assert_eq!(rotate.as_f64().unwrap().to_bits(), 90.5_f64.to_bits());
+    let texto = String::from_utf8(write_settings(&fraccion).unwrap()).unwrap();
+    assert!(texto.contains("\"rotate\":90.5"), "{texto}");
 }
 
 /// Un `.show` objeto suelto lo rechaza `parse_show`. Ese parser no está en

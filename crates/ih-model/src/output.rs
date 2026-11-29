@@ -129,24 +129,25 @@ pub struct Cropping {
     pub extra: Map<String, Value>,
 }
 
-/// Mezcla de bordes. `opacity` y el resto son ratios (`f64`): el golden usa
-/// `0.1` y se compara por bits. Un entero en estos campos sale con la grafía
-/// de ryu (`1` → `1.0`); no son timestamps ni píxeles.
+/// Mezcla de bordes. La UI de FreeShow escribe enteros: `left`/`right` en
+/// píxeles, `opacity` de 0 a 100, `rotate` en grados, `offset` de −50 a 50
+/// (`Screens.svelte`). Van en `Value`, igual que [`Cropping`], para que un
+/// `50` no salga `50.0`. Un `90.5` del selector radial se conserva.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Blending {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub left: Open<f64>,
+    pub left: OpenAny,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub right: Open<f64>,
+    pub right: OpenAny,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub rotate: Open<f64>,
+    pub rotate: OpenAny,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub opacity: Open<f64>,
+    pub opacity: OpenAny,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub centered: Open<bool>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub offset: Open<f64>,
+    pub offset: OpenAny,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

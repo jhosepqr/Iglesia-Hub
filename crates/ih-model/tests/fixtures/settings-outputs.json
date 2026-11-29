@@ -9,7 +9,14 @@
       "screen": null,
       "style": "default",
       "show": {},
-      "blending": { "opacity": 0.1 }
+      "blending": {
+        "left": 0,
+        "right": 10,
+        "rotate": 90,
+        "opacity": 50,
+        "centered": false,
+        "offset": -10
+      }
     },
     "escenario": {
       "enabled": false,
