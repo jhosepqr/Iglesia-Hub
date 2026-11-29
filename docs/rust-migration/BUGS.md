@@ -6,7 +6,7 @@ Salen de la revisión de [UI.md](./UI.md) en el PR #3. No cambian el contrato de
 
 `request_animation_frame` en cada cuadro mantiene despierta la UI aunque no cambie nada. La notebook de referencia es un i5 con Iris Xe. En producto, la vista se despierta cuando cambia el `generation` del slot de frame o de medidor, o con un tick del motor.
 
-El prototipo `crates/ih-ui` ya no pide un cuadro por frame. El medidor es su propia vista y se avisa a `METER_HZ` (2 Hz) solo si hay señal y la barra se mueve al menos un píxel. GPUI marca sucios a los ancestros de la vista que se avisa (`mark_view_dirty`), así que la raíz es un contenedor fino: el header, el escenario y los faders quedan cacheados y no contienen al medidor. El cuadro de toda la ventana se pide solo mientras hay un fundido.
+El prototipo `crates/ih-ui` ya no pide un cuadro por frame. El medidor es su propia vista y se avisa a `METER_HZ` (1 Hz) solo si hay señal y la barra se mueve al menos un píxel. GPUI marca sucios a los ancestros de la vista que se avisa (`mark_view_dirty`), así que la raíz es un contenedor fino: el header, el escenario y los faders quedan cacheados y no contienen al medidor. El cuadro de toda la ventana se pide solo mientras hay un fundido.
 
 Criterio de la Etapa 3, junto con la meta de RAM del plan (menos de 300 MB). El spike de GPUI puede seguir pidiendo el cuadro siguiente: el video de prueba tiene que moverse, y esa rama no es el binario de producto.
 
