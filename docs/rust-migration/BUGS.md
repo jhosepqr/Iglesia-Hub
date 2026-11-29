@@ -55,3 +55,38 @@ Con la opción A de [UI.md](./UI.md) §8, consola y proyector comparten el hilo 
 - Los `expect` de `App::displays()`, que entra por `new_with_handle_and_id`: línea 102 y línea 106. Un test por cada `expect`.
 
 Ninguno de estos tests se corrió.
+
+## Menores del review de `5ef7341` (`ih-model`)
+
+No se arreglan en este PR. Quedan anotados para no perderlos.
+
+### M7. `map_json_error` clasifica por el texto del mensaje
+
+`NotTuple` y el surrogate suelto se reconocen por el texto de serde_json (`ih-model-not-tuple`, `surrogate`, `unexpected end of hex escape`). Un bump de serde_json puede cambiar la variante en silencio. Los tests de `parse_cases` cubren el texto de esta versión. No se clavó la versión con `=` ni `~`.
+
+### M8. `write_show` mapea un error del serializer a `ParseError::Syntax`
+
+La variante es la de parseo. Una `Serialize` o `Io` describiría mejor el caso. No se cambia.
+
+### M9. Un archivo de solo NBSP es `Empty`
+
+`prepare` usa `char::is_whitespace`, así que un archivo que solo tiene NBSP (`U+00A0`) es `ParseError::Empty` y no `Syntax`. Trivial. No se cambia.
+
+### M10. `to_value` no arma `34000e0040000`
+
+`serde_json::to_value` de un show con `timestamps.created: 34000e0040000` falla con `number out of range`. `semantic_eq` no se puede calcular. Es el arnés de tests, no el camino de producto.
+
+Reproducción del camino de producto, sin `arbitrary_precision`:
+
+- Campo tipado `u64`: `parse_show` de `["id",{"timestamps":{"created":34000e0040000}}]` abre, avisa `RawFallback` y `write_show` devuelve los mismos bytes.
+- `extra` y un `Value` (`{"zz":34000e0040000}`, `slides.s.future`, `quickAccess.n`): el show abre, el subárbol queda en crudo, avisa `NumberOutOfRange` en esa ruta y `write_show` devuelve el token byte a byte. FreeShow lo leería como Infinity y al guardar escribiría `null`.
+
+El test `raw_exponent_past_f64_can_be_compared` queda `#[ignore]` porque `to_value` sigue fallando. El show, en el camino de producto, abre.
+
+### M11. `1e400` en un `f64` es error de sintaxis
+
+Un `volume: 1e400` da `ParseError::Syntax` con `number out of range`. JavaScript lo lee como `Infinity`. Es raro. `ih-model` no lo recupera. El test `number_out_of_range_stays_syntax` afirma que sigue siendo sintaxis.
+
+### M12. `Index<&str>` de `JsonValue` devuelve `null` en un objeto
+
+`Index<&str>` sobre `JsonValue`, a través de `promote`, devuelve `null` en `zz["a"]` cuando el valor es un objeto, un array o un `Raw`. El código de producto tiene que usar `get()`. Lo marcaron QA y el Revisor.

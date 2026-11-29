@@ -133,6 +133,33 @@ jobs:
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
         run: cargo test --workspace --locked
 
+      - name: ih-serde-regression
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --manifest-path crates/ih-serde-regression/Cargo.toml -- --check
+          cargo clippy --manifest-path crates/ih-serde-regression/Cargo.toml --all-targets --locked -- -D warnings
+          cargo test --manifest-path crates/ih-serde-regression/Cargo.toml --locked
+
+      - name: arbitrary_precision no está en ih-model
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tree=$(cargo tree -p ih-model -e features -i serde_json --locked)
+          printf '%s\n' "$tree"
+          if printf '%s\n' "$tree" | grep -q arbitrary_precision; then
+            echo "arbitrary_precision aparece en el grafo de ih-model" >&2
+            exit 1
+          fi
+          workspace=$(cargo tree -e features -i serde_json --locked)
+          printf '%s\n' "$workspace"
+          if printf '%s\n' "$workspace" | grep -q arbitrary_precision; then
+            echo "arbitrary_precision aparece en el grafo del workspace" >&2
+            exit 1
+          fi
+
       - name: Sin cambios de Rust
         if: needs.changes.result == 'success' && needs.changes.outputs.rust != 'true'
         run: echo "El diff es solo docs o Markdown. El check queda en success."

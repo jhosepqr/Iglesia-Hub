@@ -1,24 +1,46 @@
-//! Modelo de datos de Iglesia Hub.
+//! Modelo de un `.show` de FreeShow (GPL-3.0, ChurchApps / Vassbo).
 //!
-//! Los tipos de archivo de `FreeShow` entran en PRs posteriores. Este crate
-//! solo deja el paquete en el workspace.
+//! Iglesia Hub lee y escribe ese formato. Las claves que este modelo no
+//! nombra vuelven a salir en `extra`. El parser no toca el disco.
+//!
+//! `serde_json` entra con `preserve_order`, `float_roundtrip` y `raw_value`.
+//! `arbitrary_precision` queda apagada: con `flatten` rompe números. El caso
+//! que lo demuestra vive en `ih-serde-regression`, no acá.
 
 #![forbid(unsafe_code)]
 
-/// Marca de que el crate de modelo está en el workspace.
+mod diag;
+mod error;
+mod js_format;
+mod json_value;
+mod lenient;
+mod parse;
+mod presence;
+mod semantic;
+mod show;
+
+pub use diag::{CollectDiagnostics, Diagnostic, DiagnosticKind, Parsed};
+pub use error::ParseError;
+pub use indexmap::IndexMap;
+pub use json_value::JsonValue;
+pub use lenient::{Lenient, U64Field};
+pub use parse::{
+    CompatShow, CompatWarning, FsbFile, ShowFile, parse_fsb, parse_show, parse_show_compat,
+    parse_show_parsed, write_show,
+};
+pub use presence::Presence;
+pub use semantic::semantic_eq;
+pub use show::{
+    Chord, ChordStyle, CustomFont, Item, Layout, Line, Media, Meta, Metadata, Reference,
+    Resolution, Show, ShowSettings, Slide, SlideData, SlideSettings, TextRun, Timestamps,
+};
+
+/// Unidades UTF-16 de `text`.
 ///
-/// No es un archivo de `FreeShow`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ModelMarker;
-
-#[cfg(test)]
-mod tests {
-    use super::ModelMarker;
-
-    #[test]
-    fn la_marca_se_copia_igual() {
-        let marca = ModelMarker;
-        let copia = marca;
-        assert_eq!(marca, copia);
-    }
+/// `chords[].pos` es un offset en estas unidades (índice de string de
+/// JavaScript), no un índice de `char` ni de grapheme. Un emoji en el medio
+/// desplaza `pos` dos unidades.
+#[must_use]
+pub fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
 }
