@@ -351,8 +351,8 @@ class IhVideoShot
             psi.UseShellExecute = false;
             psi.EnvironmentVariables["IH_VIDEO_SIZE"] = logicalW + "x" + logicalH;
             psi.EnvironmentVariables["IH_VIDEO_REPORT"] = json;
-            psi.Arguments = "--duration 60";
-            psi.EnvironmentVariables["IH_VIDEO_SECONDS"] = "60";
+            psi.Arguments = "--duration 120";
+            psi.EnvironmentVariables["IH_VIDEO_SECONDS"] = "120";
             psi.EnvironmentVariables["IH_VIDEO_HOLD"] = "30";
             psi.EnvironmentVariables["IH_VIDEO_FPS"] = "30";
             psi.EnvironmentVariables["IH_VIDEO_CLIP_FRAMES"] = "30";
@@ -384,7 +384,7 @@ class IhVideoShot
             // y dentro del área útil, por encima de la barra de tareas.
             SetWindowPos(hwnd, IntPtr.Zero, 0, 0, fitW, fitH, 0x0040);
             SetForegroundWindow(hwnd);
-            // El spike codifica, decodifica 60 s y recién ahí escribe el JSON.
+            // El spike codifica, decodifica 120 s y recién ahí escribe el JSON.
             // La ventana ya está en 0,0 mientras tanto.
             if (!WaitForReport(proc, json, 300)) return 1;
             Note(File.ReadAllText(json));
