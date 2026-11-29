@@ -31,24 +31,29 @@
 //! `Online`, `Exports`, `Imports`, `Lessons`, `Planning Center`,
 //! `Recordings`, `Audio` ni `Cloud`.
 //!
-//! # Archivos que se ignoran
+//! # Qué archivos entran
 //!
-//! En `Shows/` entra un archivo regular cuyo nombre termina en `.show`
-//! (mayúsculas o minúsculas) y el tallo no está vacío. En `Bibles/`, `.fsb`.
-//! El resto no es un error:
+//! `loadShows` y `loadShowsAsync` en `src/electron/utils/files.ts` listan con
+//! `readFolder` (`fs.readdirSync` / `fs.readdir`: no saltea ocultos ni el
+//! atributo hidden) y se quedan con
+//! `name.toLowerCase().endsWith(".show")` y un tallo no vacío
+//! (`name.slice(0, -5)`). Entra `.oculto.show` y `~$Canto.show`. No entra un
+//! nombre que no termina en `.show`: `notas.txt`, `Thumbs.db`,
+//! `desktop.ini`, `.DS_Store`, `Canto.show.tmp-<id>`, `Canto.show~`,
+//! `Canto.tmp`. El archivo que se llama exactamente `.show` tampoco: el
+//! tallo queda vacío.
 //!
-//! - ocultos: el nombre empieza con `.` (`.DS_Store`, `.oculto.show`,
-//!   `._AppleDouble`). En Windows, también el atributo hidden;
-//! - temporales: `~$…`, sufijo `~`, `.tmp-` en el nombre (`Canto.show.tmp-<id>`),
-//!   extensión `tmp`, `temp`, `bak`, `swp`, `swo`, `partial` u `orig`;
-//! - basura de Windows: `Thumbs.db`, `ehthumbs.db`, `desktop.ini`;
-//! - cualquier otra extensión, y un directorio aunque termine en `.show`.
+//! Un directorio cuyo nombre termina en `.show` no es un show. `readFile` en
+//! el mismo archivo devuelve `""` cuando `lstat` dice que es un directorio,
+//! y `loadShows` no lo agrega.
+//!
+//! `readBiblesFolder` en `src/electron/IPC/responsesMain.ts` usa el mismo
+//! `readFolder` y le saca el sufijo `.fsb`. Acá se indexa el archivo cuyo
+//! nombre termina en `.fsb` (mayúsculas o minúsculas), que es el que después
+//! se abre como biblia (`name + ".fsb"`).
 //!
 //! Un symlink a un archivo se sigue. Un symlink roto con la extensión
 //! correcta queda en la lista, con error de I/O, y la carpeta sigue.
-//!
-//! FreeShow sí cargaría un `.show` oculto (`readdir` no los saltea). Acá se
-//! saltean a propósito, para que la basura del sistema no entre al índice.
 //!
 //! Los `*.tmp-*` de más de 30 minutos no se borran en este crate. Borrarlos
 //! es escritura y queda para el PR de guardado.
@@ -60,12 +65,16 @@
 //! Dos archivos con el mismo id se listan los dos y `read_show` devuelve
 //! [`StoreError::DuplicateShowId`]. El disco no se toca.
 //!
-//! La colisión de *nombres* es otra cosa. La clave es NFC y después
-//! `to_lowercase` (el `normalize("NFC").toLowerCase()` de
+//! La colisión de *nombres de archivo* no corta `open_root`. La clave es NFC
+//! y después `to_lowercase` (el `normalize("NFC").toLowerCase()` de
 //! `normalizeFileNameForMatch` en `files.ts`). `A.show` / `a.show` y
-//! `Canción.show` en NFC y en NFD caen en la misma clave.
-//! [`StoreError::NameCollision`] trae los paths y `open_root` no sigue.
-//! No se elige un archivo ni se funden los ids. La clave no se escribe.
+//! `Canción.show` en NFC y en NFD caen en la misma clave. Los dos quedan
+//! listados, cada uno con un [`ih_model::DiagnosticKind::NameCollision`].
+//! [`DataRoot::shows_named`] y [`DataRoot::bibles_named`] devuelven
+//! [`StoreError::AmbiguousName`] con los paths. No se elige un archivo ni se
+//! funden los ids. La clave no se escribe. Dos archivos con tallos distintos
+//! y el mismo `name` de JSON no son esta colisión: la búsqueda los devuelve
+//! a los dos.
 //!
 //! Un `.show` que FreeShow rescataría (`parseJSON`: clave repetida o el
 //! corte en el primer `}}]`) se carga con [`ih_model::parse_show_compat`].

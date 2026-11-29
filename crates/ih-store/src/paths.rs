@@ -13,7 +13,7 @@ use std::fs::OpenOptions;
 use std::path::PathBuf;
 
 #[cfg(windows)]
-use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::fs::OpenOptionsExt;
 
 /// `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`.
 ///
@@ -26,9 +26,6 @@ const FILE_SHARE_READ: u32 = 0x0000_0001;
 const FILE_SHARE_WRITE: u32 = 0x0000_0002;
 #[cfg(windows)]
 const FILE_SHARE_DELETE: u32 = 0x0000_0004;
-
-#[cfg(windows)]
-const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
 
 /// Path absoluto, sin prefijo `\\?\`, en UTF-8.
 pub(crate) fn absolute_utf8(path: &Utf8Path) -> Result<Utf8PathBuf, StoreError> {
@@ -58,10 +55,10 @@ pub(crate) fn path_for_os(path: &Utf8Path) -> PathBuf {
         }
         if let Ok(cwd) = std::env::current_dir() {
             let joined = cwd.join(path.as_std_path());
-            if let Some(text) = joined.to_str() {
-                if let Some(extended) = windows_extended_path(text) {
-                    return PathBuf::from(extended);
-                }
+            if let Some(text) = joined.to_str()
+                && let Some(extended) = windows_extended_path(text)
+            {
+                return PathBuf::from(extended);
             }
         }
         path.as_std_path().to_path_buf()
@@ -156,16 +153,6 @@ pub(crate) fn metadata(path: &Utf8Path) -> std::io::Result<std::fs::Metadata> {
 
 pub(crate) fn read_dir(path: &Utf8Path) -> std::io::Result<std::fs::ReadDir> {
     std::fs::read_dir(path_for_os(path))
-}
-
-#[cfg(windows)]
-pub(crate) fn is_hidden(meta: &std::fs::Metadata) -> bool {
-    meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
-}
-
-#[cfg(not(windows))]
-pub(crate) fn is_hidden(_meta: &std::fs::Metadata) -> bool {
-    false
 }
 
 #[must_use]

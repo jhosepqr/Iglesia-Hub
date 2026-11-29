@@ -2,8 +2,8 @@
 //!
 //! El criterio está en la documentación del crate. Acá se aplica.
 
-use crate::error::{EntryKind, StoreError};
-use crate::paths::{self, file_stem, is_hidden};
+use crate::error::StoreError;
+use crate::paths::{self, file_stem};
 use camino::{Utf8Path, Utf8PathBuf};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -111,46 +111,25 @@ fn read_candidates(
     Ok(out)
 }
 
-/// Un directorio se saltea. Si no se puede hacer stat, se queda: la lectura
-/// va a dejar el error en el registro.
+/// Un directorio se saltea: `readFile` en `files.ts` devuelve "" si `lstat`
+/// dice que es un directorio, y el show no entra. Si no se puede hacer stat,
+/// el archivo se queda y la lectura deja el error en el registro.
 fn keep_candidate(path: &Utf8Path) -> bool {
     match paths::metadata(path) {
-        Ok(meta) if is_hidden(&meta) => false,
         Ok(meta) if meta.is_file() => true,
         Ok(_) => false,
         Err(_) => true,
     }
 }
 
+/// El mismo corte que `loadShows`: `toLowerCase().endsWith(".show")` y el
+/// tallo (`slice(0, -5)`) no está vacío. `readFolder` es `readdir` y no
+/// saltea ocultos, así que `.oculto.show` y `~$Canto.show` entran.
 pub(crate) fn is_candidate(name: &str, extension: &str) -> bool {
-    if ignored_name(name) {
-        return false;
-    }
     let Some((stem, ext)) = name.rsplit_once('.') else {
         return false;
     };
     !stem.is_empty() && ext.eq_ignore_ascii_case(extension)
-}
-
-fn ignored_name(name: &str) -> bool {
-    if name.starts_with('.') || name.starts_with("~$") || name.ends_with('~') {
-        return true;
-    }
-    let lower = name.to_lowercase();
-    if matches!(
-        lower.as_str(),
-        "thumbs.db" | "ehthumbs.db" | "desktop.ini" | "ds_store"
-    ) {
-        return true;
-    }
-    if lower.contains(".tmp-") {
-        return true;
-    }
-    let extension = lower.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
-    matches!(
-        extension,
-        "tmp" | "temp" | "bak" | "swp" | "swo" | "partial" | "orig"
-    )
 }
 
 /// Clave de colisión: NFC y después `to_lowercase`. No es el id y no se escribe.
@@ -160,27 +139,21 @@ pub(crate) fn collision_key(file_name: &str) -> String {
     nfc.to_lowercase()
 }
 
-pub(crate) fn ensure_unique(files: &[Candidate], kind: EntryKind) -> Result<(), StoreError> {
+/// Grupos con más de un path. La clave es [`collision_key`] del nombre.
+/// No corta la apertura: el llamador anota el [`ih_model::Diagnostic`].
+pub(crate) fn colliding_paths<'a>(
+    files: impl IntoIterator<Item = (&'a str, Utf8PathBuf)>,
+) -> BTreeMap<String, Vec<Utf8PathBuf>> {
     let mut groups: BTreeMap<String, Vec<Utf8PathBuf>> = BTreeMap::new();
-    for file in files {
-        groups
-            .entry(collision_key(&file.file_name))
-            .or_default()
-            .push(file.path.clone());
+    for (name, path) in files {
+        groups.entry(collision_key(name)).or_default().push(path);
     }
-    let mut paths = Vec::new();
-    for group in groups.values() {
-        if group.len() > 1 {
-            paths.extend(group.iter().cloned());
-        }
-    }
-    if paths.is_empty() {
-        Ok(())
-    } else {
+    groups.retain(|_, paths| paths.len() > 1);
+    for paths in groups.values_mut() {
         paths.sort();
         paths.dedup();
-        Err(StoreError::NameCollision { kind, paths })
     }
+    groups
 }
 
 /// El tallo se usa como nombre cuando el JSON no trae uno.
@@ -191,18 +164,18 @@ pub(crate) fn stem_of(file_name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Candidate, collision_key, ensure_unique, is_candidate};
-    use crate::error::{EntryKind, StoreError};
+    use super::{Candidate, colliding_paths, collision_key, is_candidate};
     use camino::Utf8Path;
     use unicode_normalization::UnicodeNormalization;
 
     #[test]
-    fn el_filtro_deja_shows_y_saltea_basura() {
+    fn el_filtro_es_el_de_load_shows() {
         assert!(is_candidate("Canto.show", "show"));
         assert!(is_candidate("Canto.SHOW", "show"));
         assert!(is_candidate("Ñandú.fsb", "fsb"));
         assert!(is_candidate("CON.show", "show"));
-        assert!(!is_candidate(".oculto.show", "show"));
+        assert!(is_candidate(".oculto.show", "show"));
+        assert!(is_candidate("~$Canto.show", "show"));
         assert!(!is_candidate(".DS_Store", "show"));
         assert!(!is_candidate(".show", "show"));
         assert!(!is_candidate("notas.txt", "show"));
@@ -212,7 +185,6 @@ mod tests {
         assert!(!is_candidate("Canto.tmp", "show"));
         assert!(!is_candidate("Canto.show.bak", "show"));
         assert!(!is_candidate("Canto.show~", "show"));
-        assert!(!is_candidate("~$Canto.show", "show"));
         assert!(!is_candidate("leeme.md", "fsb"));
     }
 
@@ -226,9 +198,9 @@ mod tests {
     }
 
     #[test]
-    fn ensure_unique_devuelve_los_dos_paths() {
+    fn la_colision_junta_los_dos_paths() {
         let base = Utf8Path::new("Shows");
-        let files = vec![
+        let files = [
             Candidate {
                 file_name: "A.show".to_owned(),
                 path: base.join("A.show"),
@@ -237,20 +209,24 @@ mod tests {
                 file_name: "a.show".to_owned(),
                 path: base.join("a.show"),
             },
+            Candidate {
+                file_name: "B.show".to_owned(),
+                path: base.join("B.show"),
+            },
         ];
-        let error = ensure_unique(&files, EntryKind::Show).expect_err("colisión");
-        match error {
-            StoreError::NameCollision { kind, paths } => {
-                assert_eq!(kind, EntryKind::Show);
-                assert_eq!(paths.len(), 2);
-                assert!(paths.iter().any(|path| path.as_str().ends_with("A.show")));
-                assert!(paths.iter().any(|path| path.as_str().ends_with("a.show")));
-            }
-            other => panic!("se esperaba NameCollision, llegó {other}"),
-        }
+        let groups = colliding_paths(
+            files
+                .iter()
+                .map(|file| (file.file_name.as_str(), file.path.clone())),
+        );
+        assert_eq!(groups.len(), 1);
+        let paths = groups.values().next().expect("grupo");
+        assert_eq!(paths.len(), 2);
+        assert!(paths.iter().any(|path| path.as_str().ends_with("A.show")));
+        assert!(paths.iter().any(|path| path.as_str().ends_with("a.show")));
 
         let nfd: String = "Canción".nfd().collect::<String>() + ".show";
-        let files = vec![
+        let files = [
             Candidate {
                 file_name: "Canción.show".to_owned(),
                 path: base.join("Canción.show"),
@@ -260,10 +236,12 @@ mod tests {
                 path: base.join(&nfd),
             },
         ];
-        let error = ensure_unique(&files, EntryKind::Show).expect_err("nfd");
-        let StoreError::NameCollision { paths, .. } = error else {
-            panic!("se esperaba NameCollision, llegó {error}");
-        };
+        let groups = colliding_paths(
+            files
+                .iter()
+                .map(|file| (file.file_name.as_str(), file.path.clone())),
+        );
+        let paths = groups.values().next().expect("grupo nfd");
         assert_eq!(paths.len(), 2);
         assert!(
             paths

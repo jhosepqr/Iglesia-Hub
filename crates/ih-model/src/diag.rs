@@ -34,6 +34,9 @@ pub enum DiagnosticKind {
     /// El número no entra en `f64` (`34000e0040000`). El token se conserva.
     /// FreeShow lo leería como Infinity y al guardar escribiría `null`.
     NumberOutOfRange,
+    /// Dos archivos de la carpeta comparten la clave NFC + minúsculas.
+    /// Lo escribe `ih-store` sobre el registro. El parser de un JSON no lo emite.
+    NameCollision,
 }
 
 /// Resultado de leer: el valor y los avisos, en ese orden de recorrido.
@@ -82,6 +85,7 @@ fn raw_message(kind: DiagnosticKind) -> &'static str {
         DiagnosticKind::RawFallback => "el token no entra en el campo; se conserva",
         DiagnosticKind::DuplicateKey => "clave duplicada; queda la última",
         DiagnosticKind::NumberOutOfRange => "el número no entra en f64; se conserva el token",
+        DiagnosticKind::NameCollision => "el nombre del archivo colisiona con otro",
     }
 }
 

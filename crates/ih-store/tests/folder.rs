@@ -6,7 +6,7 @@ use ih_store::{
     BIBLES_FOLDER, CONFIG_FOLDER, Document, FileFailure, SHOWS_FOLDER, ShowId, StoreError,
     open_root,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -85,6 +85,10 @@ fn carpeta_de_freeshow() -> (tempfile::TempDir, Utf8PathBuf) {
         &shows.join(".oculto.show"),
         br#"["oculto",{"name":"Oculto"}]"#,
     );
+    escribe(
+        &shows.join("~$Canto.show"),
+        br#"["temp-office",{"name":"Temporal"}]"#,
+    );
     escribe(&shows.join("notas.txt"), b"no es un show");
     escribe(&shows.join(".DS_Store"), b"basura");
     escribe(&shows.join("Canto.show.tmp-1"), b"temporal");
@@ -136,7 +140,15 @@ fn lee_shows_biblias_proyectos_y_no_escribe() {
     let antes = foto(&root);
     let data = open_root(&root).expect("abrir");
 
-    assert_eq!(data.list_shows().len(), 2);
+    let nombres: BTreeSet<&str> = data
+        .list_shows()
+        .iter()
+        .map(|show| show.file_name.as_str())
+        .collect();
+    assert_eq!(
+        nombres,
+        BTreeSet::from([".oculto.show", "Welcome.show", "Ñandú.show", "~$Canto.show",])
+    );
     let welcome = data
         .read_show(&ShowId::new("default").expect("id"))
         .expect("welcome");
@@ -155,14 +167,15 @@ fn lee_shows_biblias_proyectos_y_no_escribe() {
     assert!(unicode.error.is_none());
     assert!(
         data.shows_named("Ñandú")
+            .expect("nombre")
             .iter()
             .any(|show| show.id.as_ref().map(ShowId::as_str) == Some("uni-1"))
     );
-
-    assert!(matches!(
-        data.read_show(&ShowId::new("oculto").expect("id")),
-        Err(StoreError::ShowNotFound { .. })
-    ));
+    assert!(data.read_show(&ShowId::new("oculto").expect("id")).is_ok());
+    assert!(
+        data.read_show(&ShowId::new("temp-office").expect("id"))
+            .is_ok()
+    );
     assert!(matches!(
         data.read_show(&ShowId::new("fantasma").expect("id")),
         Err(StoreError::ShowNotFound { .. })
@@ -171,26 +184,24 @@ fn lee_shows_biblias_proyectos_y_no_escribe() {
         data.read_show(&ShowId::new("adentro").expect("id")),
         Err(StoreError::ShowNotFound { .. })
     ));
-    let nombres: Vec<&str> = data
-        .list_shows()
-        .iter()
-        .map(|show| show.file_name.as_str())
-        .collect();
-    assert!(!nombres.iter().any(|nombre| {
-        nombre.starts_with('.')
-            || nombre.contains("tmp")
-            || *nombre == "notas.txt"
-            || *nombre == "Thumbs.db"
-    }));
+    assert!(
+        !data
+            .list_shows()
+            .iter()
+            .any(|show| show.file_name == "notas.txt" || show.file_name == "Thumbs.db")
+    );
 
     assert_eq!(data.list_bibles().len(), 2);
     let biblia = data.read_bible("biblia-prueba").expect("biblia");
     assert_eq!(biblia.file_name, "Prueba.fsb");
     assert!(biblia.error.is_none());
-    assert_eq!(data.bibles_named("Texto de prueba").len(), 2);
-    assert_eq!(data.bibles_named("Prueba").len(), 1);
-    assert_eq!(data.bibles_named("suelta").len(), 1);
-    assert!(data.bibles_named("suelta")[0].id.is_none());
+    assert_eq!(
+        data.bibles_named("Texto de prueba").expect("nombre").len(),
+        2
+    );
+    assert_eq!(data.bibles_named("Prueba").expect("tallo").len(), 1);
+    assert_eq!(data.bibles_named("suelta").expect("tallo").len(), 1);
+    assert!(data.bibles_named("suelta").expect("tallo")[0].id.is_none());
 
     let domingo = data.read_project("domingo").expect("proyecto");
     assert_eq!(domingo.name, Some("Domingo"));

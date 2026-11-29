@@ -159,13 +159,13 @@ pub enum StoreError {
         source: std::io::Error,
     },
 
-    /// Dos archivos con la misma clave NFC + minúsculas.
-    ///
-    /// No se elige uno, no se reescribe y no se funden los ids. `paths` son
-    /// todos los que participan, de todas las claves en conflicto.
-    #[error("colisión de nombres en {kind}")]
-    NameCollision {
+    /// La búsqueda por nombre cayó en más de un archivo con la misma clave
+    /// NFC + minúsculas. La carpeta igual abrió: los archivos están en la lista,
+    /// cada uno con un [`ih_model::DiagnosticKind::NameCollision`].
+    #[error("el nombre {name} es ambiguo en {kind}")]
+    AmbiguousName {
         kind: EntryKind,
+        name: String,
         paths: Vec<Utf8PathBuf>,
     },
 

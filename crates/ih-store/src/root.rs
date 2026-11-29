@@ -24,10 +24,8 @@ pub struct DataRoot {
     path: Utf8PathBuf,
     shows: Vec<ShowRecord>,
     shows_by_id: HashMap<String, Vec<usize>>,
-    shows_by_name: HashMap<String, Vec<usize>>,
     bibles: Vec<BibleRecord>,
     bibles_by_id: HashMap<String, Vec<usize>>,
-    bibles_by_name: HashMap<String, Vec<usize>>,
     config: ConfigFiles,
     settings: Document<Settings>,
     startup: Document<StartupConfig>,
@@ -55,15 +53,21 @@ impl DataRoot {
         self.one_show(id, indexes)
     }
 
-    /// Por `name` del JSON o, si hace falta encontrarlo, por el tallo del archivo.
+    /// Por `name` del JSON o por el tallo del archivo. La comparación es NFC y
+    /// después `to_lowercase`.
     ///
-    /// Dos canciones pueden llamarse igual: se devuelven las dos, no es un error.
-    #[must_use]
-    pub fn shows_named(&self, name: &str) -> Vec<&ShowRecord> {
-        indexes(&self.shows_by_name, name)
-            .into_iter()
-            .map(|index| &self.shows[index])
-            .collect()
+    /// Si ese nombre es la clave de más de un archivo, [`StoreError::AmbiguousName`].
+    /// Dos archivos con tallos distintos y el mismo `name` de JSON se devuelven
+    /// los dos: no es una colisión de archivo.
+    pub fn shows_named(&self, name: &str) -> Result<Vec<&ShowRecord>, StoreError> {
+        named(
+            &self.shows,
+            name,
+            EntryKind::Show,
+            |record| record.file_name.as_str(),
+            |record| record.name.as_deref(),
+            |record| record.path.clone(),
+        )
     }
 
     /// Biblias, incluidas las que no parsearon. Ordenadas por path.
@@ -86,13 +90,17 @@ impl DataRoot {
         Ok(&self.bibles[indexes[0]])
     }
 
-    /// Por `name` del JSON o por el tallo del archivo.
-    #[must_use]
-    pub fn bibles_named(&self, name: &str) -> Vec<&BibleRecord> {
-        indexes(&self.bibles_by_name, name)
-            .into_iter()
-            .map(|index| &self.bibles[index])
-            .collect()
+    /// Por `name` del JSON o por el tallo del archivo. Misma regla que
+    /// [`Self::shows_named`].
+    pub fn bibles_named(&self, name: &str) -> Result<Vec<&BibleRecord>, StoreError> {
+        named(
+            &self.bibles,
+            name,
+            EntryKind::Bible,
+            |record| record.file_name.as_str(),
+            |record| record.name.as_deref(),
+            |record| record.path.clone(),
+        )
     }
 
     #[must_use]
@@ -202,8 +210,62 @@ fn project_ref<'a>(id: &'a str, project: &'a Project) -> ProjectRef<'a> {
     }
 }
 
-fn indexes(map: &HashMap<String, Vec<usize>>, key: &str) -> Vec<usize> {
-    map.get(key).cloned().unwrap_or_default()
+fn named<'a, T>(
+    records: &'a [T],
+    name: &str,
+    kind: EntryKind,
+    file_name: impl Fn(&T) -> &str,
+    json_name: impl Fn(&T) -> Option<&str>,
+    path: impl Fn(&T) -> Utf8PathBuf,
+) -> Result<Vec<&'a T>, StoreError> {
+    let key = scan::collision_key(name);
+    let ambiguous = ambiguous_paths(records, &key, &file_name, &path);
+    if !ambiguous.is_empty() {
+        return Err(StoreError::AmbiguousName {
+            kind,
+            name: name.to_owned(),
+            paths: ambiguous,
+        });
+    }
+    Ok(records
+        .iter()
+        .filter(|record| {
+            let file = file_name(record);
+            query_hits_file(file, &key)
+                || json_name(record).is_some_and(|json| scan::collision_key(json) == key)
+        })
+        .collect())
+}
+
+fn query_hits_file(file_name: &str, key: &str) -> bool {
+    scan::collision_key(file_name) == key
+        || scan::stem_of(file_name).is_some_and(|stem| scan::collision_key(&stem) == key)
+}
+
+fn ambiguous_paths<T>(
+    records: &[T],
+    query_key: &str,
+    file_name: impl Fn(&T) -> &str,
+    path: impl Fn(&T) -> Utf8PathBuf,
+) -> Vec<Utf8PathBuf> {
+    let groups = scan::colliding_paths(
+        records
+            .iter()
+            .map(|record| (file_name(record), path(record))),
+    );
+    let mut out = Vec::new();
+    for (group_key, paths) in groups {
+        let stem_key = group_key
+            .rsplit_once('.')
+            .map(|(stem, _)| stem)
+            .unwrap_or(group_key.as_str());
+        if query_key == group_key || query_key == stem_key {
+            out.extend(paths);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 fn paths_of_shows(records: &[ShowRecord], indexes: &[usize]) -> Vec<Utf8PathBuf> {
@@ -222,8 +284,10 @@ fn paths_of_bibles(records: &[BibleRecord], indexes: &[usize]) -> Vec<Utf8PathBu
 
 /// Lee la carpeta y arma el índice. No crea directorios y no escribe archivos.
 ///
-/// [`StoreError::NameCollision`] corta la apertura: Shows se mira antes que
-/// Bibles. Un archivo ilegible no corta: queda en la lista con su error.
+/// Un archivo ilegible no corta: queda en la lista con su error. Una colisión
+/// de nombres tampoco: los archivos quedan listados, con
+/// [`DiagnosticKind::NameCollision`], y [`DataRoot::shows_named`] devuelve
+/// [`StoreError::AmbiguousName`].
 pub fn open_root(path: &Utf8Path) -> Result<DataRoot, StoreError> {
     let path = paths::absolute_utf8(path)?;
     match paths::metadata(&path) {
@@ -256,10 +320,8 @@ pub fn open_root(path: &Utf8Path) -> Result<DataRoot, StoreError> {
         path,
         shows: shows.records,
         shows_by_id: shows.by_id,
-        shows_by_name: shows.by_name,
         bibles: bibles.records,
         bibles_by_id: bibles.by_id,
-        bibles_by_name: bibles.by_name,
         config,
         settings,
         startup,
@@ -270,7 +332,6 @@ pub fn open_root(path: &Utf8Path) -> Result<DataRoot, StoreError> {
 fn load_shows(root: &Utf8Path, non_utf8: &mut Vec<PathBuf>) -> Result<Vec<ShowRecord>, StoreError> {
     let dir = root.join(SHOWS_FOLDER);
     let candidates = scan::list_extension(&dir, "show", non_utf8)?;
-    scan::ensure_unique(&candidates, EntryKind::Show)?;
     Ok(candidates.into_iter().map(read_show_file).collect())
 }
 
@@ -280,7 +341,6 @@ fn load_bibles(
 ) -> Result<Vec<BibleRecord>, StoreError> {
     let dir = root.join(BIBLES_FOLDER);
     let candidates = scan::list_extension(&dir, "fsb", non_utf8)?;
-    scan::ensure_unique(&candidates, EntryKind::Bible)?;
     Ok(candidates.into_iter().map(read_bible_file).collect())
 }
 
@@ -596,23 +656,15 @@ fn type_mismatch(key: &str, expected: &str) -> Diagnostic {
 struct Indexed<T> {
     records: Vec<T>,
     by_id: HashMap<String, Vec<usize>>,
-    by_name: HashMap<String, Vec<usize>>,
 }
 
 fn index_shows(records: Vec<ShowRecord>) -> Indexed<ShowRecord> {
     let mut records = records;
     records.sort_by(|left, right| left.path.cmp(&right.path));
     let mut by_id: HashMap<String, Vec<usize>> = HashMap::new();
-    let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
     for (index, record) in records.iter().enumerate() {
         if let Some(id) = &record.id {
             by_id.entry(id.as_str().to_owned()).or_default().push(index);
-        }
-        if let Some(name) = &record.name {
-            push_name(&mut by_name, name.clone(), index);
-        }
-        if let Some(stem) = scan::stem_of(&record.file_name) {
-            push_name(&mut by_name, stem, index);
         }
     }
     for indexes in by_id.values() {
@@ -624,27 +676,22 @@ fn index_shows(records: Vec<ShowRecord>) -> Indexed<ShowRecord> {
             records[*index].same_id.clone_from(&paths);
         }
     }
-    Indexed {
-        records,
-        by_id,
-        by_name,
-    }
+    note_name_collisions(
+        &mut records,
+        |record| record.file_name.as_str(),
+        |record| &record.path,
+        |record| &mut record.diagnostics,
+    );
+    Indexed { records, by_id }
 }
 
 fn index_bibles(records: Vec<BibleRecord>) -> Indexed<BibleRecord> {
     let mut records = records;
     records.sort_by(|left, right| left.path.cmp(&right.path));
     let mut by_id: HashMap<String, Vec<usize>> = HashMap::new();
-    let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
     for (index, record) in records.iter().enumerate() {
         if let Some(id) = &record.id {
             by_id.entry(id.clone()).or_default().push(index);
-        }
-        if let Some(name) = &record.name {
-            push_name(&mut by_name, name.clone(), index);
-        }
-        if let Some(stem) = scan::stem_of(&record.file_name) {
-            push_name(&mut by_name, stem, index);
         }
     }
     for indexes in by_id.values() {
@@ -656,20 +703,52 @@ fn index_bibles(records: Vec<BibleRecord>) -> Indexed<BibleRecord> {
             records[*index].same_id.clone_from(&paths);
         }
     }
-    Indexed {
-        records,
-        by_id,
-        by_name,
-    }
+    note_name_collisions(
+        &mut records,
+        |record| record.file_name.as_str(),
+        |record| &record.path,
+        |record| &mut record.diagnostics,
+    );
+    Indexed { records, by_id }
 }
 
-fn push_name(map: &mut HashMap<String, Vec<usize>>, key: String, index: usize) {
-    if key.is_empty() {
+fn note_name_collisions<T>(
+    records: &mut [T],
+    file_name: impl Fn(&T) -> &str,
+    path: impl Fn(&T) -> &Utf8Path,
+    diagnostics: impl Fn(&mut T) -> &mut Vec<Diagnostic>,
+) {
+    let groups = scan::colliding_paths(
+        records
+            .iter()
+            .map(|record| (file_name(record), path(record).to_path_buf())),
+    );
+    if groups.is_empty() {
         return;
     }
-    let entries = map.entry(key).or_default();
-    if !entries.contains(&index) {
-        entries.push(index);
+    let mut note_for: HashMap<Utf8PathBuf, Diagnostic> = HashMap::new();
+    for paths in groups.values() {
+        let listed = paths
+            .iter()
+            .map(|path| path.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let message = format!("el nombre colisiona (NFC + minúsculas): {listed}");
+        for path in paths {
+            note_for.insert(
+                path.clone(),
+                Diagnostic {
+                    path: path.file_name().unwrap_or("").to_owned(),
+                    kind: DiagnosticKind::NameCollision,
+                    message: message.clone(),
+                },
+            );
+        }
+    }
+    for record in records {
+        if let Some(note) = note_for.remove(path(record)) {
+            diagnostics(record).push(note);
+        }
     }
 }
 
@@ -680,6 +759,7 @@ mod tests {
     use crate::paths::{self, open_shared};
     use crate::{BIBLES_FOLDER, SHOWS_FOLDER};
     use camino::{Utf8Path, Utf8PathBuf};
+    use ih_model::DiagnosticKind;
     use std::io::Write;
     use unicode_normalization::UnicodeNormalization;
 
@@ -808,14 +888,29 @@ mod tests {
         let bytes_nfd = br#"["nfd",{"name":"NFD"}]"#;
         write_bytes(&shows.join(nfc), bytes_nfc);
         write_bytes(&shows.join(&nfd), bytes_nfd);
-        let error = open_root(&root).expect_err("colisión");
-        let StoreError::NameCollision { kind, paths } = error else {
-            panic!("se esperaba NameCollision");
+        let data = open_root(&root).expect("la colisión no corta la carpeta");
+        assert_eq!(data.list_shows().len(), 2);
+        assert!(data.list_shows().iter().all(|show| {
+            show.diagnostics
+                .iter()
+                .any(|note| note.kind == DiagnosticKind::NameCollision)
+        }));
+        let error = data.shows_named("Canción").expect_err("nombre ambiguo");
+        let StoreError::AmbiguousName { kind, paths, .. } = error else {
+            panic!("se esperaba AmbiguousName");
         };
         assert_eq!(kind, EntryKind::Show);
         assert_eq!(paths.len(), 2);
         assert!(paths.iter().any(|path| path.as_str().ends_with(nfc)));
         assert!(paths.iter().any(|path| path.as_str().ends_with(&nfd)));
+        let consulta_nfd: String = "Canción".nfd().collect();
+        assert!(matches!(
+            data.shows_named(&consulta_nfd),
+            Err(StoreError::AmbiguousName { .. })
+        ));
+        assert_eq!(data.shows_named("NFC").expect("nombre único").len(), 1);
+        assert!(data.read_show(&ShowId::new("nfc").expect("id")).is_ok());
+        assert!(data.read_show(&ShowId::new("nfd").expect("id")).is_ok());
         assert_eq!(
             std::fs::read(paths::path_for_os(&shows.join(nfc))).expect("nfc"),
             bytes_nfc
@@ -836,12 +931,21 @@ mod tests {
             br#"["b1",{"name":"Uno","books":[]}]"#,
         );
         write_bytes(&bibles.join(&nfd), br#"["b2",{"name":"Dos","books":[]}]"#);
-        let error = open_root(&root).expect_err("colisión");
-        let StoreError::NameCollision { kind, paths } = error else {
-            panic!("se esperaba NameCollision de biblias");
+        let data = open_root(&root).expect("la colisión no corta la carpeta");
+        assert_eq!(data.list_bibles().len(), 2);
+        assert!(data.list_bibles().iter().all(|bible| {
+            bible
+                .diagnostics
+                .iter()
+                .any(|note| note.kind == DiagnosticKind::NameCollision)
+        }));
+        let error = data.bibles_named("Ñandú").expect_err("nombre ambiguo");
+        let StoreError::AmbiguousName { kind, paths, .. } = error else {
+            panic!("se esperaba AmbiguousName de biblias");
         };
         assert_eq!(kind, EntryKind::Bible);
         assert_eq!(paths.len(), 2);
+        assert_eq!(data.bibles_named("Uno").expect("nombre único").len(), 1);
     }
 
     #[cfg(unix)]
@@ -875,17 +979,39 @@ mod tests {
     fn a_show_y_a_show_en_disco() {
         let (_dir, root) = temp_root("caso");
         let shows = root.join(SHOWS_FOLDER);
-        write_bytes(&shows.join("A.show"), br#"["A",{"name":"A"}]"#);
-        write_bytes(&shows.join("a.show"), br#"["a",{"name":"a"}]"#);
-        let error = open_root(&root).expect_err("colisión");
-        let StoreError::NameCollision { kind, paths } = error else {
-            panic!("se esperaba NameCollision");
-        };
-        assert_eq!(kind, EntryKind::Show);
-        assert_eq!(paths.len(), 2);
-        let names: Vec<&str> = paths.iter().filter_map(|path| path.file_name()).collect();
-        assert!(names.contains(&"A.show"));
-        assert!(names.contains(&"a.show"));
+        write_bytes(&shows.join("A.show"), br#"["A",{"name":"Primero"}]"#);
+        write_bytes(&shows.join("a.show"), br#"["a",{"name":"Segundo"}]"#);
+        let data = open_root(&root).expect("la colisión no corta la carpeta");
+        assert_eq!(data.list_shows().len(), 2);
+        for consulta in ["A", "a"] {
+            let error = data.shows_named(consulta).expect_err(consulta);
+            let StoreError::AmbiguousName { kind, paths, .. } = error else {
+                panic!("se esperaba AmbiguousName");
+            };
+            assert_eq!(kind, EntryKind::Show);
+            let names: Vec<&str> = paths.iter().filter_map(|path| path.file_name()).collect();
+            assert!(names.contains(&"A.show"));
+            assert!(names.contains(&"a.show"));
+        }
+        assert_eq!(data.shows_named("Primero").expect("único").len(), 1);
+        assert!(data.read_show(&ShowId::new("A").expect("id")).is_ok());
+        assert!(data.read_show(&ShowId::new("a").expect("id")).is_ok());
+    }
+
+    #[test]
+    fn el_mismo_name_de_json_no_es_colision_de_archivo() {
+        let (_dir, root) = temp_root("mismo-nombre");
+        let shows = root.join(SHOWS_FOLDER);
+        write_bytes(&shows.join("uno.show"), br#"["u1",{"name":"Canto"}]"#);
+        write_bytes(&shows.join("dos.show"), br#"["u2",{"name":"Canto"}]"#);
+        let data = open_root(&root).expect("abrir");
+        let encontrados = data.shows_named("Canto").expect("los dos");
+        assert_eq!(encontrados.len(), 2);
+        assert!(encontrados.iter().all(|show| {
+            show.diagnostics
+                .iter()
+                .all(|note| note.kind != DiagnosticKind::NameCollision)
+        }));
     }
 
     #[test]
