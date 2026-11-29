@@ -769,6 +769,26 @@ fn blending_entero_no_gana_punto_cero() {
     assert!(texto.contains("\"rotate\":90.5"), "{texto}");
 }
 
+/// M18: `"opacity":"50"` entra como `JsonValue` y no avisa `TypeMismatch`.
+/// El entero sigue sin `.0` (`blending_entero_no_gana_punto_cero`).
+#[test]
+fn blending_string_no_avisa_el_tipo() {
+    let parsed = parse_settings(br#"{"outputs":{"p":{"blending":{"opacity":"50"}}}}"#).unwrap();
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let opacity = parsed.value.outputs.typed().unwrap()["p"]
+        .as_valid()
+        .unwrap()
+        .blending
+        .typed()
+        .unwrap()
+        .opacity
+        .as_ref()
+        .unwrap();
+    assert_eq!(opacity.as_str(), Some("50"));
+    let text = String::from_utf8(write_settings(&parsed.value).unwrap()).unwrap();
+    assert!(text.contains("\"opacity\":\"50\""), "{text}");
+}
+
 /// M19: una tupla `[id, show]` abre y se reescribe igual, y avisa que no
 /// es una biblia. No es un `ParseError`.
 #[test]
