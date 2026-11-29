@@ -64,7 +64,7 @@ fn self_test(options: &Options) -> Result<(), String> {
     let decode_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let distinct = frames
         .first()
-        .is_some_and(|frame| frame.bytes_match() && more_than_one_color(&frame.bgra));
+        .is_some_and(|frame| frame.bytes_match() && frame.with_bytes(more_than_one_color));
     let mut notas = vec![
         "self-test: no abre ventana y no mide la subida al atlas.".to_string(),
         format!("decode de {} frames en {decode_ms} ms.", frames.len()),
@@ -115,6 +115,7 @@ fn self_test(options: &Options) -> Result<(), String> {
         ruta: "sin ventana".to_string(),
         error_decoder: None,
         notas,
+        ram_por_segundo: Vec::new(),
         resumen: String::new(),
     };
     report.write_resumen();

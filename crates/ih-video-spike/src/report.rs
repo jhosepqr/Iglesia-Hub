@@ -52,7 +52,16 @@ pub struct SpikeReport {
     pub ruta: String,
     pub error_decoder: Option<String>,
     pub notas: Vec<String>,
+    /// RSS desde el primer frame presentado, una muestra por segundo, más el cierre.
+    pub ram_por_segundo: Vec<RamSample>,
     pub resumen: String,
+}
+
+/// Un punto de la curva de RSS. `t_s` es segundos desde el primer frame presentado.
+#[derive(Debug, Clone, Serialize)]
+pub struct RamSample {
+    pub t_s: f64,
+    pub bytes: u64,
 }
 
 impl SpikeReport {

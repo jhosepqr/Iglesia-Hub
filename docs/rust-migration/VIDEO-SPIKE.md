@@ -10,7 +10,7 @@ El hueco que cierra está en la propuesta de Frontend ([PR #9](https://github.co
 
 El buzón es un solo lugar. El hilo del decoder publica y sigue. La ventana toma el más nuevo sin lock que se espere y sin `.await`. Si el frame anterior nadie lo tomó, cuenta como descarte. El trait está en `crates/ih-video-spike/src/mailbox.rs` (`FrameMailbox`). Cuando exista el slot de Backend (`EngineHandle` / `Command` / `Event`), se reemplaza ese módulo. La implementación de hoy es `ArcSwapOption` más un `AtomicU8` por frame (`FRESH`, `TAKEN`, `DROPPED`). Después de que los hilos paran, `publicados == descartados + tomados + frescos`.
 
-`VideoFrame` lleva `generation`, `pts_us`, `width`, `height` y `bgra: Arc<[u8]>`. GPUI guarda BGRA. El `pts_us` es el índice del frame por el período pedido, no un reloj de presentación.
+`VideoFrame` lleva `generation`, `pts_us`, `width`, `height` y los bytes BGRA en un `Vec` detrás de `Arc<Mutex<_>>`. GPUI guarda BGRA. El `pts_us` es el índice del frame por el período pedido, no un reloj de presentación. `latest` hace hasta tres CAS. Si los tres salen `DROPPED`, devuelve `None`: no entrega un frame sin reclamarlo, porque ese frame se pintaría y el productor lo contaría después como descarte.
 
 ### Decoder
 
@@ -18,7 +18,9 @@ El buzón es un solo lugar. El hilo del decoder publica y sigue. La ventana toma
 
 No usé Media Foundation: el crate tiene que compilar también en el job de Linux. No usé FFmpeg. El detalle de licencia y de patentes está en [Licencias](#licencias).
 
-El clip no está en el repo. Lo genera el mismo encoder al arrancar: barras de color y un cuadrado blanco que se mueve. Default 1920×1080, 30 fps, 30 frames distintos, y el decoder los recorre en bucle a 30 fps (duerme el resto del cuadro, de a 5 ms, y mira `stop`). Ancho y alto quedan múltiplos de 8, que es lo que pide el SIMD. El encoder pide 4 Mbps, `Complexity::Low`, `ScreenContentRealTime`, un intra al principio del clip y `skip_frames(false)`. OpenH264 avisa que, con el skip apagado, no controla el bitrate. El tamaño medido está más abajo: no salió un stream de 4 Mbps.
+El clip no está en el repo. Lo genera el mismo encoder al arrancar: barras de color y un cuadrado blanco que se mueve. Default 1920×1080, 30 fps, 30 frames distintos, y el decoder los recorre en bucle a 30 fps (duerme el resto del cuadro, de a 5 ms, y mira `stop`). Si el decode se atrasa más de un slot, el reloj del productor pasa a `ahora` en vez de quedar en el pasado y publicar en ráfaga. Ancho y alto quedan múltiplos de 8, que es lo que pide el SIMD. El encoder pide 4 Mbps, `Complexity::Low`, `ScreenContentRealTime`, un intra al principio del clip y `skip_frames(false)`. OpenH264 avisa que, con el skip apagado, no controla el bitrate. El tamaño medido está más abajo: no salió un stream de 4 Mbps.
+
+OpenH264 en este spike solo toma H.264 Annex-B crudo, el que el propio encoder acaba de escribir. No hay demux de MP4 ni de MOV, ni HEVC, ni VP9. Los mp4 de la iglesia y un 4K no están medidos. El BGRA de un 1080p son 1920×1080×4 bytes igual con residual de cámara o sin él; lo que cambia, y no se midió, es el tiempo de decode.
 
 ### Render en este pin
 
@@ -35,13 +37,13 @@ Leído en el checkout del rev, no de memoria:
 
 `paint_image` solo vale en la fase de paint. El spike lo llama desde un `canvas`. Cada `RenderImage::new` saca un `ImageId` nuevo, así que el frame nuevo no pega en la caché y vuelve a subir. El frame anterior se libera con `drop_image` en el cuadro siguiente, después del present de ese cuadro y antes de subir el nuevo. Si el atlas responde `failed to allocate` (el texto del pin, `directx_atlas.rs:87`), el siguiente frame va a la mitad y después a un cuarto. El JSON dice `factor_de_subida` y el tamaño que sí entró.
 
-El timer de upload envuelve `paint_image`. Incluye el allocate del atlas y el `UpdateSubresource`. No es una query de timestamp de la GPU: el driver copia los bytes antes de devolver, y el GPU puede seguir después. `prepare_*` es otra cosa: armar el `ImageBuffer` y el `RenderImage` en CPU, antes del paint.
+El timer de upload envuelve `paint_image`. Incluye el allocate del atlas y el `UpdateSubresource`. No es una query de timestamp de la GPU: el driver copia los bytes antes de devolver, y el GPU puede seguir después. `prepare_*` es armar el `ImageBuffer` y el `RenderImage` en CPU, antes del paint. En las corridas de 10 s ese armado copiaba los 8 MiB con `to_vec`. Ahora la ventana se lleva el `Vec` (`take_bytes`) y `ImageBuffer::from_raw` lo recibe por move.
 
 `draw_surfaces` no se llama desde este spike. No hay un camino de textura externa que probar en Windows con este pin.
 
 ## Métricas
 
-El JSON sale en `target/ih-video-spike.json` (o `IH_VIDEO_REPORT`). El reloj de los 10 s arranca en el primer frame presentado, no en el arranque del proceso: el encode queda afuera. `ram_inicio_bytes` es el RSS antes de codificar. `ram_primer_frame_bytes` es el del primer present. `ram_fin_bytes` es el de cuando se escribe el JSON. La señal de fuga del atlas es fin menos primer frame. Fin menos inicio incluye el clip y no dice nada del atlas.
+El JSON sale en `target/ih-video-spike.json` (o `IH_VIDEO_REPORT`). El reloj arranca en el primer frame presentado, no en el arranque del proceso: el encode queda afuera. El default local es 10 s. El job de Windows pide 60 s (`IH_VIDEO_SECONDS` en `IhVideoShot.cs`), para poder ver si la RAM se aplana o sigue. `ram_inicio_bytes` es el RSS antes de codificar. `ram_primer_frame_bytes` es el del primer present. `ram_fin_bytes` es el de cuando se escribe el JSON. `ram_por_segundo` es el RSS desde ese primer present, una muestra por segundo, más el punto del cierre. Cada punto trae `t_s` (segundos desde el primer present) y `bytes`. Fin menos primer frame, solo, no separa una meseta de una recta: hace falta la serie. Fin menos inicio incluye el clip y no dice nada del atlas.
 
 `descartados` son frames pisados sin que el consumidor ganara el `FRESH → TAKEN`. `presentados` son subidas nuevas que `paint_image` aceptó. `tomados` puede ser mayor que `presentados` si la subida falla. Los percentiles son rango más cercano sobre una copia ordenada. Sin muestras, el campo queda `null`. No se inventa un cero.
 
@@ -71,7 +73,7 @@ El bitstream de 11681 bytes para 30 frames de 1080p no es un stream de cámara. 
 
 ## Medido en Windows
 
-Dos corridas de `windows-latest` sobre el mismo commit `bc354442`, binario `--release`, unos 10 s de presentación. El runner no tiene GPU dedicada: GPUI toma el primer adaptador D3D11 y, sin GPU, ese device es el raster de software (WARP). No se elige WARP a mano. La ventana se llama `Iglesia Hub video`, abre en 0,0, y la captura lee el escritorio real y recorta el rectángulo visible (la técnica del PR #8). Las dos capturas salieron `success`, no `continue-on-error` disfrazado: el paso del script terminó en 0.
+Dos corridas de `windows-latest` sobre el mismo commit `bc354442`, binario `--release`, unos 10 s de presentación. El runner no tiene GPU dedicada: GPUI toma el primer adaptador D3D11 y, sin GPU, ese device es el raster de software (WARP). No se elige WARP a mano, y no es la Iris Xe de UI.md §8. La ventana se llama `Iglesia Hub video`, abre en 0,0, y la captura lee el escritorio real y recorta el rectángulo visible (la técnica del PR #8). Las dos capturas salieron `success`, no `continue-on-error` disfrazado: el paso del script terminó en 0.
 
 | | push [`46218311584`](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46218311584) | pull_request [`46218324800`](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46218324800) |
 | --- | --- | --- |
@@ -99,9 +101,9 @@ La cuenta `publicados − descartados − tomados` da 1 en las dos corridas: un 
 
 El PNG del push es `CopyFromScreen` de 1009×713. Se ven las seis barras, el cuadrado blanco sobre la roja y la barra de estado `gen 303 · presentados 296 · descartados 7 · 1920x1080 · pin 69e2130`. El 296 no contradice el 295 del JSON: el JSON se escribe al cumplir los 10 s y la ventana sigue un frame más, en el hold, antes de la captura. El paso del pull_request también pasó el mismo filtro (no es un color plano y `presentados` ≥ 1). No abrí ese PNG píxel por píxel.
 
-595 µs y 1278 µs de p95 son el `paint_image` de un 1920×1080 entero, atlas incluido. 1278 / 33333 ≈ 0,038: menos del 4 % de un cuadro de 33,3 ms. Es una cuenta sobre el p95 medido, no un timer aparte. `prepare` (copiar el buffer en CPU) es más caro que la subida y, en la corrida peor, el p95 queda en 4951 µs. Sigue lejos de 33 ms.
+595 µs y 1278 µs de p95 son el `paint_image` de un 1920×1080 entero, atlas incluido. 1278 / 33333 ≈ 0,038: menos del 4 % de un cuadro de 33,3 ms. Es una cuenta sobre el p95 medido, no un timer aparte. `prepare` en estas corridas incluye la copia de 8 MiB (`to_vec`). En la peor, el p95 queda en 4951 µs. Sigue lejos de 33 ms. Esa copia ya no está: el `Vec` entra al `ImageBuffer` por move, y el `prepare_*` de la corrida de 60 s no mide lo mismo.
 
-La RAM que importa es fin menos primer frame, no fin menos inicio. 23,9 MiB y 64,0 MiB (25092096 / 1048576 = 23,94 y 67121152 / 1048576 = 64,01). Una página de atlas por frame presentado serían 294 × 1920 × 1080 × 4 = 2438553600 bytes en la primera corrida, unos 2,3 GiB. Lo medido no es eso, y `drop_image` no registró errores. La causa de esos 23,9 MiB y 64,0 MiB no está identificada: supuesto, no medición.
+La RAM de estas dos corridas es fin menos primer frame, no fin menos inicio. 23,9 MiB y 64,0 MiB (25092096 / 1048576 = 23,94 y 67121152 / 1048576 = 64,01). Una página de atlas por frame presentado serían 294 × 1920 × 1080 × 4 = 2438553600 bytes en la primera corrida, unos 2,3 GiB. Lo medido no es eso, y `drop_image` no registró errores. 64,0 MiB en 10 s son unos 8 frames BGRA de 1080p (8 × 1920 × 1080 × 4 = 66355200). Con un solo delta no se distingue una meseta (páginas del atlas que quedan reservadas) de una recta. Eso lo dice `ram_por_segundo` de la corrida de 60 s, más abajo, cuando el artifact exista. Hasta esa serie, la causa de los 23,9 MiB y 64,0 MiB no está identificada.
 
 ## Licencias
 
@@ -111,17 +113,13 @@ El decoder de este spike es `openh264` `=0.9.10` compilado desde fuente. La lice
 
 Este build es el feature `source`, no `libloading`. `from_source()` linkea el C que el crate trae y que `cc` compila en el build. No hay una descarga del DLL de Cisco ni en el compile ni en el arranque. La feature `libloading` está apagada: es la que carga un binario ya armado, y el propio crate dice que el uso con cobertura de Cisco es bajar ese binario en la instalación (`openh264-sys2` `src/lib.rs`, el comentario de `from_blob_path`, que cita el FAQ de <https://www.openh264.org/faq.html>).
 
-Nota de patentes, para la Etapa 3. La promesa de Cisco de cubrir el pool AVC/H.264 de MPEG LA alcanza solo a su binario oficial. El FAQ, copiado en ese mismo comentario del crate (fecha que pone el crate: 2024-01-06), responde que no: si el producto distribuye un build propio del fuente, Cisco no paga esas regalías, y el binario oficial hay que bajarlo en la máquina del usuario al instalar. Cisco tampoco garantiza otros reclamos de patentes fuera de ese pool. Un build nuestro, que es lo que corre este spike, queda afuera de esa cobertura. Es un riesgo de la Etapa 3 si el decoder de producto sigue siendo este H.264 compilado acá.
+Nota de patentes, para la Etapa 3. La promesa de Cisco de cubrir el pool AVC/H.264 de MPEG LA alcanza solo a su binario oficial. El FAQ, copiado en ese mismo comentario del crate (fecha que pone el crate: 2024-01-06), responde que no: si el producto distribuye un build propio del fuente, Cisco no paga esas regalías, y el binario oficial hay que bajarlo en la máquina del usuario al instalar. Cisco tampoco garantiza otros reclamos de patentes fuera de ese pool. Un build nuestro, que es lo que corre este spike, queda afuera de esa cobertura. Para el spike alcanza. Para un camino de producto, no se distribuye este H.264 compilado acá.
 
-Alternativas, sin elegir todavía:
-
-- Bajar el binario oficial de Cisco en runtime (el camino `libloading` del mismo crate) y no linkear un build propio.
-- En Windows, decodificar con Media Foundation, que ya está en el sistema.
-- Salir de H.264: AV1 con `dav1d` o VP9 con `libvpx`.
+El camino de producto es uno de estos dos: los decoders del sistema (Media Foundation en Windows, VA-API en Linux), o `openh264` con `libloading` cargando el binario oficial de Cisco bajado en la instalación. Salir de H.264 (AV1 con `dav1d`, o VP9 con `libvpx`) evita el pool AVC. Ninguna de las tres está elegida.
 
 ## Tests
 
-`cargo test --workspace --locked`: 13 tests del spike y el de `ih-model`. El buzón cubre último-gana, tomar no cuenta como descarte, pisar sin tomar descarta solo ese, leer dos veces no suma otro tomado, `latest` vacío no bloquea (20 000 lecturas), `latest` no espera a un productor que publica sin parar, y dos productores con un consumidor cierran la cuenta. El clip de 64×48 × 3 frames se decodifica, cambia entre el primero y el tercero, y la barra roja queda con R > B en BGRA.
+`cargo test --workspace --locked`: 14 tests del spike y el de `ih-model`. El buzón cubre último-gana, tomar no cuenta como descarte, pisar sin tomar descarta solo ese, leer dos veces no suma otro tomado, `latest` vacío no bloquea (20 000 lecturas), `latest` no espera a un productor que publica sin parar, y dos productores con un consumidor cierran la cuenta. El clip de 64×48 × 3 frames se decodifica, cambia entre el primero y el tercero, y la barra roja queda con R > B en BGRA. El reloj del productor, si arranca 200 ms atrás, se reacomoda sin dormir ese atraso.
 
 `cargo clippy --workspace --all-targets --locked -- -D warnings` y `cargo deny --locked check` (0.22.2) pasaron en esta máquina. `target-lexicon` 0.12.16 trae `Apache-2.0 WITH LLVM-exception` por `image` → `ravif` → `rav1e`. La excepción es de ese crate, igual que la de `ar_archive_writer`. No se abrió la licencia en la lista global.
 
@@ -129,6 +127,6 @@ Alternativas, sin elegir todavía:
 
 En las dos corridas de `windows-latest` (release, WARP, 1080p) `paint_image` subió el frame entero: p95 595 µs y 1278 µs, 29,4 y 28,3 fps, 7 y 18 descartados de 303. Eso no se come el cuadro de 33 ms.
 
-Entre el primer frame y el final la RAM subió 23,9 MiB y 64,0 MiB. No es una página de atlas por frame, `drop_image` no falló, y la causa de ese resto no está identificada.
+Entre el primer frame y el final, en 10 s y en WARP, la RAM subió 23,9 MiB y 64,0 MiB. No es una página de atlas por frame y `drop_image` no falló. Esos 10 s no alcanzan para decir si se aplana o si es una recta: la serie de 60 s (`ram_por_segundo`) es la que lo dice, y esta nota la completa cuando el artifact de esa corrida está.
 
 Para una previa a 30 fps el atlas de una imagen alcanza en este pin. Para el proyector no, porque sigue en el hilo de la consola: el parche es `draw_surfaces` en el fork (textura BGRA externa, DXGI compartida o un swapchain), no reabrir la opción B. El H.264 compilado acá, además, queda afuera de la cobertura de patentes de Cisco (sección Licencias).

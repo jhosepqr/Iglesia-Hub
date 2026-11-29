@@ -5,6 +5,7 @@
 //! `draw_surfaces` no entra en este camino: en este pin, en Windows,
 //! no dibuja nada.
 
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,7 +22,7 @@ use crate::frame::VideoFrame;
 use crate::mailbox::{ArcSwapMailbox, FrameMailbox};
 use crate::options::Options;
 use crate::ram::rss_bytes;
-use crate::report::{DRAW_SURFACES_NOTE, GPUI_REV, SpikeReport, write_json};
+use crate::report::{DRAW_SURFACES_NOTE, GPUI_REV, RamSample, SpikeReport, write_json};
 
 const CANVAS: u32 = 0x12141a;
 const PANEL: u32 = 0x1c1f27;
@@ -63,6 +64,8 @@ pub struct Player {
     options: Options,
     ram_start: Option<u64>,
     ram_first: Option<u64>,
+    ram_por_segundo: Vec<RamSample>,
+    next_ram_at: Option<Instant>,
     opened: Instant,
     measure_start: Option<Instant>,
     report_at: Option<Instant>,
@@ -127,6 +130,8 @@ pub fn run(options: Options) -> Result<(), String> {
             options: window,
             ram_start,
             ram_first: None,
+            ram_por_segundo: Vec::new(),
+            next_ram_at: None,
             opened: Instant::now(),
             measure_start: None,
             report_at: None,
@@ -167,10 +172,18 @@ pub fn run(options: Options) -> Result<(), String> {
 
 fn install_panic_hook() {
     let path = std::env::temp_dir().join("ih-video-spike-panic.log");
-    let _ = std::fs::remove_file(&path);
+    let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = std::fs::write(&path, format!("{info}"));
+        let line = format!("{info}\n");
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            let _ = file.write_all(line.as_bytes());
+        }
         eprintln!("ih-video-spike: {info}");
+        previous(info);
     }));
 }
 
@@ -219,10 +232,34 @@ impl Player {
         self.uploaded_width = note.width;
         self.uploaded_height = note.height;
         if self.measure_start.is_none() {
-            self.measure_start = Some(Instant::now());
+            let now = Instant::now();
+            self.measure_start = Some(now);
             self.ram_first = rss_bytes();
+            self.push_ram_sample(0.0);
+            self.next_ram_at = Some(now + Duration::from_secs(1));
         }
         self.presented += 1;
+    }
+
+    fn sample_ram(&mut self) {
+        let Some(start) = self.measure_start else {
+            return;
+        };
+        let Some(next) = self.next_ram_at else {
+            return;
+        };
+        if Instant::now() < next {
+            return;
+        }
+        self.push_ram_sample(start.elapsed().as_secs_f64());
+        self.next_ram_at = Some(Instant::now() + Duration::from_secs(1));
+    }
+
+    fn push_ram_sample(&mut self, t_s: f64) {
+        let Some(bytes) = rss_bytes() else {
+            return;
+        };
+        self.ram_por_segundo.push(RamSample { t_s, bytes });
     }
 
     fn poll_clock(&mut self, cx: &mut Context<Self>) {
@@ -236,6 +273,7 @@ impl Player {
             self.write_report();
             return;
         }
+        self.sample_ram();
         if self.measure_start.is_none() && self.opened.elapsed() >= STARTUP_LIMIT {
             self.notas.push(
                 "no se presentó ningún frame antes del tope de arranque (300 s).".to_string(),
@@ -270,7 +308,7 @@ impl Player {
 
         let (width, height, pixels) = scaled(&latest, self.upload_factor);
         let started = Instant::now();
-        match render_image(&pixels, width, height) {
+        match render_image(pixels, width, height) {
             Ok(image) => {
                 self.prepare_us.push(as_micros(started.elapsed()));
                 Some(PaintJob {
@@ -307,6 +345,10 @@ impl Player {
             .measure_start
             .map(|start| start.elapsed().as_secs_f64())
             .unwrap_or(0.0);
+        let last_t = self.ram_por_segundo.last().map(|sample| sample.t_s);
+        if self.measure_start.is_some() && last_t.is_none_or(|t_s| measured - t_s > 0.2) {
+            self.push_ram_sample(measured);
+        }
         let fps = (measured > 0.0).then_some(self.presented as f64 / measured);
         let account = self.mailbox.accounting();
         let mut notas = self.notas.clone();
@@ -361,6 +403,7 @@ impl Player {
                 .to_string(),
             error_decoder: self.stats.error_message(),
             notas,
+            ram_por_segundo: self.ram_por_segundo.clone(),
             resumen: String::new(),
         };
         report.fill_percentiles(&mut self.upload_us, &mut self.prepare_us);
@@ -503,30 +546,32 @@ fn letterbox(bounds: Bounds<Pixels>, width: u32, height: u32) -> Bounds<Pixels> 
     }
 }
 
-fn scaled(frame: &VideoFrame, factor: u32) -> (u32, u32, Arc<[u8]>) {
+fn scaled(frame: &VideoFrame, factor: u32) -> (u32, u32, Vec<u8>) {
     let factor = factor.max(1);
-    if factor == 1 || frame.bgra.is_empty() {
-        return (frame.width, frame.height, Arc::clone(&frame.bgra));
+    if factor == 1 {
+        return (frame.width, frame.height, frame.take_bytes());
     }
     let width = frame.width / factor;
     let height = frame.height / factor;
     if width == 0 || height == 0 {
-        return (frame.width, frame.height, Arc::clone(&frame.bgra));
+        return (frame.width, frame.height, frame.take_bytes());
     }
-    let mut out = Vec::with_capacity(width as usize * height as usize * 4);
-    for y in 0..height {
-        for x in 0..width {
-            let src = ((y * factor * frame.width + x * factor) * 4) as usize;
-            let end = src + 4;
-            if end <= frame.bgra.len() {
-                out.extend_from_slice(&frame.bgra[src..end]);
+    frame.with_bytes(|bgra| {
+        let mut out = Vec::with_capacity(width as usize * height as usize * 4);
+        for y in 0..height {
+            for x in 0..width {
+                let src = ((y * factor * frame.width + x * factor) * 4) as usize;
+                let end = src + 4;
+                if end <= bgra.len() {
+                    out.extend_from_slice(&bgra[src..end]);
+                }
             }
         }
-    }
-    (width, height, Arc::from(out.into_boxed_slice()))
+        (width, height, out)
+    })
 }
 
-fn render_image(bgra: &[u8], width: u32, height: u32) -> Result<Arc<RenderImage>, String> {
+fn render_image(bgra: Vec<u8>, width: u32, height: u32) -> Result<Arc<RenderImage>, String> {
     let expected = width as usize * height as usize * 4;
     if bgra.len() != expected {
         return Err(format!(
@@ -534,7 +579,7 @@ fn render_image(bgra: &[u8], width: u32, height: u32) -> Result<Arc<RenderImage>
             bgra.len()
         ));
     }
-    let buffer = ImageBuffer::<Rgba<u8>, Vec<u8>>::from_raw(width, height, bgra.to_vec())
+    let buffer = ImageBuffer::<Rgba<u8>, Vec<u8>>::from_raw(width, height, bgra)
         .ok_or_else(|| "ImageBuffer rechazó el frame".to_string())?;
     let frame = Frame::new(buffer);
     let mut frames = SmallVec::<[Frame; 1]>::new();

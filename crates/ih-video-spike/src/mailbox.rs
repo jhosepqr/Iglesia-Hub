@@ -79,9 +79,11 @@ impl ArcSwapMailbox {
     }
 
     fn claim_latest(&self) -> Option<Arc<VideoFrame>> {
-        // Dos intentos, sin espera. Si el productor nos ganó el frame que
-        // acabamos de leer, el segundo intento ve el que quedó en el lugar.
-        for _ in 0..2 {
+        // Tres CAS, sin espera. Si el productor nos ganó el frame que
+        // acabamos de leer, el intento siguiente ve el que quedó en el lugar.
+        // Si los tres salen DROPPED, no devolvemos un frame sin reclamarlo:
+        // se mostraría y el productor lo contaría después como descarte.
+        for _ in 0..3 {
             let stored = self.slot.load_full()?;
             match stored
                 .claim
@@ -93,12 +95,10 @@ impl ArcSwapMailbox {
                 }
                 Err(TAKEN) => return Some(Arc::clone(&stored.frame)),
                 Err(DROPPED) => continue,
-                Err(_) => return Some(Arc::clone(&stored.frame)),
+                Err(_) => return None,
             }
         }
-        self.slot
-            .load_full()
-            .map(|stored| Arc::clone(&stored.frame))
+        None
     }
 }
 
@@ -150,13 +150,7 @@ mod tests {
     use crate::frame::VideoFrame;
 
     fn frame(generation: u64) -> VideoFrame {
-        VideoFrame {
-            generation,
-            pts_us: generation * 33_333,
-            width: 2,
-            height: 2,
-            bgra: Arc::from([]),
-        }
+        VideoFrame::new(generation, generation * 33_333, 2, 2, Vec::new())
     }
 
     #[test]
