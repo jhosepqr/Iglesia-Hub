@@ -121,6 +121,49 @@ jobs:
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      - name: Bibliotecas para GPUI
+        if: ${{ runner.os == 'Linux' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true') }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            g++ \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libvulkan-dev \
+            libfontconfig1-dev \
+            libasound2-dev \
+            libx11-xcb-dev \
+            libxcb-xkb-dev \
+            libssl-dev \
+            libzstd-dev
+
+      - name: Pins de libc y mio
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          check() {
+            name="$1"
+            want="$2"
+            found=$(awk -v pkg="$name" '
+              $0 == "[[package]]" { inpkg = 1; pname = ""; ver = ""; next }
+              inpkg && $1 == "name" { gsub(/"/, "", $3); pname = $3 }
+              inpkg && $1 == "version" && pname == pkg && ver == "" {
+                gsub(/"/, "", $3); ver = $3; print ver; inpkg = 0
+              }
+            ' Cargo.lock | sort -u)
+            if [ "$found" != "$want" ]; then
+              echo "Cargo.lock tiene que traer ${name} ${want}." >&2
+              echo "Encontrado:" >&2
+              printf '%s\n' "$found" >&2
+              exit 1
+            fi
+          }
+          check libc 0.2.189
+          check mio 1.2.4
+
       - name: fmt
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
         run: cargo fmt --all -- --check
