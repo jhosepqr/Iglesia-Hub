@@ -758,12 +758,15 @@ fn qa_fixture_real_no_cambia_el_arbol() {
 
     let shows: Vec<_> = data.list_shows().iter().collect();
     let bibles: Vec<_> = data.list_bibles().iter().collect();
-    assert_eq!(
-        shows.len(),
-        8,
-        "{:?}",
-        shows.iter().map(|s| &s.file_name).collect::<Vec<_>>()
+    let names: Vec<&str> = shows.iter().map(|show| show.file_name.as_str()).collect();
+    // Git en un volumen sin distinción de mayúsculas deja un solo archivo
+    // de la pareja A.show / a.show. En Linux están los dos.
+    let ambos = names.contains(&"A.show") && names.contains(&"a.show");
+    assert!(
+        names.contains(&"A.show") || names.contains(&"a.show"),
+        "{names:?}"
     );
+    assert_eq!(shows.len(), if ambos { 8 } else { 7 }, "{names:?}");
     assert_eq!(bibles.len(), 2);
     assert!(
         shows
@@ -786,19 +789,21 @@ fn qa_fixture_real_no_cambia_el_arbol() {
     assert_eq!(welcome.id.as_ref().map(ShowId::as_str), Some("default"));
     assert_eq!(welcome.name.as_deref(), Some("Welcome"));
 
-    let mayus = shows
-        .iter()
-        .find(|show| show.file_name == "A.show")
-        .expect("A");
-    let minus = shows
-        .iter()
-        .find(|show| show.file_name == "a.show")
-        .expect("a");
-    assert!(mayus.id.is_some() && minus.id.is_some());
-    assert_ne!(
-        mayus.id.as_ref().map(ShowId::as_str),
-        minus.id.as_ref().map(ShowId::as_str)
-    );
+    if ambos {
+        let mayus = shows
+            .iter()
+            .find(|show| show.file_name == "A.show")
+            .expect("A");
+        let minus = shows
+            .iter()
+            .find(|show| show.file_name == "a.show")
+            .expect("a");
+        assert!(mayus.id.is_some() && minus.id.is_some());
+        assert_ne!(
+            mayus.id.as_ref().map(ShowId::as_str),
+            minus.id.as_ref().map(ShowId::as_str)
+        );
+    }
 
     let biblia_mayus = bibles
         .iter()
