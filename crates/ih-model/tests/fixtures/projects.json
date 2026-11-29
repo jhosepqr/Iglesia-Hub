@@ -1,0 +1,40 @@
+{
+  "projects": {
+    "domingo": {
+      "name": "Domingo",
+      "created": 1700000000000,
+      "modified": null,
+      "parent": "folder-2026",
+      "deleted": false,
+      "archived": false,
+      "shows": [
+        {
+          "id": "show-bienvenida",
+          "type": "show",
+          "layout": "layout-1",
+          "name": "Bienvenida"
+        },
+        {
+          "id": "\\\\servidor\\media\\a.mp4",
+          "type": "video",
+          "name": "a.mp4"
+        },
+        {
+          "id": "C:\\Iglesia\\niños\\loop.mp4",
+          "type": "video",
+          "name": "loop.mp4"
+        }
+      ],
+      "futureField": "queda"
+    }
+  },
+  "folders": {
+    "folder-2026": {
+      "name": "2026",
+      "parent": "",
+      "type": "folder"
+    }
+  },
+  "projectTemplates": {},
+  "big": 9007199254740993
+}

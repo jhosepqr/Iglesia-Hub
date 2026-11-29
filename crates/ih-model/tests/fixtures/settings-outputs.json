@@ -1,0 +1,27 @@
+{
+  "outputs": {
+    "principal": {
+      "enabled": true,
+      "active": true,
+      "name": "Principal",
+      "color": "#F0008C",
+      "bounds": { "x": -1920, "y": 0, "width": 1920, "height": 1080 },
+      "screen": null,
+      "style": "default",
+      "show": {},
+      "blending": { "opacity": 0.1 }
+    },
+    "escenario": {
+      "enabled": false,
+      "active": false,
+      "name": "Escenario",
+      "color": "#333333",
+      "bounds": { "x": 1920, "y": 0, "width": 1280, "height": 720 },
+      "boundsLocked": true,
+      "screen": "monitor-2"
+    }
+  },
+  "ports": { "remote": 5510, "stage": 5511 },
+  "language": null,
+  "futureField": 9007199254740993
+}

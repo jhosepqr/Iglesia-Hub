@@ -1,0 +1,23 @@
+{
+  "aviso": {
+    "name": "Aviso de ensayo",
+    "color": "#2255aa",
+    "category": "notice",
+    "locked": false,
+    "displayDuration": 8,
+    "items": [
+      {
+        "style": "top:40px;left:40px;width:800px;height:120px;",
+        "align": "center",
+        "lines": [
+          {
+            "align": "center",
+            "text": [{ "value": "Ensayo general a las diez", "style": "" }]
+          }
+        ],
+        "src": "C:\\Iglesia\\niños\\fondo.png"
+      }
+    ],
+    "futureField": 1
+  }
+}

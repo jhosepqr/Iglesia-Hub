@@ -1,0 +1,31 @@
+{
+  "categories": {
+    "ensayo": { "name": "Ensayo", "icon": "song", "default": true }
+  },
+  "scriptures": {
+    "prueba": {
+      "name": "Texto de prueba",
+      "api": false,
+      "id": "biblia-prueba",
+      "copyright": "Escrito para el test. Sin copyright de terceros."
+    }
+  },
+  "scriptureSettings": {
+    "template": "scripture",
+    "versesPerSlide": 3,
+    "verseNumbers": true,
+    "showVersion": false,
+    "showVerse": true,
+    "referenceDivider": ":",
+    "futureField": "queda"
+  },
+  "groups": {
+    "verso": { "name": "verso", "default": true, "color": "#5825f5", "shortcut": "V" }
+  },
+  "timers": {
+    "default": { "name": "05:00", "type": "counter", "start": 300, "end": 0 }
+  },
+  "variables": {
+    "contador": { "name": "Contador", "type": "number", "number": 0 }
+  }
+}
