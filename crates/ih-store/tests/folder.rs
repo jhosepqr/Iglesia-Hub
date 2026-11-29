@@ -435,6 +435,41 @@ fn un_archivo_en_lugar_de_carpeta_no_tira_la_raiz() {
     }
 }
 
+/// `chmod 000` en la raíz: `stat` cierra y `read_dir` no. `readFolder`
+/// (`files.ts:60-68`) devuelve `[]`, así que `open_root` es `Ok`. El
+/// diagnóstico de la raíz queda en `diagnostics()`. Si el proceso es root,
+/// o el sistema ignora el modo, se sale sin afirmar.
+#[cfg(unix)]
+#[test]
+fn una_raiz_sin_permisos_abre_y_deja_el_diagnostico() {
+    use std::os::unix::fs::PermissionsExt;
+    if corre_como_root() {
+        return;
+    }
+    let (_dir, root) = raiz("cerrada");
+    escribe(
+        &root.join(SHOWS_FOLDER).join("canto.show"),
+        br#"["s1",{"name":"Canto"}]"#,
+    );
+    let _restaurar = Restaurar(root.clone());
+    let mut perms = fs::metadata(root.as_std_path())
+        .expect("meta")
+        .permissions();
+    perms.set_mode(0o000);
+    fs::set_permissions(root.as_std_path(), perms).expect("chmod");
+    if fs::read_dir(root.as_std_path()).is_ok() {
+        return;
+    }
+    let data = open_root(&root).expect("chmod 000 no es Err");
+    assert!(data.list_shows().is_empty());
+    let nota = data
+        .diagnostics()
+        .iter()
+        .find(|nota| nota.path == data.path())
+        .expect("falta el diagnóstico de la raíz");
+    assert_eq!(nota.failure.kind, ErrorKind::PermissionDenied);
+}
+
 /// `readFolder` devuelve `[]` si no hay permiso. El test no corre como
 /// `#[ignore]`: si el proceso es root, o el sistema ignora el modo, se sale
 /// sin afirmar, porque `000` no llega a negar la lectura.

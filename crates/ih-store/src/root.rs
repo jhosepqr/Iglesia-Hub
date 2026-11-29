@@ -137,9 +137,19 @@ impl DataRoot {
 
     /// Biblias, incluidas las que no se pudieron indexar. Ordenadas por path.
     ///
-    /// El `name` es el último de la raíz que aparece antes de `books`.
-    /// `readBiblesFolder` (`responsesMain.ts:343`) ni parsea el archivo; un
-    /// `name` que venga después de `books` lo resuelve [`Self::load_bible`].
+    /// Decisión aprobada. El listado usa el último `name` string de la raíz
+    /// que aparece antes de `books`, y no lee el valor de `books`. FreeShow
+    /// tampoco parsea la biblia para listarla: `readBiblesFolder`
+    /// (`src/electron/IPC/responsesMain.ts:338-345`, `main`) devuelve
+    /// `{ path, name }` y el nombre es `name.replace(/\.fsb$/i, "")` en la
+    /// línea 343. Si no hay un `name` antes de `books`, este registro usa
+    /// el tallo del archivo. Un `name` que venga después de `books` no
+    /// entra acá.
+    ///
+    /// [`Self::load_bible`] parsea el archivo entero y se queda con el
+    /// último `name`, como `JSON.parse`. Es `loadScripture`
+    /// (`responsesMain.ts:311-319`) → `loadFile` (`files.ts:447-459`) →
+    /// `parseJSON` (`files.ts:1373-1390`, `JSON.parse` en `files.ts:1377`).
     #[must_use]
     pub fn list_bibles(&self) -> &[BibleRecord] {
         &self.bibles
@@ -307,14 +317,25 @@ impl DataRoot {
         &self.non_utf8
     }
 
-    /// Secciones que no se pudieron listar. El resto de la raíz igual cargó.
-    /// `open_root` solo falla si no se puede leer la raíz misma.
+    /// Carpetas que no se pudieron listar. El resto de la raíz igual cargó.
+    ///
+    /// Incluye la raíz misma cuando esa carpeta no se puede listar
+    /// (`chmod 000`). `open_root` igual devuelve `Ok`: `readFolder`
+    /// (`files.ts:60-68`) devuelve `[]`. Ese diagnóstico es este slice,
+    /// con el path de la raíz.
     ///
     /// `failure.kind` distingue «no está» de «no se pudo leer».
     /// [`std::io::ErrorKind::NotFound`] es que `Shows/`, `Bibles/` o
     /// `Config/` no existe: en una carpeta nueva es lo esperable y la
     /// sección queda vacía. Otro kind es un error de lectura. La UI los
     /// distingue por `failure.kind`.
+    ///
+    /// `open_root` devuelve `Err` solo si la raíz no existe
+    /// ([`StoreError::NotFound`]), no es una carpeta
+    /// ([`StoreError::NotADirectory`]), `metadata` falla por otro motivo
+    /// o no se puede resolver el path ([`StoreError::Io`]), o el path
+    /// absoluto no es UTF-8 ([`StoreError::PathNotUtf8`]). No poder
+    /// listarla no es `Err`.
     #[must_use]
     pub fn diagnostics(&self) -> &[FolderDiagnostic] {
         &self.folders
@@ -424,7 +445,19 @@ fn paths_of_bibles(records: &[BibleRecord], indexes: &[usize]) -> Vec<Utf8PathBu
 /// leerse. `readFolder` (`files.ts:60-68`) y `readFolderAsync`
 /// (`files.ts:133-139`) devuelven `[]` en esos casos. Acá la sección queda
 /// vacía, [`DataRoot::diagnostics`] trae el path y el error, y el resto
-/// carga. `Err` solo si no se puede leer la raíz misma.
+/// carga.
+///
+/// `Ok` también si la raíz existe, es una carpeta y `metadata` cierra, pero
+/// no se puede listar. `readFolder` devuelve `[]` ante ese error. El fallo
+/// queda en [`DataRoot::diagnostics`] con el path de la raíz. `chmod 000`
+/// es ese caso: `stat` cierra y `read_dir` no.
+///
+/// `Err` es exactamente:
+/// - el path no existe: [`StoreError::NotFound`];
+/// - el path existe y no es una carpeta: [`StoreError::NotADirectory`];
+/// - no se puede resolver el path, o `metadata` de la raíz falla por otro
+///   motivo: [`StoreError::Io`];
+/// - el path absoluto no es UTF-8: [`StoreError::PathNotUtf8`].
 pub fn open_root(path: &Utf8Path) -> Result<DataRoot, StoreError> {
     let path = paths::absolute_utf8(path)?;
     match paths::metadata(&path) {
@@ -441,6 +474,9 @@ pub fn open_root(path: &Utf8Path) -> Result<DataRoot, StoreError> {
 
     let mut non_utf8 = Vec::new();
     let mut folders = Vec::new();
+    if let Err(error) = paths::read_dir(&path) {
+        note_folder(&mut folders, path.clone(), IoFailure::new(&error));
+    }
     let shows = load_shows(&path, &mut non_utf8, &mut folders);
     let bibles = load_bibles(&path, &mut non_utf8, &mut folders);
     let config = load_config(&path.join(CONFIG_FOLDER), &mut non_utf8, &mut folders);
@@ -1593,6 +1629,38 @@ mod tests {
         assert!(biblia.error.is_none());
         let tarde = data.read_bible("b2").expect("después de books");
         assert_eq!(tarde.name.as_deref(), Some("Uno"));
+        let cargada = data.load_bible("b2").expect("load");
+        assert_eq!(
+            cargada
+                .file
+                .bible()
+                .as_valid()
+                .expect("biblia")
+                .name
+                .typed()
+                .map(String::as_str),
+            Some("Tarde"),
+            "load_bible se queda con el último name; el índice, con el de antes de books"
+        );
+        write_bytes(
+            &root.join(BIBLES_FOLDER).join("tardia.fsb"),
+            br#"["b3",{"copyright":"x","books":[],"name":"Tardia"}]"#,
+        );
+        let data = open_root(&root).expect("reabrir");
+        let tardia = data.read_bible("b3").expect("sin name antes de books");
+        assert_eq!(tardia.name.as_deref(), Some("tardia"));
+        let cargada = data.load_bible("b3").expect("load tardia");
+        assert_eq!(
+            cargada
+                .file
+                .bible()
+                .as_valid()
+                .expect("biblia")
+                .name
+                .typed()
+                .map(String::as_str),
+            Some("Tardia")
+        );
     }
 
     #[test]
@@ -1608,6 +1676,45 @@ mod tests {
         assert_eq!(show.file_name, "canto.show");
         assert!(show.error.is_none());
         assert!(show.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn un_name_vacio_al_final_gana_y_el_indice_usa_el_tallo() {
+        let (_dir, root) = temp_root("name-vacio-final");
+        write_bytes(
+            &root.join(SHOWS_FOLDER).join("canto.show"),
+            br#"["id",{"name":"Real","slides":{"a":{"name":"anidado"}},"name":""}]"#,
+        );
+        let data = open_root(&root).expect("abrir");
+        let show = data.read_show(&ShowId::new("id").expect("id")).expect("id");
+        assert_eq!(show.name.as_deref(), Some("canto"));
+        assert!(show.error.is_none());
+        assert!(show.diagnostics.is_empty());
+        let cargado = data
+            .load_show(&ShowId::new("id").expect("id"))
+            .expect("load");
+        assert_eq!(
+            cargado.file.show.name.typed().map(String::as_str),
+            Some(""),
+            "JSON.parse se queda con el vacío; el índice usa el tallo"
+        );
+    }
+
+    #[test]
+    fn un_corte_entre_dos_name_lista_el_primero_y_load_falla() {
+        let (_dir, root) = temp_root("corte-name");
+        write_bytes(
+            &root.join(SHOWS_FOLDER).join("canto.show"),
+            br#"["id",{"name":"Primero","name":"#,
+        );
+        let data = open_root(&root).expect("abrir");
+        let show = data.read_show(&ShowId::new("id").expect("id")).expect("id");
+        assert_eq!(show.name.as_deref(), Some("Primero"));
+        assert!(show.error.is_none());
+        assert!(matches!(
+            data.load_show(&ShowId::new("id").expect("id")),
+            Err(StoreError::ShowLoad { .. })
+        ));
     }
 
     fn con_bom(json: &[u8]) -> Vec<u8> {

@@ -99,18 +99,23 @@
 //!
 //! `open_root` no arma el árbol. De cada show recorre las claves del objeto
 //! de arriba y se queda con el último `name` string, como `JSON.parse`
-//! (`files.ts:1377`, `parseJSON` en `files.ts:1373-1390`). Un `name` `""` no
-//! es nombre: si es el que gana, queda el tallo. Un `name` adentro de
-//! `slides` o de `books` no cuenta. La lectura es de a 8 KiB y suelta lo ya
+//! (`files.ts:1377`, `parseJSON` en `files.ts:1373-1390`). Un `name` adentro
+//! de `slides` o de `books` no cuenta. La lectura es de a 8 KiB y suelta lo ya
 //! consumido. Si el archivo se corta después de un valor de la raíz, el
 //! registro igual entra (M28). El parseo completo, en `load_show` /
 //! `load_bible`, también es last-wins.
 //!
-//! Un `.fsb` hace lo mismo hasta `books`. Si ya hay un `name`, ese valor no
-//! se lee: `readBiblesFolder` (`responsesMain.ts:343`) lista por el archivo
-//! y el JSON entra recién en `loadScripture` → `loadFile` → `parseJSON`.
-//! Un `name` posterior a `books` lo ve `load_bible`, no el índice. Si
-//! todavía no había `name`, `books` se saltea igual.
+//! Un `name` `""` que es el último gana, como `JSON.parse`. El índice no
+//! lo muestra: usa el tallo. FreeShow, al abrir (`loadShow`,
+//! `responsesMain.ts:348-353` → `parseJSON`), se queda con el vacío. Es
+//! divergencia de presentación.
+//!
+//! Decisión aprobada para un `.fsb`: el listado usa el último `name` de la
+//! raíz que aparece antes de `books` y no lee ese valor. `readBiblesFolder`
+//! (`responsesMain.ts:338-345`) lista por el archivo y no parsea. Un `name`
+//! posterior a `books` lo ve `load_bible`, que es `loadScripture`
+//! (`responsesMain.ts:311-319`) → `loadFile` → `parseJSON`
+//! (`files.ts:1373-1390`) y se queda con el último.
 //! Un par `\uD83D\uDE4C` se lee igual que el parser completo. Un surrogate
 //! suelto en el `name` no tira el id: el nombre del registro es el tallo y
 //! queda un [`ih_model::DiagnosticKind::NameFallback`].
@@ -160,8 +165,10 @@
 //! (`files.ts:133-139`) devuelven `[]`. Esa sección queda vacía,
 //! [`DataRoot::diagnostics`] trae el path y el error, y el resto carga.
 //! `Bibles` es el valor de `dataFolderNames.scriptures` (`files.ts:359`):
-//! no se busca una carpeta llamada `scriptures`. `open_root` devuelve
-//! `Err` solo si no se puede leer la raíz misma.
+//! no se busca una carpeta llamada `scriptures`. Si la raíz misma no se
+//! puede listar (`chmod 000`), `open_root` igual es `Ok` y el diagnóstico
+//! trae ese path. `Err` es que no exista, que no sea una carpeta, que
+//! `metadata` falle, o que el path no se pueda resolver.
 
 #![forbid(unsafe_code)]
 
