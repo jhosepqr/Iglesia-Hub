@@ -354,7 +354,7 @@ Este proyecto elige **GPL-3.0-only**. La Royalty-free y la comercial no se usan 
 
 ## 7. GPUI y Slint
 
-Ninguno de los dos entra en `/crates` con este PR. Los dos spikes están en `rust/0-ui-spike-gpui`.
+El prototipo de layout que sí entra al workspace está en §9. Esta sección sigue siendo la comparación de los spikes: ninguno de los dos entró en `/crates` con el PR de este documento. Los dos spikes están en `rust/0-ui-spike-gpui`.
 
 ### Qué se fijó
 
@@ -366,7 +366,7 @@ Ninguno de los dos entra en `/crates` con este PR. Los dos spikes están en `rus
 | Superficie | consola contra un actor en memoria: previa, programa, tarjetas, faders, compuerta de versión. La ventana muestra toolkit, renderer, escala, DPI y px lógicos y físicos | la misma lectura de toolkit, renderer, escala, DPI y tamaños. No habla con el motor |
 | `unsafe` en nuestro código | `forbid(unsafe_code)` en `ih-model`, `ih-core` e `ih-ui`. `ih-app` usa `deny(unsafe_code)` y un solo `unsafe`: `MessageBoxW`, para avisar si la GPU no abre y salir con código 1 | el macro `slint!` de 1.19.1 emite `allow(unsafe_code)` alrededor de `ItemTreeVTable_static`. El crate usa `deny(unsafe_code)`. El `main` agrega el mismo `MessageBoxW` |
 | Toolchain | rustc 1.100.1 y edition 2024 (`rust-toolchain.toml` y `Cargo.toml`, commit `39ceccd6`). GPUI de ese pin pide rustc ≥ 1.90 y edition 2024. Cargo no cambia de toolchain por una dependencia git | Igual: rustc 1.100.1 y edition 2024. Slint declara `rust-version = "1.95"`. `#[edition = "1.19"]` es la versión del markup de Slint, no la edition de Rust |
-| Lock | Política, no un accidente: `libc` 0.2.189 y `mio` 1.2.4. `libc` 0.2.190 sacó `ENOATTR` en Linux y `xattr` 0.2.3 / `nix` de ese commit todavía lo nombran. `mio` 1.2.5 pide `libc ^0.2.190`. `Cargo.lock` no guarda comentarios: el workflow corre `cargo update --precise` de esas dos cajas y falla si el lock se mueve | el lock de crates.io, sin pin extra |
+| Lock | Política, no un accidente: `libc` 0.2.189 y `mio` 1.2.4. `libc` 0.2.190 sacó `ENOATTR` en Linux y `xattr` 0.2.3 / `nix` de ese commit todavía lo nombran. `mio` 1.2.5 pide `libc ^0.2.190`. `Cargo.lock` no guarda comentarios: `ih-ui` los declara directo y el workflow falla si el lock no trae exactamente esas versiones | el lock de crates.io, sin pin extra |
 
 No se usó `main` de Zed. Ese árbol parte `gpui` y `gpui_platform`, y un spike que tiene que compilar en Windows y en Linux se cae si el pin flota.
 
@@ -628,3 +628,38 @@ Antes de la Etapa 3 quedan este contrato y el parche de §8.3, cada panic con su
 4. ¿El `alwaysOnTop` de Electron (`screen-saver` en Windows, `panel` en macOS) se puede pedir en este pin? En el código leído no está.
 5. La Parte B de [WINDOWS-CHECKLIST.md](./WINDOWS-CHECKLIST.md) (100 % y 150 % en la máquina de Antony) sigue sin correrse.
 6. Cuando `ih-render` dibuje el bitmap, ¿la ventana de salida sigue haciendo el layout de `body` con GPUI o pasa a mostrar ese bitmap? Hebreo, árabe y emoji son el caso que los puede separar (ARCHITECTURE §14).
+
+## 9. Prototipo de layout (`crates/ih-ui`)
+
+`ih-ui` es un binario de layout, sin motor. Dibuja la consola de §2: previa y programa en 16:9, grilla de fuentes y una columna de audio con faders de mentira. Los shows viven en `crates/ih-ui/src/mock.rs`. Tienen la forma de `Show`, `Slide`, `Layout` y `Meta` de `ih-model` y no dependen de ese crate. Se reemplazan por `ih_model::*` cuando se conecte el motor. No hay `Raw` ni `Lenient`. Las letras son de prueba. Los cuatro apuntes del prototipo están en [BUGS.md](./BUGS.md): M13 (capas del fundido), M14 (`playback()`), M15 (línea vacía) y M16 (tamaño mal escrito en Windows).
+
+```bash
+cargo run -p ih-ui
+```
+
+Un click en una tarjeta carga la previa. «Mandar a programa» (o un doble click en la tarjeta) copia esa previa al programa. Las flechas izquierda y derecha cambian la diapositiva de la previa, y se frenan en los bordes. «Negro/Limpiar» deja el programa en negro. Todo es estado local.
+
+Al mandar a programa o a negro, el monitor de programa cruza el contenido anterior con el nuevo. Dura `FADE_MS` (300 ms), constante en `crates/ih-ui/src/state.rs`. La previa no se funde: el slot de programa cambia al instante y las capas son solo lo que se pinta. Un fundido nuevo corta al anterior y arranca desde lo que se estaba viendo.
+
+Los tres faders se arrastran con el mouse. El nivel va de 0 a 1 y la etiqueta lo muestra en dB (1 es 0 dB, 0 es −∞). Cada canal tiene Mute. Si el mouse se suelta afuera de la ventana, el próximo click izquierdo suelta el fader: un arrastre sobre una tarjeta no mueve el volumen. El medidor son dos senos rectificados, escalados por el promedio de los niveles que no están muteados. Vive en su propia vista. El tick es `METER_HZ` (1) y el aviso sale solo si hay señal y alguna barra se mueve al menos un píxel (`METER_BAR_PX`, 160). A 30 Hz, en este runner, la ventana vacía que se avisa a esa frecuencia ya ocupaba más del 25 % de un núcleo, y la consola quedaba 87 puntos arriba: el present redibuja la escena entera en el raster de software aunque el header, el escenario y los faders no se rearman. A 2 Hz una corrida dejó la consola 10,4 puntos arriba de esa ventana y la otra 3,7. La muestra se mueve unos puntos, así que la frecuencia que entra en el margen de 10 es 1 Hz. Ese 1 Hz es el gate de este runner. En la Etapa 3, en la Iris Xe, el medidor vuelve a por lo menos 15 a 20 Hz (ideal 30) con la misma tabla de (a) a (d). Si ahí también sale caro, no se baja la frecuencia. Quedó en [BUGS.md](./BUGS.md) M21. GPUI, en `mark_view_dirty` (`window.rs` del pin, alrededor de la línea 1304), marca sucios a todos los ancestros. No hay forma de avisar una vista sin ensuciarlos, y este prototipo no parchea GPUI. Por eso la raíz es un contenedor fino: el header, el escenario y los faders son vistas cacheadas y no contienen al medidor. Esas vistas no se rearman con el tick. La ventana entera pide un cuadro solo mientras dura un fundido.
+
+El tamaño de la ventana es 1440×900. Para la captura, u otro tamaño:
+
+```bash
+IH_UI_SIZE=1600x900 cargo run -p ih-ui
+cargo run -p ih-ui -- --size 1600x900
+```
+
+El argumento pisa la variable. Un valor mal formado sale con error.
+
+```bash
+cargo run -p ih-ui -- --empty
+cargo run -p ih-ui -- --muted
+cargo run -p ih-ui -- --pulse
+```
+
+`--empty` abre una ventana GPUI vacía, del mismo tamaño, sin pedir cuadros. `--muted` abre la consola con los tres canales muteados: el medidor no se avisa. `--pulse` abre otra ventana vacía, del mismo tamaño, que se avisa sola a `METER_TICK`: es el piso de presentar a la frecuencia del medidor. En `windows-latest` el mismo paso mide el CPU idle de las cuatro, con la ventana ya pintada y sin input, y anota los renders de la raíz en esos 3 s. La medición en la Iris Xe sigue en la checklist de la Etapa 3.
+
+`cargo test -p ih-ui` cubre selección, fundido (inicio, mitad, fin y uno interrumpido), faders, mute, dB y el medidor. No abre ventana. El pin de GPUI es el del spike: `69e2130295c2649963eb639fc70b4f2ee8ea1624`. En Ubuntu hacen falta las bibliotecas del job de CI (Wayland, X11, Vulkan, xkbcommon) para linkear.
+
+En `windows-latest`, después del build, el workflow lee el área útil del escritorio (sin la barra de tareas) y abre `ih-ui` adentro, en 0,0. Pide 1280×720 si entra; si no, el tamaño que entre. La captura es solo el rectángulo de la ventana y se sube como artifact `ih-ui-screenshot` (90 días). Si todos los píxeles son del mismo color, o si queda una franja negra, ese paso falla con un mensaje y el job sigue: la captura no tumba fmt, clippy ni test. Este pin toma el primer adaptador de `EnumAdapters` que crea un device D3D11; no elige el adaptador WARP a mano. Sin GPU, ese device es el raster de software del runner.
