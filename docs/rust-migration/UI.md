@@ -354,7 +354,7 @@ Este proyecto elige **GPL-3.0-only**. La Royalty-free y la comercial no se usan 
 
 ## 7. GPUI y Slint
 
-Ninguno de los dos entra en `/crates` con este PR. Los dos spikes están en `rust/0-ui-spike-gpui`.
+El prototipo de layout que sí entra al workspace está en §9. Esta sección sigue siendo la comparación de los spikes: ninguno de los dos entró en `/crates` con el PR de este documento. Los dos spikes están en `rust/0-ui-spike-gpui`.
 
 ### Qué se fijó
 
@@ -366,7 +366,7 @@ Ninguno de los dos entra en `/crates` con este PR. Los dos spikes están en `rus
 | Superficie | consola contra un actor en memoria: previa, programa, tarjetas, faders, compuerta de versión. La ventana muestra toolkit, renderer, escala, DPI y px lógicos y físicos | la misma lectura de toolkit, renderer, escala, DPI y tamaños. No habla con el motor |
 | `unsafe` en nuestro código | `forbid(unsafe_code)` en `ih-model`, `ih-core` e `ih-ui`. `ih-app` usa `deny(unsafe_code)` y un solo `unsafe`: `MessageBoxW`, para avisar si la GPU no abre y salir con código 1 | el macro `slint!` de 1.19.1 emite `allow(unsafe_code)` alrededor de `ItemTreeVTable_static`. El crate usa `deny(unsafe_code)`. El `main` agrega el mismo `MessageBoxW` |
 | Toolchain | rustc 1.100.1 y edition 2024 (`rust-toolchain.toml` y `Cargo.toml`, commit `39ceccd6`). GPUI de ese pin pide rustc ≥ 1.90 y edition 2024. Cargo no cambia de toolchain por una dependencia git | Igual: rustc 1.100.1 y edition 2024. Slint declara `rust-version = "1.95"`. `#[edition = "1.19"]` es la versión del markup de Slint, no la edition de Rust |
-| Lock | Política, no un accidente: `libc` 0.2.189 y `mio` 1.2.4. `libc` 0.2.190 sacó `ENOATTR` en Linux y `xattr` 0.2.3 / `nix` de ese commit todavía lo nombran. `mio` 1.2.5 pide `libc ^0.2.190`. `Cargo.lock` no guarda comentarios: el workflow corre `cargo update --precise` de esas dos cajas y falla si el lock se mueve | el lock de crates.io, sin pin extra |
+| Lock | Política, no un accidente: `libc` 0.2.189 y `mio` 1.2.4. `libc` 0.2.190 sacó `ENOATTR` en Linux y `xattr` 0.2.3 / `nix` de ese commit todavía lo nombran. `mio` 1.2.5 pide `libc ^0.2.190`. `Cargo.lock` no guarda comentarios: `ih-ui` los declara directo y el workflow falla si el lock no trae exactamente esas versiones | el lock de crates.io, sin pin extra |
 
 No se usó `main` de Zed. Ese árbol parte `gpui` y `gpui_platform`, y un spike que tiene que compilar en Windows y en Linux se cae si el pin flota.
 
@@ -628,3 +628,15 @@ Antes de la Etapa 3 quedan este contrato y el parche de §8.3, cada panic con su
 4. ¿El `alwaysOnTop` de Electron (`screen-saver` en Windows, `panel` en macOS) se puede pedir en este pin? En el código leído no está.
 5. La Parte B de [WINDOWS-CHECKLIST.md](./WINDOWS-CHECKLIST.md) (100 % y 150 % en la máquina de Antony) sigue sin correrse.
 6. Cuando `ih-render` dibuje el bitmap, ¿la ventana de salida sigue haciendo el layout de `body` con GPUI o pasa a mostrar ese bitmap? Hebreo, árabe y emoji son el caso que los puede separar (ARCHITECTURE §14).
+
+## 9. Prototipo de layout (`crates/ih-ui`)
+
+`ih-ui` es un binario de layout, sin motor. Dibuja la consola de §2: previa y programa en 16:9, grilla de fuentes y una columna de audio con faders de mentira. Los shows viven en `crates/ih-ui/src/mock.rs`. Tienen la forma de `Show`, `Slide`, `Layout` y `Meta` de `ih-model` (PR #6) y se reemplazan por `ih_model::*` cuando ese PR entre. No hay `Raw` ni `Lenient`. Las letras son de prueba.
+
+```bash
+cargo run -p ih-ui
+```
+
+Un click en una tarjeta carga la previa. «Mandar a programa» (o un doble click en la tarjeta) copia esa previa al programa. Las flechas izquierda y derecha cambian la diapositiva de la previa, y se frenan en los bordes. «Negro/Limpiar» deja el programa en negro. Todo es estado local.
+
+`cargo test -p ih-ui` cubre esa lógica y no abre ventana. El pin de GPUI es el del spike: `69e2130295c2649963eb639fc70b4f2ee8ea1624`. En Ubuntu hacen falta las bibliotecas del job de CI (Wayland, X11, Vulkan, xkbcommon) para linkear.
