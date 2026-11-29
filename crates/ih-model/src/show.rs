@@ -10,6 +10,7 @@
 //! struct, no cae en `extra`, y un entero que FreeShow escribió sigue siendo
 //! entero: no lo pasamos a `f64` (eso le pondría `.0`).
 
+use crate::diag::{CollectDiagnostics, Diagnostic, join};
 use crate::lenient::Lenient;
 use crate::presence::Presence;
 use indexmap::IndexMap;
@@ -37,23 +38,23 @@ pub struct Show {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub quick_access: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub reference: Presence<Reference>,
+    pub reference: Presence<Lenient<Reference>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub settings: Presence<ShowSettings>,
+    pub settings: Presence<Lenient<ShowSettings>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub timestamps: Presence<Timestamps>,
+    pub timestamps: Presence<Lenient<Timestamps>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub metadata: Presence<Metadata>,
+    pub metadata: Presence<Lenient<Metadata>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub meta: Presence<Meta>,
+    pub meta: Presence<Lenient<Meta>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub slides: Presence<IndexMap<String, Slide>>,
+    pub slides: Presence<Lenient<IndexMap<String, Lenient<Slide>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub layouts: Presence<IndexMap<String, Layout>>,
+    pub layouts: Presence<Lenient<IndexMap<String, Lenient<Layout>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub media: Presence<IndexMap<String, Media>>,
+    pub media: Presence<Lenient<IndexMap<String, Lenient<Media>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub midi: Presence<IndexMap<String, Value>>,
+    pub midi: Presence<Lenient<IndexMap<String, Value>>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -64,8 +65,10 @@ impl Show {
     #[must_use]
     pub fn origin(&self) -> &str {
         match &self.origin {
-            Presence::Value(Lenient::Valid(origin)) => origin.as_str(),
-            Presence::Value(Lenient::Raw(_)) | Presence::Absent | Presence::Null => "",
+            Presence::Value(Lenient::Valid(origin) | Lenient::Duplicate { value: origin, .. }) => {
+                origin.as_str()
+            }
+            Presence::Value(Lenient::Raw { .. }) | Presence::Absent | Presence::Null => "",
         }
     }
 }
@@ -93,7 +96,7 @@ pub struct ShowSettings {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub custom_action: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub custom_fonts: Presence<Vec<CustomFont>>,
+    pub custom_fonts: Presence<Lenient<Vec<Lenient<CustomFont>>>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -134,7 +137,7 @@ pub struct Timestamps {
 #[serde(rename_all = "camelCase")]
 pub struct Metadata {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub tags: Presence<Vec<Lenient<String>>>,
+    pub tags: Presence<Lenient<Vec<Lenient<String>>>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -182,13 +185,13 @@ pub struct Slide {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub locked: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub settings: Presence<SlideSettings>,
+    pub settings: Presence<Lenient<SlideSettings>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub children: Presence<Vec<Lenient<String>>>,
+    pub children: Presence<Lenient<Vec<Lenient<String>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub notes: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub items: Presence<Vec<Item>>,
+    pub items: Presence<Lenient<Vec<Lenient<Item>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub timeline: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -210,7 +213,7 @@ pub struct SlideSettings {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub background_image: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub resolution: Presence<Resolution>,
+    pub resolution: Presence<Lenient<Resolution>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -239,7 +242,7 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub id: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub lines: Presence<Vec<Line>>,
+    pub lines: Presence<Lenient<Vec<Lenient<Line>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub list: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -309,7 +312,7 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub tracker: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub bindings: Presence<Vec<Lenient<String>>>,
+    pub bindings: Presence<Lenient<Vec<Lenient<String>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub actions: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -317,7 +320,7 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub line_reveal: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub chords: Presence<ChordStyle>,
+    pub chords: Presence<Lenient<ChordStyle>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub scrolling: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -366,9 +369,9 @@ pub struct Line {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub align: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub text: Presence<Vec<TextRun>>,
+    pub text: Presence<Lenient<Vec<Lenient<TextRun>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub chords: Presence<Vec<Chord>>,
+    pub chords: Presence<Lenient<Vec<Lenient<Chord>>>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -422,7 +425,7 @@ pub struct Layout {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub recording: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub slides: Presence<Vec<SlideData>>,
+    pub slides: Presence<Lenient<Vec<Lenient<SlideData>>>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -454,11 +457,11 @@ pub struct SlideData {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub background: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub overlays: Presence<Vec<Lenient<String>>>,
+    pub overlays: Presence<Lenient<Vec<Lenient<String>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub effects: Presence<Vec<Lenient<String>>>,
+    pub effects: Presence<Lenient<Vec<Lenient<String>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub audio: Presence<Vec<Lenient<String>>>,
+    pub audio: Presence<Lenient<Vec<Lenient<String>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub mics: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -468,7 +471,7 @@ pub struct SlideData {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub actions: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub bindings: Presence<Vec<Lenient<String>>>,
+    pub bindings: Presence<Lenient<Vec<Lenient<String>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub break_duration: Presence<Value>,
     #[serde(flatten)]
@@ -501,7 +504,215 @@ pub struct Media {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub base64: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub cloud: Presence<IndexMap<String, Lenient<String>>>,
+    pub cloud: Presence<Lenient<IndexMap<String, Lenient<String>>>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+macro_rules! collect_fields {
+    ($ty:ty, $($json:literal => $field:ident),* $(,)?) => {
+        impl CollectDiagnostics for $ty {
+            fn collect_diagnostics(&self, path: &str, out: &mut Vec<Diagnostic>) {
+                $(
+                    self.$field.collect_diagnostics(&join(path, $json), out);
+                )*
+                let _ = &self.extra;
+            }
+        }
+    };
+}
+
+collect_fields!(
+    Show,
+    "name" => name,
+    "id" => id,
+    "origin" => origin,
+    "private" => private,
+    "locked" => locked,
+    "category" => category,
+    "quickAccess" => quick_access,
+    "reference" => reference,
+    "settings" => settings,
+    "timestamps" => timestamps,
+    "metadata" => metadata,
+    "meta" => meta,
+    "slides" => slides,
+    "layouts" => layouts,
+    "media" => media,
+    "midi" => midi,
+);
+collect_fields!(
+    Reference,
+    "type" => kind,
+    "data" => data,
+);
+collect_fields!(
+    ShowSettings,
+    "activeLayout" => active_layout,
+    "template" => template,
+    "customAction" => custom_action,
+    "customFonts" => custom_fonts,
+);
+collect_fields!(
+    CustomFont,
+    "type" => kind,
+    "name" => name,
+    "path" => path,
+);
+collect_fields!(
+    Timestamps,
+    "created" => created,
+    "modified" => modified,
+    "used" => used,
+);
+collect_fields!(Metadata, "tags" => tags);
+collect_fields!(
+    Meta,
+    "number" => number,
+    "title" => title,
+    "artist" => artist,
+    "author" => author,
+    "composer" => composer,
+    "publisher" => publisher,
+    "copyright" => copyright,
+    "CCLI" => ccli,
+    "year" => year,
+    "key" => key,
+);
+collect_fields!(
+    Slide,
+    "id" => id,
+    "group" => group,
+    "color" => color,
+    "globalGroup" => global_group,
+    "locked" => locked,
+    "settings" => settings,
+    "children" => children,
+    "notes" => notes,
+    "items" => items,
+    "timeline" => timeline,
+    "customDynamicValues" => custom_dynamic_values,
+);
+collect_fields!(
+    SlideSettings,
+    "template" => template,
+    "background" => background,
+    "color" => color,
+    "backgroundImage" => background_image,
+    "resolution" => resolution,
+);
+collect_fields!(Resolution, "width" => width, "height" => height);
+collect_fields!(
+    Item,
+    "id" => id,
+    "lines" => lines,
+    "list" => list,
+    "textFit" => text_fit,
+    "autoFontSize" => auto_font_size,
+    "style" => style,
+    "align" => align,
+    "specialStyle" => special_style,
+    "media" => media,
+    "cropping" => cropping,
+    "timer" => timer,
+    "timerId" => timer_id,
+    "clock" => clock,
+    "events" => events,
+    "type" => item_type,
+    "decoration" => decoration,
+    "src" => src,
+    "customSvg" => custom_svg,
+    "device" => device,
+    "fit" => fit,
+    "filter" => filter,
+    "flipped" => flipped,
+    "flippedY" => flipped_y,
+    "blend" => blend,
+    "muted" => muted,
+    "loop" => r#loop,
+    "volume" => volume,
+    "speed" => speed,
+    "fromTime" => from_time,
+    "toTime" => to_time,
+    "variable" => variable,
+    "web" => web,
+    "qr_code" => qr_code,
+    "tracker" => tracker,
+    "bindings" => bindings,
+    "actions" => actions,
+    "clickReveal" => click_reveal,
+    "lineReveal" => line_reveal,
+    "chords" => chords,
+    "scrolling" => scrolling,
+    "button" => button,
+    "weather" => weather,
+    "visualizer" => visualizer,
+    "captions" => captions,
+    "language" => language,
+    "fromTemplate" => from_template,
+    "conditions" => conditions,
+    "chart" => chart,
+    "table" => table,
+);
+collect_fields!(
+    ChordStyle,
+    "enabled" => enabled,
+    "color" => color,
+    "size" => size,
+    "offsetY" => offset_y,
+);
+collect_fields!(Line, "align" => align, "text" => text, "chords" => chords);
+collect_fields!(
+    TextRun,
+    "value" => value,
+    "style" => style,
+    "customType" => custom_type,
+    "sourceDynamicKey" => source_dynamic_key,
+);
+collect_fields!(Chord, "id" => id, "pos" => pos, "key" => key);
+collect_fields!(
+    Layout,
+    "id" => id,
+    "name" => name,
+    "notes" => notes,
+    "timeline" => timeline,
+    "recording" => recording,
+    "slides" => slides,
+);
+collect_fields!(
+    SlideData,
+    "id" => id,
+    "disabled" => disabled,
+    "parent" => parent,
+    "children" => children,
+    "color" => color,
+    "nextTimer" => next_timer,
+    "transition" => transition,
+    "filter" => filter,
+    "end" => end,
+    "timer" => timer,
+    "background" => background,
+    "overlays" => overlays,
+    "effects" => effects,
+    "audio" => audio,
+    "mics" => mics,
+    "mediaTransition" => media_transition,
+    "remove" => remove,
+    "actions" => actions,
+    "bindings" => bindings,
+    "breakDuration" => break_duration,
+);
+collect_fields!(
+    Media,
+    "id" => id,
+    "name" => name,
+    "path" => path,
+    "cameraGroup" => camera_group,
+    "type" => media_type,
+    "videoType" => video_type,
+    "muted" => muted,
+    "loop" => r#loop,
+    "filters" => filters,
+    "base64" => base64,
+    "cloud" => cloud,
+);

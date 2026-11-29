@@ -1,8 +1,8 @@
 //! Round-trip de shows chicos generados. Sin `unsafe`.
 
 use ih_model::{
-    Chord, IndexMap, Item, Layout, Lenient, Line, Presence, Show, ShowFile, Slide, SlideData,
-    TextRun, Timestamps, parse_show, semantic_eq, write_show,
+    Chord, DiagnosticKind, IndexMap, Item, Layout, Lenient, Line, Presence, Show, ShowFile, Slide,
+    SlideData, TextRun, Timestamps, parse_show, semantic_eq, write_show,
 };
 use proptest::prelude::*;
 use serde_json::value::RawValue;
@@ -10,6 +10,22 @@ use serde_json::{Map, Number, Value};
 
 fn txt(value: impl Into<String>) -> Presence<Lenient<String>> {
     Presence::Value(Lenient::Valid(value.into()))
+}
+
+fn loose<T>(value: T) -> Lenient<T> {
+    Lenient::Valid(value)
+}
+
+fn loose_list<T>(items: Vec<T>) -> Lenient<Vec<Lenient<T>>> {
+    Lenient::Valid(items.into_iter().map(Lenient::Valid).collect())
+}
+
+fn loose_map<V>(map: IndexMap<String, V>) -> Lenient<IndexMap<String, Lenient<V>>> {
+    Lenient::Valid(
+        map.into_iter()
+            .map(|(key, value)| (key, Lenient::Valid(value)))
+            .collect(),
+    )
 }
 
 fn unicode_text(max_chars: usize) -> impl Strategy<Value = String> {
@@ -91,8 +107,9 @@ fn raw_number_token() -> impl Strategy<Value = String> {
 fn u64_field() -> impl Strategy<Value = Lenient<u64>> {
     prop_oneof![
         any::<u64>().prop_map(Lenient::Valid),
-        raw_number_token().prop_map(|token| {
-            Lenient::Raw(RawValue::from_string(token).expect("token de número JSON"))
+        raw_number_token().prop_map(|token| Lenient::Raw {
+            raw: RawValue::from_string(token).expect("token de número JSON"),
+            reason: DiagnosticKind::RawFallback,
         }),
     ]
 }
@@ -135,14 +152,14 @@ proptest! {
         };
         let row = Line {
             align: Presence::Value(Lenient::Valid(String::new())),
-            text: Presence::Value(vec![text]),
-            chords: Presence::Value(vec![chord]),
+            text: Presence::Value(loose_list(vec![text])),
+            chords: Presence::Value(loose_list(vec![chord])),
             ..Line::default()
         };
         let item = Item {
             style: Presence::Value(Lenient::Valid("left:0px;".into())),
             align: Presence::Value(Lenient::Valid(String::new())),
-            lines: Presence::Value(vec![row]),
+            lines: Presence::Value(loose_list(vec![row])),
             volume: Presence::Value(Lenient::Valid(0.5)),
             ..Item::default()
         };
@@ -150,7 +167,7 @@ proptest! {
             group: Presence::Value(Lenient::Valid("Verso".into())),
             color: Presence::Null,
             notes: Presence::Value(Lenient::Valid(String::new())),
-            items: Presence::Value(vec![item]),
+            items: Presence::Value(loose_list(vec![item])),
             ..Slide::default()
         };
         let mut slides = IndexMap::new();
@@ -163,7 +180,7 @@ proptest! {
         let layout = Layout {
             name: Presence::Value(Lenient::Valid("Default".into())),
             notes: Presence::Value(Lenient::Valid(String::new())),
-            slides: Presence::Value(vec![slide_ref]),
+            slides: Presence::Value(loose_list(vec![slide_ref])),
             ..Layout::default()
         };
         let mut layouts = IndexMap::new();
@@ -171,15 +188,15 @@ proptest! {
 
         let show = Show {
             name: Presence::Value(Lenient::Valid(name)),
-            timestamps: Presence::Value(timestamps),
-            slides: Presence::Value(slides),
-            layouts: Presence::Value(layouts),
-            media: Presence::Value(IndexMap::new()),
+            timestamps: Presence::Value(loose(timestamps)),
+            slides: Presence::Value(loose_map(slides)),
+            layouts: Presence::Value(loose_map(layouts)),
+            media: Presence::Value(loose_map(IndexMap::new())),
             ..Show::default()
         };
         let file = ShowFile {
             id: "prop".into(),
-            show,
+            show: loose(show),
             extra_elements: Vec::new(),
         };
         let written = write_show(&file).unwrap();
@@ -224,14 +241,14 @@ proptest! {
         };
         let row = Line {
             align: txt(String::new()),
-            text: Presence::Value(vec![text]),
-            chords: Presence::Value(vec![chord]),
+            text: Presence::Value(loose_list(vec![text])),
+            chords: Presence::Value(loose_list(vec![chord])),
             ..Line::default()
         };
         let item = Item {
             style: txt("left:0px;"),
             align: txt(String::new()),
-            lines: Presence::Value(vec![row]),
+            lines: Presence::Value(loose_list(vec![row])),
             volume: Presence::Value(Lenient::Valid(volume)),
             ..Item::default()
         };
@@ -240,9 +257,9 @@ proptest! {
             color: Presence::Null,
             notes: txt(line),
             items: if with_items {
-                Presence::Value(vec![item])
+                Presence::Value(loose_list(vec![item]))
             } else {
-                Presence::Value(vec![])
+                Presence::Value(loose_list(vec![]))
             },
             ..Slide::default()
         };
@@ -251,7 +268,7 @@ proptest! {
         let layout = Layout {
             name: txt("Default"),
             notes: txt(String::new()),
-            slides: Presence::Value(Vec::<SlideData>::new()),
+            slides: Presence::Value(loose_list(Vec::<SlideData>::new())),
             ..Layout::default()
         };
         let mut layouts = IndexMap::new();
@@ -263,16 +280,16 @@ proptest! {
             } else {
                 txt("canción")
             },
-            timestamps: Presence::Value(timestamps),
-            slides: Presence::Value(slides),
-            layouts: Presence::Value(layouts),
-            media: Presence::Value(IndexMap::new()),
+            timestamps: Presence::Value(loose(timestamps)),
+            slides: Presence::Value(loose_map(slides)),
+            layouts: Presence::Value(loose_map(layouts)),
+            media: Presence::Value(loose_map(IndexMap::new())),
             extra,
             ..Show::default()
         };
         let file = ShowFile {
             id: "prop".into(),
-            show,
+            show: loose(show),
             extra_elements: vec![Value::Array(vec![]), Value::Null],
         };
         let written = write_show(&file).unwrap();

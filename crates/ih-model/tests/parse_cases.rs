@@ -355,7 +355,7 @@ fn legacy_keys_are_fields_not_extra() {
 fn default_show_does_not_invent_keys() {
     let file = ShowFile {
         id: "vacio".into(),
-        show: Show::default(),
+        show: Lenient::Valid(Show::default()),
         extra_elements: Vec::new(),
     };
     let text = String::from_utf8(write_show(&file).unwrap()).unwrap();

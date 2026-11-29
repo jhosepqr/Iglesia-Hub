@@ -1,11 +1,10 @@
-//! Contenedor con otro tipo JSON. El show entero no abre.
+//! Contenedor con otro tipo JSON. El show abre y el subárbol se reescribe
+//! byte a byte.
 //!
 //! Los escalares del review 6100653267 (`CCLI` numérico, `notes: 5`,
 //! `private: "true"`, `created: "1700"`, `name: 12`) ya abren desde
-//! `4fd4c5d4`. `Lenient<T>` no cubre un array donde va un objeto, un
-//! objeto donde va un array, ni un escalar donde va un struct.
-//! `JSON.parse` los acepta. FreeShow, en el import, a veces los coercea
-//! (`items` que no es array pasa a `[]` en `fixShowIssues`).
+//! `4fd4c5d4`. Un array donde va un objeto, un objeto donde va un array
+//! o un escalar donde va un struct quedan en `Lenient::Raw`.
 
 use ih_model::{parse_show, write_show};
 
@@ -23,7 +22,6 @@ fn expect_kept(input: &str) {
 macro_rules! rejected_container {
     ($name:ident, $json:literal) => {
         #[test]
-        #[ignore = "bloqueante compat review 6100653267: Lenient<T>"]
         fn $name() {
             expect_kept($json);
         }

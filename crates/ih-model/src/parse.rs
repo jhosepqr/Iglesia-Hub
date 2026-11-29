@@ -1,6 +1,8 @@
 //! Lectura y escritura del sobre `[id, show]`. Sin I/O de disco.
 
+use crate::diag::{DiagnosticKind, Parsed};
 use crate::error::{NOT_TUPLE_MARK, ParseError};
+use crate::lenient::Lenient;
 use crate::show::Show;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeSeq, Serializer};
@@ -13,8 +15,29 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShowFile {
     pub id: String,
-    pub show: Show,
+    /// El show. `Duplicate` si una clave conocida venía repetida: el valor
+    /// es el last-wins. El acceso a los campos hace deref al `Show`.
+    pub show: Lenient<Show>,
     pub extra_elements: Vec<Value>,
+}
+
+impl ShowFile {
+    /// Avisos de esta lectura, en orden de recorrido del árbol.
+    ///
+    /// Un show sin tipos raros ni claves repetidas devuelve un vec vacío.
+    /// No reescribe nada.
+    #[must_use]
+    pub fn diagnostics(&self) -> Vec<crate::Diagnostic> {
+        let mut out = Vec::new();
+        crate::CollectDiagnostics::collect_diagnostics(&self.show, "", &mut out);
+        out
+    }
+
+    fn has_duplicate_key(&self) -> bool {
+        self.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.kind == DiagnosticKind::DuplicateKey)
+    }
 }
 
 /// Resultado de [`parse_show_compat`].
@@ -51,15 +74,42 @@ pub struct FsbFile {
 }
 
 /// Parseo estricto. No corta en `}}]`. No escribe el archivo.
+///
+/// Una clave conocida repetida es `ParseError` (el mensaje contiene
+/// `duplicate field`). El show con tipos raros sí abre: el subárbol queda
+/// en `Lenient::Raw` y [`ShowFile::diagnostics`] lo cuenta.
 pub fn parse_show(bytes: &[u8]) -> Result<ShowFile, ParseError> {
+    let parsed = parse_show_parsed(bytes)?;
+    if let Some(diagnostic) = parsed
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.kind == DiagnosticKind::DuplicateKey)
+    {
+        return Err(ParseError::Shape {
+            message: format!("duplicate field {}", diagnostic.message),
+            line: None,
+            column: None,
+            path: Some(diagnostic.path.clone()),
+        });
+    }
+    Ok(parsed.value)
+}
+
+/// Igual que [`parse_show`], pero devuelve el show junto con los
+/// diagnósticos. Una clave repetida no falla: queda el último valor y el
+/// aviso es [`DiagnosticKind::DuplicateKey`].
+pub fn parse_show_parsed(bytes: &[u8]) -> Result<Parsed<ShowFile>, ParseError> {
     let prepared = prepare(bytes)?;
-    serde_json::from_slice(prepared).map_err(map_json_error)
+    let value: ShowFile = serde_json::from_slice(prepared).map_err(map_json_error)?;
+    let diagnostics = value.diagnostics();
+    Ok(Parsed { value, diagnostics })
 }
 
 /// Igual que [`parse_show`], y si el estricto falla:
 ///
-/// - una clave conocida repetida se resuelve como `JSON.parse` (gana la
-///   última) y el aviso es [`CompatWarning::DuplicateKeys`];
+/// - una clave conocida repetida se resuelve en ese objeto (gana la
+///   última, sin pasar el documento por `Value`) y el aviso es
+///   [`CompatWarning::DuplicateKeys`];
 /// - si no, se aplica el corte de `files.ts`: el primer `}}]` + 3.
 ///
 /// Si ninguna de las dos recupera, devuelve el error estricto. El modo
@@ -67,6 +117,10 @@ pub fn parse_show(bytes: &[u8]) -> Result<ShowFile, ParseError> {
 pub fn parse_show_compat(bytes: &[u8]) -> Result<CompatShow, ParseError> {
     let prepared = prepare(bytes)?;
     match serde_json::from_slice::<ShowFile>(prepared) {
+        Ok(file) if file.has_duplicate_key() => Ok(CompatShow::Recovered {
+            file,
+            warning: CompatWarning::DuplicateKeys,
+        }),
         Ok(file) => Ok(CompatShow::Exact(file)),
         Err(error) => recover(prepared, map_json_error(error)),
     }
@@ -127,12 +181,6 @@ fn recover(bytes: &[u8], strict: ParseError) -> Result<CompatShow, ParseError> {
     ) {
         return Err(strict);
     }
-    if let Some(file) = duplicate_keys_show(bytes, &strict) {
-        return Ok(CompatShow::Recovered {
-            file,
-            warning: CompatWarning::DuplicateKeys,
-        });
-    }
     let Ok(text) = std::str::from_utf8(bytes) else {
         return Err(strict);
     };
@@ -145,36 +193,8 @@ fn recover(bytes: &[u8], strict: ParseError) -> Result<CompatShow, ParseError> {
             file,
             warning: CompatWarning::Truncated,
         }),
-        Err(error) => {
-            if let Some(file) = duplicate_keys_show(cut.as_bytes(), &map_json_error(error)) {
-                return Ok(CompatShow::Recovered {
-                    file,
-                    warning: CompatWarning::Truncated,
-                });
-            }
-            Err(strict)
-        }
+        Err(_) => Err(strict),
     }
-}
-
-/// serde rechaza una clave conocida repetida con `duplicate field`.
-/// `serde_json::Value` (con `preserve_order`) se queda con la última, en la
-/// posición de la primera, igual que `JSON.parse`. Se reescribe ese valor y
-/// se vuelve a leer el modelo. Si el texto del error cambia, este rescate
-/// no entra y el test lo ve.
-fn duplicate_keys_show(bytes: &[u8], error: &ParseError) -> Option<ShowFile> {
-    let message = match error {
-        ParseError::Syntax { message, .. }
-        | ParseError::Shape { message, .. }
-        | ParseError::Encoding { message, .. } => message.as_str(),
-        ParseError::Empty { .. } | ParseError::NotTuple { .. } => return None,
-    };
-    if !message.contains("duplicate field") {
-        return None;
-    }
-    let value: Value = serde_json::from_slice(bytes).ok()?;
-    let rewritten = serde_json::to_vec(&value).ok()?;
-    serde_json::from_slice(&rewritten).ok()
 }
 
 fn prepare(bytes: &[u8]) -> Result<&[u8], ParseError> {
@@ -300,7 +320,7 @@ impl<'de> Visitor<'de> for ShowFileVisitor {
             )
             | None => return ShowFileVisitor::reject(),
         };
-        let show = match seq.next_element::<Show>()? {
+        let show = match seq.next_element::<Lenient<Show>>()? {
             Some(show) => show,
             None => return ShowFileVisitor::reject(),
         };

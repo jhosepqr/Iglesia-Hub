@@ -47,7 +47,7 @@ fn show_empty_matches_show_obj() {
         layout.name.as_ref().and_then(Lenient::as_str),
         Some("Default")
     );
-    assert_eq!(layout.slides.as_ref().map(Vec::len), Some(0));
+    assert_eq!(layout.slides.as_ref().map(|slides| slides.len()), Some(0));
 }
 
 #[test]

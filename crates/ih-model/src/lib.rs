@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+mod diag;
 mod error;
 mod lenient;
 mod parse;
@@ -16,12 +17,13 @@ mod presence;
 mod semantic;
 mod show;
 
+pub use diag::{CollectDiagnostics, Diagnostic, DiagnosticKind, Parsed};
 pub use error::ParseError;
 pub use indexmap::IndexMap;
 pub use lenient::{Lenient, U64Field};
 pub use parse::{
     CompatShow, CompatWarning, FsbFile, ShowFile, parse_fsb, parse_show, parse_show_compat,
-    write_show,
+    parse_show_parsed, write_show,
 };
 pub use presence::Presence;
 pub use semantic::semantic_eq;
