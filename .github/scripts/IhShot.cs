@@ -44,6 +44,21 @@ class IhShot
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int GetWindowText(IntPtr hwnd, StringBuilder sb, int max);
 
+    [DllImport("user32.dll")]
+    static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    [DllImport("user32.dll")]
+    static extern bool SetProcessDPIAware();
+
+    [DllImport("user32.dll")]
+    static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll")]
+    static extern uint GetDpiForSystem();
+
+    [DllImport("user32.dll")]
+    static extern bool SystemParametersInfo(uint action, uint param, ref RECT rect, uint winIni);
+
     struct RECT
     {
         public int Left, Top, Right, Bottom;
@@ -151,6 +166,90 @@ class IhShot
         Console.WriteLine(message);
     }
 
+    // Hay que llamarlo antes de leer la pantalla. Si no, un proceso DPI-unaware
+    // ve una resolución virtual y la ventana no coincide con el escritorio.
+    static void BecomeDpiAware()
+    {
+        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        if (SetProcessDpiAwarenessContext(new IntPtr(-4)))
+        {
+            Note("DPI: per-monitor v2");
+            return;
+        }
+        if (SetProcessDPIAware())
+        {
+            Note("DPI: system");
+            return;
+        }
+        Note("No pude marcar el proceso como DPI-aware.");
+    }
+
+    static RECT WorkArea()
+    {
+        RECT rect = new RECT();
+        // SPI_GETWORKAREA. Excluye la barra de tareas.
+        if (!SystemParametersInfo(0x0030, 0, ref rect, 0))
+            throw new InvalidOperationException("no pude leer el área de trabajo");
+        return rect;
+    }
+
+    // 1280×720 si entra en el área útil. Si no, lo más grande que entre,
+    // siempre más chico que la pantalla completa.
+    static void Fit(RECT work, int screenW, int screenH, out int w, out int h)
+    {
+        int maxW = work.Right - work.Left;
+        int maxH = work.Bottom - work.Top;
+        w = 1280;
+        h = 720;
+        if (w > maxW) w = maxW;
+        if (h > maxH) h = maxH;
+        if (w >= screenW) w = screenW - 1;
+        if (h >= screenH) h = screenH - 1;
+        if (w > maxW) w = maxW;
+        if (h > maxH) h = maxH;
+        if (w < 1 || h < 1)
+            throw new InvalidOperationException("el área de trabajo no tiene tamaño");
+    }
+
+    static int Clamp(int value, int min, int max)
+    {
+        if (value < min) return min;
+        if (value > max) return max;
+        return value;
+    }
+
+    static bool StripBlack(Bitmap bmp, int x, int y, int w, int h)
+    {
+        for (int yy = y; yy < y + h; yy++)
+        {
+            for (int xx = x; xx < x + w; xx++)
+            {
+                Color c = bmp.GetPixel(xx, yy);
+                if (c.R != 0 || c.G != 0 || c.B != 0) return false;
+            }
+        }
+        return true;
+    }
+
+    // Una franja negra en el borde es pantalla de más, no la consola.
+    static bool EdgeIsBlack(Bitmap bmp, out string where)
+    {
+        where = "";
+        int n = 8;
+        if (bmp.Width <= n * 2 || bmp.Height <= n * 2) return false;
+        if (StripBlack(bmp, bmp.Width - n, 0, n, bmp.Height))
+        {
+            where = "derecha";
+            return true;
+        }
+        if (StripBlack(bmp, 0, bmp.Height - n, bmp.Width, n))
+        {
+            where = "abajo";
+            return true;
+        }
+        return false;
+    }
+
     static int Main(string[] args)
     {
         if (args.Length < 2)
@@ -171,12 +270,29 @@ class IhShot
         Bitmap printed = null;
         try
         {
+            BecomeDpiAware();
+            int screenW = GetSystemMetrics(0);
+            int screenH = GetSystemMetrics(1);
+            RECT work = WorkArea();
+            int fitW;
+            int fitH;
+            Fit(work, screenW, screenH, out fitW, out fitH);
+            uint dpi = GetDpiForSystem();
+            if (dpi == 0) dpi = 96;
+            // GPUI pide píxeles lógicos. El tamaño de afuera lo fuerza SetWindowPos.
+            int logicalW = Clamp((int)Math.Round(fitW * 96.0 / dpi), 640, 3840);
+            int logicalH = Clamp((int)Math.Round(fitH * 96.0 / dpi), 360, 2160);
+            Note(string.Format(
+                "Escritorio {0}x{1}, área útil {2}x{3} en ({4},{5}), DPI {6}. Ventana {7}x{8} en 0,0.",
+                screenW, screenH, work.Right - work.Left, work.Bottom - work.Top,
+                work.Left, work.Top, dpi, fitW, fitH));
+
             ProcessStartInfo psi = new ProcessStartInfo(exe);
             // El binario queda en target/debug. El repo está dos niveles arriba.
             string root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(exe), "..", ".."));
             psi.WorkingDirectory = root;
             psi.UseShellExecute = false;
-            psi.EnvironmentVariables["IH_UI_SIZE"] = "1600x900";
+            psi.EnvironmentVariables["IH_UI_SIZE"] = logicalW + "x" + logicalH;
             proc = Process.Start(psi);
 
             DateTime deadline = DateTime.UtcNow.AddSeconds(30);
@@ -201,9 +317,29 @@ class IhShot
             }
 
             ShowWindow(hwnd, 9);
-            SetWindowPos(hwnd, IntPtr.Zero, 40, 40, 0, 0, 0x0041);
+            // SWP_SHOWWINDOW. Sin SWP_NOSIZE: el rectángulo queda en 0,0
+            // y dentro del área útil, por encima de la barra de tareas.
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, fitW, fitH, 0x0040);
             SetForegroundWindow(hwnd);
             System.Threading.Thread.Sleep(6000);
+            // Por si GPUI la movió al crearla. La segunda vez ya está pintada.
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, fitW, fitH, 0x0040);
+            System.Threading.Thread.Sleep(1000);
+
+            RECT placed;
+            if (!GetWindowRect(hwnd, out placed))
+                throw new InvalidOperationException("GetWindowRect falló después de ubicar la ventana");
+            bool overflow = placed.Left < 0 || placed.Top < 0
+                || placed.Right > screenW || placed.Bottom > work.Bottom;
+            Note(string.Format(
+                "Ventana ubicada en ({0},{1})-({2},{3}).",
+                placed.Left, placed.Top, placed.Right, placed.Bottom));
+            if (overflow)
+            {
+                Note(string.Format(
+                    "La ventana se sale del área útil ({0},{1})-({2},{3}).",
+                    work.Left, work.Top, work.Right, work.Bottom));
+            }
 
             try
             {
@@ -264,6 +400,17 @@ class IhShot
             if (same)
             {
                 Note(detail + " Salió de un solo color (" + color + "). GPUI no pintó la ventana, o el present no llegó al framebuffer.");
+                return 1;
+            }
+            string edge;
+            if (EdgeIsBlack(chosen, out edge))
+            {
+                Note(detail + " Tiene una franja negra al borde " + edge + ". La ventana no entró en el escritorio.");
+                return 1;
+            }
+            if (overflow)
+            {
+                Note(detail + " No es un color plano, pero el rectángulo se sale de la pantalla.");
                 return 1;
             }
             Note(detail + " No es un color plano.");

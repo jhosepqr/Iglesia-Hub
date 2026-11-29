@@ -212,7 +212,9 @@ jobs:
         if: runner.os == 'Windows' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true')
         run: cargo build -p ih-ui --locked
 
-      # Si la imagen sale de un solo color, este paso falla y el resumen
+      # Mide el escritorio y abre la ventana en 0,0, más chica que la
+      # pantalla y por encima de la barra de tareas. Si la imagen sale de
+      # un solo color o con una franja negra, este paso falla y el resumen
       # lo dice. continue-on-error: fmt, clippy, test y el job siguen.
       - name: Captura de la consola
         id: captura

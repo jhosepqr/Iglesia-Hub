@@ -23,4 +23,4 @@ cargo test -p ih-ui
 
 Ese test no abre ventana. Cubre la selección, el fundido, los faders y el tamaño de ventana. El pin de GPUI es `69e2130295c2649963eb639fc70b4f2ee8ea1624`.
 
-En Windows el binario no abre consola. Si se cae, el panic queda en `%TEMP%\ih-ui-panic.log`. El CI saca una captura a 1600×900 y la sube como `ih-ui-screenshot`. Si el PNG es de un solo color, ese paso falla y el resto del job sigue.
+En Windows el binario no abre consola. Si se cae, el panic queda en `%TEMP%\ih-ui-panic.log`. El CI mide el escritorio, abre la ventana en 0,0 con el tamaño que entra (1280×720 si cabe) y sube solo ese rectángulo como `ih-ui-screenshot`. Si el PNG es de un solo color, ese paso falla y el resto del job sigue.
