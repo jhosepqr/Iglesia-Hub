@@ -1012,28 +1012,6 @@ mod tests {
             .unwrap_or_else(|| panic!("el fixture no tiene un show con id único"))
     }
 
-    fn biblia_unica(library: &Library) -> usize {
-        let muestra = library.cards().iter().position(|card| {
-            card.kind == ItemKind::Bible
-                && card.id.as_deref() == Some("ba68940aaa8")
-                && ids_de(library, ItemKind::Bible, "ba68940aaa8") == 1
-        });
-        if let Some(index) = muestra {
-            return index;
-        }
-        library
-            .cards()
-            .iter()
-            .position(|card| {
-                card.kind == ItemKind::Bible
-                    && card
-                        .id
-                        .as_deref()
-                        .is_some_and(|id| ids_de(library, ItemKind::Bible, id) == 1)
-            })
-            .unwrap_or_else(|| panic!("el fixture no tiene una biblia con id único"))
-    }
-
     #[test]
     fn el_listado_sale_del_fixture() {
         let path = fixture();
@@ -1173,11 +1151,38 @@ mod tests {
     #[test]
     fn una_carga_por_id_de_biblia() {
         let mut library = abrir(&fixture());
-        let index = biblia_unica(&library);
+        let unica = library.cards().iter().position(|card| {
+            card.kind == ItemKind::Bible
+                && card
+                    .id
+                    .as_deref()
+                    .is_some_and(|id| ids_de(&library, ItemKind::Bible, id) == 1)
+        });
+        // En APFS y en NTFS, `B.FSB` abre como `B.fsb` y repite el id de la
+        // biblia real. `load_bible` no elige entre las dos. La carga se
+        // prueba con un archivo que tiene el id una sola vez.
+        let dir = if unica.is_none() {
+            let (dir, root) = temp_root();
+            escribir(
+                &root.join(BIBLES_FOLDER).join("libro.fsb"),
+                br#"["sola",{"name":"Sola","books":[]}]"#,
+            );
+            library = abrir(&root);
+            Some(dir)
+        } else {
+            None
+        };
+        let index = unica.unwrap_or_else(|| {
+            library
+                .cards()
+                .iter()
+                .position(|card| card.kind == ItemKind::Bible)
+                .unwrap_or_else(|| panic!("falta la biblia"))
+        });
         let id = library.cards()[index]
             .id
             .clone()
-            .unwrap_or_else(|| panic!("la biblia única no tiene id"));
+            .unwrap_or_else(|| panic!("la biblia no tiene id"));
         let job = pedir(&mut library, index, false);
         assert_eq!(job.id, id);
         let result = Library::fetch(job);
@@ -1188,6 +1193,7 @@ mod tests {
             .playback()
             .unwrap_or_else(|| panic!("la biblia no proyectó"));
         assert!(!piece.title.is_empty());
+        let _ = dir;
     }
 
     #[test]
