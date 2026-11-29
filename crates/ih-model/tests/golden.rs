@@ -42,12 +42,21 @@ fn show_empty_matches_show_obj() {
     assert!(text.contains("\"meta\":{}"), "{text}");
     assert!(text.contains("\"slides\":{}"), "{text}");
     assert!(text.contains("\"media\":{}"), "{text}");
-    let layout = &file.show.layouts.as_ref().unwrap()["layout-1"];
+    let layout = file.show.layouts.as_ref().unwrap().as_valid().unwrap()["layout-1"]
+        .as_valid()
+        .unwrap();
     assert_eq!(
         layout.name.as_ref().and_then(Lenient::as_str),
         Some("Default")
     );
-    assert_eq!(layout.slides.as_ref().map(|slides| slides.len()), Some(0));
+    assert_eq!(
+        layout
+            .slides
+            .as_ref()
+            .and_then(Lenient::as_valid)
+            .map(|slides| slides.len()),
+        Some(0)
+    );
 }
 
 #[test]
@@ -64,7 +73,7 @@ fn show_welcome_matches_create_default_show() {
         file.show.category.as_ref().and_then(Lenient::as_str),
         Some("presentation")
     );
-    let settings = file.show.settings.as_ref().unwrap();
+    let settings = file.show.settings.as_ref().unwrap().as_valid().unwrap();
     assert_eq!(
         settings.active_layout.as_ref().and_then(Lenient::as_str),
         Some("default")
@@ -73,11 +82,26 @@ fn show_welcome_matches_create_default_show() {
         settings.template.as_ref().and_then(Lenient::as_str),
         Some("header")
     );
-    let item = &file.show.slides.as_ref().unwrap()["one"]
+    let item = file.show.slides.as_ref().unwrap().as_valid().unwrap()["one"]
+        .as_valid()
+        .unwrap()
         .items
         .as_ref()
-        .unwrap()[0];
-    let value = item.lines.as_ref().unwrap()[0].text.as_ref().unwrap()[0]
+        .unwrap()
+        .as_valid()
+        .unwrap()[0]
+        .as_valid()
+        .unwrap();
+    let value = item.lines.as_ref().unwrap().as_valid().unwrap()[0]
+        .as_valid()
+        .unwrap()
+        .text
+        .as_ref()
+        .unwrap()
+        .as_valid()
+        .unwrap()[0]
+        .as_valid()
+        .unwrap()
         .value
         .as_ref()
         .and_then(Lenient::as_str);
@@ -92,9 +116,13 @@ fn show_welcome_matches_create_default_show() {
 fn unknown_field_roundtrip() {
     let (file, text) = round_trip(&fixture("show-unknown.show"));
     assert_eq!(file.show.extra["futureField"]["note"], "ñ");
-    let slide = &file.show.slides.as_ref().unwrap()["one"];
+    let slide = file.show.slides.as_ref().unwrap().as_valid().unwrap()["one"]
+        .as_valid()
+        .unwrap();
     assert_eq!(slide.extra["futureField"], "desde-el-futuro");
-    let item = &slide.items.as_ref().unwrap()[0];
+    let item = slide.items.as_ref().unwrap().as_valid().unwrap()[0]
+        .as_valid()
+        .unwrap();
     assert_eq!(item.extra["futureField"]["n"], 1);
     assert!(text.contains("\"futureField\""), "{text}");
 }
@@ -112,28 +140,61 @@ fn missing_key_is_not_invented() {
 #[test]
 fn show_song_has_two_groups_chords_and_ccli() {
     let (file, text) = round_trip(&fixture("show-song.show"));
-    let slides = file.show.slides.as_ref().unwrap();
+    let slides = file.show.slides.as_ref().unwrap().as_valid().unwrap();
     assert_eq!(
-        slides["verso"].group.as_ref().and_then(Lenient::as_str),
+        slides["verso"]
+            .as_valid()
+            .unwrap()
+            .group
+            .as_ref()
+            .and_then(Lenient::as_str),
         Some("Verso")
     );
     assert_eq!(
         slides["estribillo"]
+            .as_valid()
+            .unwrap()
             .group
             .as_ref()
             .and_then(Lenient::as_str),
         Some("Estribillo")
     );
-    let ccli = file.show.meta.as_ref().unwrap().ccli.as_ref().unwrap();
+    let ccli = file
+        .show
+        .meta
+        .as_ref()
+        .unwrap()
+        .as_valid()
+        .unwrap()
+        .ccli
+        .as_ref()
+        .unwrap();
     assert_eq!(ccli.as_str(), Some("7654321"));
     assert!(text.contains("\"CCLI\":\"7654321\""), "{text}");
-    let pos = slides["verso"].items.as_ref().unwrap()[0]
+    let pos = slides["verso"]
+        .as_valid()
+        .unwrap()
+        .items
+        .as_ref()
+        .unwrap()
+        .as_valid()
+        .unwrap()[0]
+        .as_valid()
+        .unwrap()
         .lines
         .as_ref()
+        .unwrap()
+        .as_valid()
         .unwrap()[0]
+        .as_valid()
+        .unwrap()
         .chords
         .as_ref()
+        .unwrap()
+        .as_valid()
         .unwrap()[0]
+        .as_valid()
+        .unwrap()
         .pos
         .as_ref()
         .unwrap();

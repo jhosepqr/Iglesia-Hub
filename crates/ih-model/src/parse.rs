@@ -2,12 +2,13 @@
 
 use crate::diag::{DiagnosticKind, Parsed};
 use crate::error::{NOT_TUPLE_MARK, ParseError};
-use crate::lenient::Lenient;
+use crate::lenient::read_show_object;
 use crate::show::Show;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeSeq, Serializer};
 use serde_json::Value;
 use serde_json::error::Category;
+use serde_json::value::RawValue;
 use std::fmt;
 
 /// Sobre de un `.show`: lo que `JSON.stringify([id, show])` escribe en
@@ -15,10 +16,13 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShowFile {
     pub id: String,
-    /// El show. `Duplicate` si una clave conocida venía repetida: el valor
-    /// es el last-wins. El acceso a los campos hace deref al `Show`.
-    pub show: Lenient<Show>,
+    /// El objeto show. `null`, un array o un string en ese lugar son
+    /// [`ParseError::Shape`]: el `Lenient` aplica adentro, no a la raíz.
+    pub show: Show,
     pub extra_elements: Vec<Value>,
+    /// Claves repetidas en el objeto show. No se serializan. `show` ya
+    /// tiene el valor que ganó.
+    pub root_duplicate_keys: Vec<String>,
 }
 
 impl ShowFile {
@@ -29,6 +33,13 @@ impl ShowFile {
     #[must_use]
     pub fn diagnostics(&self) -> Vec<crate::Diagnostic> {
         let mut out = Vec::new();
+        if !self.root_duplicate_keys.is_empty() {
+            out.push(crate::Diagnostic {
+                path: String::new(),
+                kind: DiagnosticKind::DuplicateKey,
+                message: crate::diag::duplicate_message(&self.root_duplicate_keys),
+            });
+        }
         crate::CollectDiagnostics::collect_diagnostics(&self.show, "", &mut out);
         out
     }
@@ -320,10 +331,11 @@ impl<'de> Visitor<'de> for ShowFileVisitor {
             )
             | None => return ShowFileVisitor::reject(),
         };
-        let show = match seq.next_element::<Lenient<Show>>()? {
-            Some(show) => show,
+        let raw = match seq.next_element::<Box<RawValue>>()? {
+            Some(raw) => raw,
             None => return ShowFileVisitor::reject(),
         };
+        let (show, root_duplicate_keys) = read_show_object(raw)?;
         let mut extra_elements = Vec::new();
         while let Some(element) = seq.next_element::<Value>()? {
             extra_elements.push(element);
@@ -332,6 +344,7 @@ impl<'de> Visitor<'de> for ShowFileVisitor {
             id,
             show,
             extra_elements,
+            root_duplicate_keys,
         })
     }
 

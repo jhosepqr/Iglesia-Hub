@@ -265,7 +265,9 @@ fn crlf_is_accepted() {
 fn rtl_text_has_no_direction_marks() {
     let bytes = "[\"id\",{\"slides\":{\"s\":{\"notes\":\"שלום\",\"items\":[{\"lines\":[{\"text\":[{\"value\":\"שלום עליך\"}]}]}]}}}]";
     let (file, text) = round_trip(bytes.as_bytes());
-    let notes = file.show.slides.as_ref().unwrap()["s"]
+    let notes = file.show.slides.as_ref().unwrap().as_valid().unwrap()["s"]
+        .as_valid()
+        .unwrap()
         .notes
         .as_ref()
         .and_then(Lenient::as_str)
@@ -282,15 +284,25 @@ fn rtl_text_has_no_direction_marks() {
 #[test]
 fn emoji_chord_pos_utf16() {
     let (file, _) = round_trip(&common::fixture("show-unicode.show"));
-    let lines = file.show.slides.as_ref().unwrap()["s1"]
+    let lines = file.show.slides.as_ref().unwrap().as_valid().unwrap()["s1"]
+        .as_valid()
+        .unwrap()
         .items
         .as_ref()
+        .unwrap()
+        .as_valid()
         .unwrap()[0]
+        .as_valid()
+        .unwrap()
         .lines
         .as_ref()
+        .unwrap()
+        .as_valid()
         .unwrap();
-    let emoji_line = &lines[0];
-    let emoji_text = emoji_line.text.as_ref().unwrap()[0]
+    let emoji_line = lines[0].as_valid().unwrap();
+    let emoji_text = emoji_line.text.as_ref().unwrap().as_valid().unwrap()[0]
+        .as_valid()
+        .unwrap()
         .value
         .as_ref()
         .and_then(Lenient::as_str)
@@ -302,11 +314,25 @@ fn emoji_chord_pos_utf16() {
             break;
         }
     }
-    let pos = emoji_line.chords.as_ref().unwrap()[0].pos.as_ref().unwrap();
+    let pos = emoji_line.chords.as_ref().unwrap().as_valid().unwrap()[0]
+        .as_valid()
+        .unwrap()
+        .pos
+        .as_ref()
+        .unwrap();
     assert_eq!(pos, &Lenient::Valid(utf16_len(&through_emoji) as u64));
     assert_ne!(utf16_len(&through_emoji), through_emoji.chars().count());
 
-    let combining = lines[1].text.as_ref().unwrap()[0]
+    let combining = lines[1]
+        .as_valid()
+        .unwrap()
+        .text
+        .as_ref()
+        .unwrap()
+        .as_valid()
+        .unwrap()[0]
+        .as_valid()
+        .unwrap()
         .value
         .as_ref()
         .and_then(Lenient::as_str)
@@ -315,7 +341,16 @@ fn emoji_chord_pos_utf16() {
     let prefix: String = combining.chars().take(2).collect();
     assert_eq!(utf16_len(&prefix), 2);
     assert_eq!(
-        lines[1].chords.as_ref().unwrap()[0]
+        lines[1]
+            .as_valid()
+            .unwrap()
+            .chords
+            .as_ref()
+            .unwrap()
+            .as_valid()
+            .unwrap()[0]
+            .as_valid()
+            .unwrap()
             .pos
             .as_ref()
             .unwrap()
@@ -323,7 +358,16 @@ fn emoji_chord_pos_utf16() {
         Some(2)
     );
 
-    let hebrew = lines[2].text.as_ref().unwrap()[0]
+    let hebrew = lines[2]
+        .as_valid()
+        .unwrap()
+        .text
+        .as_ref()
+        .unwrap()
+        .as_valid()
+        .unwrap()[0]
+        .as_valid()
+        .unwrap()
         .value
         .as_ref()
         .and_then(Lenient::as_str)
@@ -334,17 +378,25 @@ fn emoji_chord_pos_utf16() {
 #[test]
 fn legacy_keys_are_fields_not_extra() {
     let (file, _) = round_trip(&common::fixture("show-song.show"));
-    let slide = &file.show.slides.as_ref().unwrap()["verso"];
-    let item = &slide.items.as_ref().unwrap()[0];
+    let slide = file.show.slides.as_ref().unwrap().as_valid().unwrap()["verso"]
+        .as_valid()
+        .unwrap();
+    let item = slide.items.as_ref().unwrap().as_valid().unwrap()[0]
+        .as_valid()
+        .unwrap();
     assert_eq!(
         item.timer_id.as_ref().and_then(Lenient::as_str),
         Some("timer-pre-1.5.0")
     );
     assert!(!item.extra.contains_key("timerId"));
-    let layout = &file.show.layouts.as_ref().unwrap()["principal"];
+    let layout = file.show.layouts.as_ref().unwrap().as_valid().unwrap()["principal"]
+        .as_valid()
+        .unwrap();
     assert!(layout.recording.as_ref().is_some());
     assert!(!layout.extra.contains_key("recording"));
-    let path = file.show.media.as_ref().unwrap()["loop"]
+    let path = file.show.media.as_ref().unwrap().as_valid().unwrap()["loop"]
+        .as_valid()
+        .unwrap()
         .path
         .as_ref()
         .unwrap();
@@ -355,8 +407,9 @@ fn legacy_keys_are_fields_not_extra() {
 fn default_show_does_not_invent_keys() {
     let file = ShowFile {
         id: "vacio".into(),
-        show: Lenient::Valid(Show::default()),
+        show: Show::default(),
         extra_elements: Vec::new(),
+        root_duplicate_keys: Vec::new(),
     };
     let text = String::from_utf8(write_show(&file).unwrap()).unwrap();
     assert_eq!(text, "[\"vacio\",{}]");
@@ -402,7 +455,9 @@ fn duplicate_known_key_strict_fails_compat_keeps_last() {
     };
     assert_eq!(warning, CompatWarning::DuplicateKeys);
     assert_eq!(
-        file.show.slides.as_ref().unwrap()["s"]
+        file.show.slides.as_ref().unwrap().as_valid().unwrap()["s"]
+            .as_valid()
+            .unwrap()
             .notes
             .as_ref()
             .and_then(Lenient::as_str),

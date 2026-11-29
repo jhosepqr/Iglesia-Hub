@@ -25,6 +25,8 @@ fn timestamps_created(file: &ShowFile) -> &U64Field {
         .timestamps
         .as_ref()
         .unwrap()
+        .as_valid()
+        .unwrap()
         .created
         .as_ref()
         .unwrap()
@@ -35,18 +37,34 @@ fn first_pos(file: &ShowFile) -> &U64Field {
         .slides
         .as_ref()
         .unwrap()
+        .as_valid()
+        .unwrap()
         .values()
         .next()
         .unwrap()
+        .as_valid()
+        .unwrap()
         .items
         .as_ref()
+        .unwrap()
+        .as_valid()
         .unwrap()[0]
+        .as_valid()
+        .unwrap()
         .lines
         .as_ref()
+        .unwrap()
+        .as_valid()
         .unwrap()[0]
+        .as_valid()
+        .unwrap()
         .chords
         .as_ref()
+        .unwrap()
+        .as_valid()
         .unwrap()[0]
+        .as_valid()
+        .unwrap()
         .pos
         .as_ref()
         .unwrap()
@@ -58,7 +76,7 @@ fn f64_roundtrip_timestamps_and_pos() {
         r#"{"timestamps":{"created":1700000000000,"modified":1700000000001,"used":null},"slides":{"s":{"items":[{"volume":1.5,"lines":[{"chords":[{"pos":4}]}]}]}}}"#,
     );
     let file = show_of(&bytes);
-    let timestamps = file.show.timestamps.as_ref().unwrap();
+    let timestamps = file.show.timestamps.as_ref().unwrap().as_valid().unwrap();
     assert_eq!(
         timestamps.created.as_ref().unwrap().as_u64(),
         Some(1_700_000_000_000)
@@ -70,10 +88,16 @@ fn f64_roundtrip_timestamps_and_pos() {
     assert_eq!(timestamps.used, Presence::Null);
     assert_eq!(first_pos(&file).as_u64(), Some(4));
 
-    let item = &file.show.slides.as_ref().unwrap()["s"]
+    let item = file.show.slides.as_ref().unwrap().as_valid().unwrap()["s"]
+        .as_valid()
+        .unwrap()
         .items
         .as_ref()
-        .unwrap()[0];
+        .unwrap()
+        .as_valid()
+        .unwrap()[0]
+        .as_valid()
+        .unwrap();
     assert_eq!(item.volume, Presence::Value(Lenient::Valid(1.5)));
 
     let written = write_show(&file).unwrap();
@@ -87,10 +111,16 @@ fn f64_roundtrip_timestamps_and_pos() {
     assert!(text.contains("\"used\":null"), "{text}");
 
     let again = show_of(text.as_bytes());
-    let volume = again.show.slides.as_ref().unwrap()["s"]
+    let volume = again.show.slides.as_ref().unwrap().as_valid().unwrap()["s"]
+        .as_valid()
+        .unwrap()
         .items
         .as_ref()
+        .unwrap()
+        .as_valid()
         .unwrap()[0]
+        .as_valid()
+        .unwrap()
         .volume
         .as_ref()
         .and_then(Lenient::as_f64)
@@ -105,10 +135,16 @@ fn f64_roundtrip_float_bits() {
     // quedado. Se comparan bits, no la grafía.
     let bytes = envelope(r#"{"slides":{"s":{"items":[{"volume":0.1,"speed":2.5}]}}}"#);
     let file = show_of(&bytes);
-    let item = &file.show.slides.as_ref().unwrap()["s"]
+    let item = file.show.slides.as_ref().unwrap().as_valid().unwrap()["s"]
+        .as_valid()
+        .unwrap()
         .items
         .as_ref()
-        .unwrap()[0];
+        .unwrap()
+        .as_valid()
+        .unwrap()[0]
+        .as_valid()
+        .unwrap();
     let volume = item.volume.as_ref().and_then(Lenient::as_f64).unwrap();
     let speed = item.speed.as_ref().and_then(Lenient::as_f64).unwrap();
     assert_eq!(volume.to_bits(), 0.1_f64.to_bits());
@@ -116,10 +152,16 @@ fn f64_roundtrip_float_bits() {
 
     let written = write_show(&file).unwrap();
     let again = show_of(&written);
-    let item = &again.show.slides.as_ref().unwrap()["s"]
+    let item = again.show.slides.as_ref().unwrap().as_valid().unwrap()["s"]
+        .as_valid()
+        .unwrap()
         .items
         .as_ref()
-        .unwrap()[0];
+        .unwrap()
+        .as_valid()
+        .unwrap()[0]
+        .as_valid()
+        .unwrap();
     assert_eq!(
         item.volume
             .as_ref()
@@ -198,16 +240,22 @@ fn u64_tolerant_keeps_fraction_and_negative() {
         r#"{"timestamps":{"created":1.5,"modified":-1,"used":1e3},"slides":{"s":{"settings":{"resolution":{"width":-0,"height":18446744073709551616}},"items":[{"lines":[{"chords":[{"pos":1.50}]}]}]}}}"#,
     );
     let file = show_of(&bytes);
-    let timestamps = file.show.timestamps.as_ref().unwrap();
+    let timestamps = file.show.timestamps.as_ref().unwrap().as_valid().unwrap();
     assert_eq!(timestamps.created.as_ref().unwrap().raw_json(), Some("1.5"));
     assert_eq!(timestamps.modified.as_ref().unwrap().raw_json(), Some("-1"));
     assert_eq!(timestamps.used.as_ref().unwrap().raw_json(), Some("1e3"));
-    let resolution = file.show.slides.as_ref().unwrap()["s"]
+    let resolution = file.show.slides.as_ref().unwrap().as_valid().unwrap()["s"]
+        .as_valid()
+        .unwrap()
         .settings
         .as_ref()
         .unwrap()
+        .as_valid()
+        .unwrap()
         .resolution
         .as_ref()
+        .unwrap()
+        .as_valid()
         .unwrap();
     assert_eq!(resolution.width.as_ref().unwrap().raw_json(), Some("-0"));
     assert_eq!(
@@ -239,7 +287,7 @@ fn u64_tolerant_keeps_fraction_and_negative() {
     assert!(!text.contains("\"pos\":1.5,"), "{text}");
 
     let again = show_of(text.as_bytes());
-    let again_ts = again.show.timestamps.as_ref().unwrap();
+    let again_ts = again.show.timestamps.as_ref().unwrap().as_valid().unwrap();
     assert_eq!(again_ts.created.as_ref().unwrap().raw_json(), Some("1.5"));
     assert_eq!(again_ts.modified.as_ref().unwrap().raw_json(), Some("-1"));
     assert_eq!(again_ts.used.as_ref().unwrap().raw_json(), Some("1e3"));

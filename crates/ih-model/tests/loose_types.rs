@@ -30,7 +30,7 @@ fn meta_ccli_and_year_as_numbers() {
     let input = r#"["id",{"meta":{"CCLI":12345,"year":2020}}]"#;
     assert_exact(input);
     let file = parse_show(input.as_bytes()).unwrap();
-    let meta = file.show.meta.as_ref().unwrap();
+    let meta = file.show.meta.as_ref().unwrap().as_valid().unwrap();
     assert_eq!(meta.ccli.as_ref().unwrap().raw_json(), Some("12345"));
     assert_eq!(meta.year.as_ref().unwrap().raw_json(), Some("2020"));
     assert!(meta.ccli.as_ref().unwrap().as_str().is_none());
@@ -41,7 +41,9 @@ fn notes_as_number() {
     let input = r#"["id",{"slides":{"s":{"notes":5}}}]"#;
     assert_exact(input);
     let file = parse_show(input.as_bytes()).unwrap();
-    let notes = file.show.slides.as_ref().unwrap()["s"]
+    let notes = file.show.slides.as_ref().unwrap().as_valid().unwrap()["s"]
+        .as_valid()
+        .unwrap()
         .notes
         .as_ref()
         .unwrap();
@@ -76,6 +78,8 @@ fn timestamps_created_as_string() {
         .timestamps
         .as_ref()
         .unwrap()
+        .as_valid()
+        .unwrap()
         .created
         .as_ref()
         .unwrap();
@@ -97,13 +101,15 @@ fn show_loose_types_roundtrip_bytes() {
         Some("\"true\"")
     );
     assert_eq!(file.show.name.as_ref().unwrap().raw_json(), Some("12"));
-    let meta = file.show.meta.as_ref().unwrap();
+    let meta = file.show.meta.as_ref().unwrap().as_valid().unwrap();
     assert_eq!(meta.ccli.as_ref().unwrap().raw_json(), Some("12345"));
     assert_eq!(meta.year.as_ref().unwrap().raw_json(), Some("2020"));
     assert_eq!(
         file.show
             .timestamps
             .as_ref()
+            .unwrap()
+            .as_valid()
             .unwrap()
             .created
             .as_ref()
@@ -112,7 +118,9 @@ fn show_loose_types_roundtrip_bytes() {
         Some("\"1700\"")
     );
     assert_eq!(
-        file.show.slides.as_ref().unwrap()["s"]
+        file.show.slides.as_ref().unwrap().as_valid().unwrap()["s"]
+            .as_valid()
+            .unwrap()
             .notes
             .as_ref()
             .unwrap()

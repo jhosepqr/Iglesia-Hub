@@ -17,7 +17,6 @@ use serde::de::{self, Deserialize, DeserializeOwned, Deserializer, MapAccess, Vi
 use serde::ser::{Serialize, Serializer};
 use serde_json::value::RawValue;
 use std::fmt;
-use std::ops::Deref;
 
 /// `Valid` cuando el token es `T`. `Raw` conserva el texto JSON y el motivo.
 /// `Duplicate` es un objeto con una clave repetida: queda el último valor,
@@ -43,14 +42,21 @@ pub type U64Field = Lenient<u64>;
 impl<T> Lenient<T> {
     /// Token original, si no era `T`.
     #[must_use]
-    pub fn raw_json(&self) -> Option<&str> {
+    pub fn as_raw(&self) -> Option<&RawValue> {
         match self {
             Self::Valid(_) | Self::Duplicate { .. } => None,
-            Self::Raw { raw, .. } => Some(raw.get()),
+            Self::Raw { raw, .. } => Some(raw),
         }
     }
 
+    /// Texto JSON del token original, si no era `T`.
+    #[must_use]
+    pub fn raw_json(&self) -> Option<&str> {
+        self.as_raw().map(RawValue::get)
+    }
+
     /// El valor tipado, si el token era `T` o se recuperó con last-wins.
+    /// Un `Raw` devuelve `None`. No entra en pánico.
     #[must_use]
     pub fn as_valid(&self) -> Option<&T> {
         match self {
@@ -89,19 +95,6 @@ impl Lenient<bool> {
     #[must_use]
     pub fn as_bool(&self) -> Option<bool> {
         self.as_valid().copied()
-    }
-}
-
-impl<T> Deref for Lenient<T> {
-    type Target = T;
-
-    /// El valor tipado. Un `Raw` no tiene `T`: el acceso es de quien ya
-    /// sabe que el nodo parseó. El parser no llama a esto.
-    fn deref(&self) -> &Self::Target {
-        match self.as_valid() {
-            Some(value) => value,
-            None => panic!("Lenient::Raw no tiene valor tipado"),
-        }
     }
 }
 
@@ -182,6 +175,23 @@ where
         // `1.5`). Un `visit_f64` propio perdería esa grafía.
         let raw = Box::<RawValue>::deserialize(deserializer)?;
         interpret(raw)
+    }
+}
+
+/// Lee el objeto show de la tupla. Un token que no es ese objeto es error:
+/// no queda `Raw` en la raíz. Una clave repetida se recupera en ese objeto.
+pub(crate) fn read_show_object<T, E>(raw: Box<RawValue>) -> Result<(T, Vec<String>), E>
+where
+    T: DeserializeOwned + 'static,
+    E: de::Error,
+{
+    match interpret(raw)? {
+        Lenient::Valid(value) => Ok((value, Vec::new())),
+        Lenient::Duplicate { value, keys } => Ok((value, keys)),
+        Lenient::Raw { raw, .. } => Err(E::custom(format!(
+            "invalid type: expected a show object, got {}",
+            raw.get()
+        ))),
     }
 }
 

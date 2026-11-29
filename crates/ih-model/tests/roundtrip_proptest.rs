@@ -196,8 +196,9 @@ proptest! {
         };
         let file = ShowFile {
             id: "prop".into(),
-            show: loose(show),
+            show,
             extra_elements: Vec::new(),
+            root_duplicate_keys: Vec::new(),
         };
         let written = write_show(&file).unwrap();
         let again = parse_show(&written).unwrap();
@@ -289,8 +290,9 @@ proptest! {
         };
         let file = ShowFile {
             id: "prop".into(),
-            show: loose(show),
+            show,
             extra_elements: vec![Value::Array(vec![]), Value::Null],
+            root_duplicate_keys: Vec::new(),
         };
         let written = write_show(&file).unwrap();
         let text = String::from_utf8(written.clone()).unwrap();
