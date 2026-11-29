@@ -176,20 +176,65 @@ class IhShot
         Console.WriteLine(message);
     }
 
-    // Ventana ya pintada, sin input. % de un núcleo: 100 es un núcleo entero.
-    static void NoteIdleCpu(Process proc)
+    class Session
     {
-        if (proc == null || proc.HasExited) return;
+        public Process Proc;
+        public IntPtr Hwnd;
+        public RECT Placed;
+        public bool Overflow;
+    }
+
+    // Ventana ya pintada, sin input. % de un núcleo: 100 es un núcleo entero.
+    static bool SampleCpu(Process proc, string label)
+    {
+        if (proc == null || proc.HasExited)
+        {
+            Note("CPU " + label + ": no se pudo medir.");
+            return false;
+        }
         proc.Refresh();
         TimeSpan start = proc.TotalProcessorTime;
         System.Threading.Thread.Sleep(3000);
-        if (proc.HasExited) return;
+        if (proc.HasExited)
+        {
+            Note("CPU " + label + ": no se pudo medir.");
+            return false;
+        }
         proc.Refresh();
         double used = (proc.TotalProcessorTime - start).TotalMilliseconds;
         double pct = used / 3000.0 * 100.0;
         Note(string.Format(
-            "CPU idle de ih-ui: {0:0.0}% de un núcleo ({1:0} ms en 3 s).",
-            pct, used));
+            "CPU {0}: {1:0.0}% de un núcleo ({2:0} ms en 3 s).",
+            label, pct, used));
+        return true;
+    }
+
+    static void Kill(Process proc)
+    {
+        if (proc == null) return;
+        try
+        {
+            if (!proc.HasExited)
+            {
+                ProcessStartInfo kill = new ProcessStartInfo(
+                    "taskkill.exe",
+                    "/PID " + proc.Id + " /T /F");
+                kill.CreateNoWindow = true;
+                kill.UseShellExecute = false;
+                Process killer = Process.Start(kill);
+                if (killer != null) killer.WaitForExit();
+                proc.WaitForExit(5000);
+            }
+        }
+        catch (Exception)
+        {
+        }
+        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (FindWindow(null, "Iglesia Hub") == IntPtr.Zero) return;
+            System.Threading.Thread.Sleep(100);
+        }
     }
 
     // Hay que llamarlo antes de leer la pantalla. Si no, un proceso DPI-unaware
@@ -276,6 +321,101 @@ class IhShot
         return false;
     }
 
+    static Session OpenSettled(
+        string exe, string extraArgs, string logicalSize, int fitW, int fitH, RECT work, int screenW)
+    {
+        ProcessStartInfo psi = new ProcessStartInfo(exe);
+        string root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(exe), "..", ".."));
+        psi.WorkingDirectory = root;
+        psi.UseShellExecute = false;
+        psi.EnvironmentVariables["IH_UI_SIZE"] = logicalSize;
+        if (!string.IsNullOrEmpty(extraArgs)) psi.Arguments = extraArgs;
+        Process proc = Process.Start(psi);
+
+        DateTime deadline = DateTime.UtcNow.AddSeconds(30);
+        IntPtr hwnd = IntPtr.Zero;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (proc.HasExited)
+            {
+                Note("ih-ui " + extraArgs + " terminó con código " + proc.ExitCode + " antes de abrir la ventana");
+                DumpPanic();
+                return null;
+            }
+            hwnd = FindWindow(null, "Iglesia Hub");
+            if (hwnd != IntPtr.Zero) break;
+            System.Threading.Thread.Sleep(250);
+        }
+        if (hwnd == IntPtr.Zero)
+        {
+            Note("no apareció la ventana 'Iglesia Hub' (" + extraArgs + "). Ventanas visibles: " + VisibleTitles());
+            DumpPanic();
+            Kill(proc);
+            return null;
+        }
+
+        ShowWindow(hwnd, 9);
+        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, fitW, fitH, 0x0040);
+        SetForegroundWindow(hwnd);
+        System.Threading.Thread.Sleep(6000);
+        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, fitW, fitH, 0x0040);
+        System.Threading.Thread.Sleep(500);
+        RECT frame;
+        RECT outer;
+        if (VisibleFrame(hwnd, out frame) && GetWindowRect(hwnd, out outer))
+        {
+            int dx = -frame.Left;
+            int dy = -frame.Top;
+            if (dx != 0 || dy != 0)
+            {
+                SetWindowPos(hwnd, IntPtr.Zero, outer.Left + dx, outer.Top + dy, fitW, fitH, 0x0040);
+            }
+        }
+        System.Threading.Thread.Sleep(1000);
+
+        Session session = new Session();
+        session.Proc = proc;
+        session.Hwnd = hwnd;
+        if (!VisibleFrame(hwnd, out session.Placed))
+        {
+            if (!GetWindowRect(hwnd, out session.Placed))
+            {
+                Note("GetWindowRect falló después de ubicar la ventana (" + extraArgs + ")");
+                Kill(proc);
+                return null;
+            }
+        }
+        session.Overflow = session.Placed.Left < 0 || session.Placed.Top < 0
+            || session.Placed.Right > screenW || session.Placed.Bottom > work.Bottom;
+        string tag = string.IsNullOrEmpty(extraArgs) ? "consola" : extraArgs;
+        Note(string.Format(
+            "Ventana {0} visible en ({1},{2})-({3},{4}).",
+            tag, session.Placed.Left, session.Placed.Top, session.Placed.Right, session.Placed.Bottom));
+        return session;
+    }
+
+    static bool MeasureVariant(
+        string exe, string extraArgs, string label, string logicalSize, int fitW, int fitH, RECT work, int screenW)
+    {
+        try
+        {
+            Session session = OpenSettled(exe, extraArgs, logicalSize, fitW, fitH, work, screenW);
+            if (session == null)
+            {
+                Note("CPU " + label + ": no se pudo medir.");
+                return false;
+            }
+            bool ok = SampleCpu(session.Proc, label);
+            Kill(session.Proc);
+            return ok;
+        }
+        catch (Exception ex)
+        {
+            Note("CPU " + label + ": no se pudo medir. " + ex.Message);
+            return false;
+        }
+    }
+
     static int Main(string[] args)
     {
         if (args.Length < 2)
@@ -313,68 +453,20 @@ class IhShot
                 screenW, screenH, work.Right - work.Left, work.Bottom - work.Top,
                 work.Left, work.Top, dpi, fitW, fitH));
 
-            ProcessStartInfo psi = new ProcessStartInfo(exe);
-            // El binario queda en target/debug. El repo está dos niveles arriba.
-            string root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(exe), "..", ".."));
-            psi.WorkingDirectory = root;
-            psi.UseShellExecute = false;
-            psi.EnvironmentVariables["IH_UI_SIZE"] = logicalW + "x" + logicalH;
-            proc = Process.Start(psi);
+            string logicalSize = logicalW + "x" + logicalH;
+            bool cpuOk = true;
+            if (!MeasureVariant(exe, "--empty", "(a) ventana vacía", logicalSize, fitW, fitH, work, screenW))
+                cpuOk = false;
+            if (!MeasureVariant(exe, "--muted", "(b) consola muteada", logicalSize, fitW, fitH, work, screenW))
+                cpuOk = false;
 
-            DateTime deadline = DateTime.UtcNow.AddSeconds(30);
-            IntPtr hwnd = IntPtr.Zero;
-            while (DateTime.UtcNow < deadline)
-            {
-                if (proc.HasExited)
-                {
-                    Note("ih-ui terminó con código " + proc.ExitCode + " antes de abrir la ventana");
-                    DumpPanic();
-                    return 1;
-                }
-                hwnd = FindWindow(null, "Iglesia Hub");
-                if (hwnd != IntPtr.Zero) break;
-                System.Threading.Thread.Sleep(250);
-            }
-            if (hwnd == IntPtr.Zero)
-            {
-                Note("no apareció la ventana 'Iglesia Hub'. Ventanas visibles: " + VisibleTitles());
-                DumpPanic();
-                return 1;
-            }
-
-            ShowWindow(hwnd, 9);
-            // SWP_SHOWWINDOW. Sin SWP_NOSIZE: el rectángulo queda en 0,0
-            // y dentro del área útil, por encima de la barra de tareas.
-            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, fitW, fitH, 0x0040);
-            SetForegroundWindow(hwnd);
-            System.Threading.Thread.Sleep(6000);
-            // Por si GPUI la movió al crearla. La segunda vez ya está pintada.
-            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, fitW, fitH, 0x0040);
-            System.Threading.Thread.Sleep(500);
-            RECT frame;
-            RECT outer;
-            if (VisibleFrame(hwnd, out frame) && GetWindowRect(hwnd, out outer))
-            {
-                int dx = -frame.Left;
-                int dy = -frame.Top;
-                if (dx != 0 || dy != 0)
-                {
-                    SetWindowPos(hwnd, IntPtr.Zero, outer.Left + dx, outer.Top + dy, fitW, fitH, 0x0040);
-                }
-            }
-            System.Threading.Thread.Sleep(1000);
-
-            RECT placed;
-            if (!VisibleFrame(hwnd, out placed))
-            {
-                if (!GetWindowRect(hwnd, out placed))
-                    throw new InvalidOperationException("GetWindowRect falló después de ubicar la ventana");
-            }
-            bool overflow = placed.Left < 0 || placed.Top < 0
-                || placed.Right > screenW || placed.Bottom > work.Bottom;
-            Note(string.Format(
-                "Ventana visible en ({0},{1})-({2},{3}).",
-                placed.Left, placed.Top, placed.Right, placed.Bottom));
+            Session session = OpenSettled(exe, "", logicalSize, fitW, fitH, work, screenW);
+            if (session == null) return 1;
+            proc = session.Proc;
+            IntPtr hwnd = session.Hwnd;
+            RECT placed = session.Placed;
+            bool overflow = session.Overflow;
+            if (!SampleCpu(proc, "(c) consola con medidor")) cpuOk = false;
             if (overflow)
             {
                 Note(string.Format(
@@ -454,8 +546,12 @@ class IhShot
                 Note(detail + " No es un color plano, pero el rectángulo se sale de la pantalla.");
                 return 1;
             }
-            NoteIdleCpu(proc);
             Note(detail + " No es un color plano.");
+            if (!cpuOk)
+            {
+                Note("Faltó alguna medición de CPU.");
+                return 1;
+            }
             return 0;
         }
         catch (Exception ex)
@@ -466,22 +562,7 @@ class IhShot
         }
         finally
         {
-            if (proc != null && !proc.HasExited)
-            {
-                try
-                {
-                    ProcessStartInfo kill = new ProcessStartInfo(
-                        "taskkill.exe",
-                        "/PID " + proc.Id + " /T /F");
-                    kill.CreateNoWindow = true;
-                    kill.UseShellExecute = false;
-                    Process killer = Process.Start(kill);
-                    if (killer != null) killer.WaitForExit();
-                }
-                catch (Exception)
-                {
-                }
-            }
+            Kill(proc);
             if (screen != null) screen.Dispose();
             if (printed != null) printed.Dispose();
         }

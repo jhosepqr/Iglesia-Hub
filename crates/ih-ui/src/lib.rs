@@ -15,10 +15,20 @@ mod view;
 /// Abre la consola. En un sistema sin este pin de GPUI, avisa y sale.
 ///
 /// El tamaño sale de `--size 1600x900` o de `IH_UI_SIZE`. El argumento gana.
+/// `--empty` abre una ventana vacía. `--muted` abre la consola con los tres
+/// canales muteados.
 pub fn run() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
     let env = std::env::var("IH_UI_SIZE").ok();
-    let window = match size::resolve_window_size(std::env::args().skip(1), env.as_deref()) {
+    let window = match size::resolve_window_size(&args, env.as_deref()) {
         Ok(window) => window,
+        Err(message) => {
+            eprintln!("ih-ui: {message}");
+            std::process::exit(1);
+        }
+    };
+    let mode = match size::resolve_window_mode(&args) {
+        Ok(mode) => mode,
         Err(message) => {
             eprintln!("ih-ui: {message}");
             std::process::exit(1);
@@ -26,10 +36,10 @@ pub fn run() {
     };
     remember_panics();
     #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
-    view::run(window);
+    view::run(window, mode);
     #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "windows")))]
     {
-        let _ = window;
+        let _ = (window, mode);
         eprintln!("ih-ui: este prototipo no abre ventana en este sistema.");
         std::process::exit(1);
     }

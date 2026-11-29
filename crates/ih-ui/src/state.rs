@@ -150,6 +150,13 @@ impl Mixer {
         Some(channel.muted)
     }
 
+    /// Mutea los tres canales. El nivel de cada fader queda donde estaba.
+    pub fn mute_all(&mut self) {
+        for channel in &mut self.channels {
+            channel.muted = true;
+        }
+    }
+
     /// Promedio de los niveles efectivos, recortado a 1.
     #[must_use]
     pub fn meter_gain(&self) -> f32 {
@@ -386,6 +393,11 @@ impl ConsoleState {
         self.mixer.toggle_mute(index)
     }
 
+    /// Mutea los tres canales. Los faders no se mueven y el medidor queda en silencio.
+    pub fn mute_all(&mut self) {
+        self.mixer.mute_all();
+    }
+
     #[must_use]
     pub fn meters(&self, now: Duration) -> [f32; 2] {
         self.mixer.meters(now)
@@ -535,8 +547,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        ConsoleState, FADE_MS, METER_HZ, METER_TICK, Mixer, Monitor, Picture, Slot, drag_follows,
-        format_db, gain_to_db, grab_after, meter_is_live, meter_levels,
+        Channel, ConsoleState, FADE_MS, METER_HZ, METER_TICK, Mixer, Monitor, Picture, Slot,
+        drag_follows, format_db, gain_to_db, grab_after, meter_is_live, meter_levels,
     };
     use crate::mock::{Layout, Show, SlideData, show, slide};
 
@@ -947,6 +959,29 @@ mod tests {
         assert_eq!(Mixer::level_from_track(0.25), 0.75);
         assert_eq!(Mixer::level_from_track(-0.4), 1.0);
         assert_eq!(Mixer::level_from_track(1.8), 0.0);
+    }
+
+    #[test]
+    fn mute_all_apaga_el_medidor_y_deja_los_faders() {
+        let mut estado = ConsoleState::demo();
+        let niveles: Vec<f32> = estado
+            .mixer()
+            .channels()
+            .iter()
+            .map(|channel| channel.level())
+            .collect();
+        assert!(estado.mixer().meter_gain() > 0.0);
+        estado.mute_all();
+        assert!(estado.mixer().channels().iter().all(Channel::is_muted));
+        assert_eq!(estado.mixer().meter_gain(), 0.0);
+        assert!(!meter_is_live(estado.mixer().meter_gain()));
+        let despues: Vec<f32> = estado
+            .mixer()
+            .channels()
+            .iter()
+            .map(|channel| channel.level())
+            .collect();
+        assert_eq!(niveles, despues);
     }
 
     #[test]

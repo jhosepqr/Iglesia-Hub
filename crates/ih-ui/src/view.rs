@@ -12,7 +12,7 @@ use gpui::{
     rgb, size,
 };
 
-use crate::size::WindowSize;
+use crate::size::{WindowMode, WindowSize};
 use crate::state::{
     ConsoleState, Layer, METER_TICK, Mixer, Monitor, Picture, drag_follows, format_db, grab_after,
     meter_is_live, meter_levels,
@@ -50,36 +50,61 @@ struct Vu {
     ticking: bool,
 }
 
-pub fn run(window_size: WindowSize) {
+pub fn run(window_size: WindowSize, mode: WindowMode) {
     Application::new().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(
-            None,
-            size(px(window_size.width as f32), px(window_size.height as f32)),
-            cx,
-        );
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Iglesia Hub".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            |_, cx| cx.new(Console::new),
-        )
-        .expect("abrir la ventana de la consola");
+        let options = window_options(window_size, cx);
+        match mode {
+            WindowMode::Empty => {
+                cx.open_window(options, |_, cx| cx.new(|_cx| Empty))
+                    .expect("abrir la ventana vacía");
+            }
+            WindowMode::Console | WindowMode::Muted => {
+                let muted = mode == WindowMode::Muted;
+                cx.open_window(options, move |_, cx| {
+                    cx.new(move |cx| Console::new(cx, muted))
+                })
+                .expect("abrir la ventana de la consola");
+            }
+        }
         cx.activate(true);
     });
 }
 
+fn window_options(window_size: WindowSize, cx: &mut App) -> WindowOptions {
+    let bounds = Bounds::centered(
+        None,
+        size(px(window_size.width as f32), px(window_size.height as f32)),
+        cx,
+    );
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Iglesia Hub".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+struct Empty;
+
+impl Render for Empty {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().bg(rgb(CANVAS))
+    }
+}
+
 impl Console {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(cx: &mut Context<Self>, muted: bool) -> Self {
         let console = cx.weak_entity();
         let board = cx.new(|_| Board { console });
         let meter = cx.new(|_| Vu::new());
+        let mut state = ConsoleState::demo();
+        if muted {
+            state.mute_all();
+        }
         Self {
-            state: ConsoleState::demo(),
+            state,
             focus: cx.focus_handle(),
             armed: false,
             started: Instant::now(),

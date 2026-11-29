@@ -16,6 +16,17 @@ pub const DEFAULT_WINDOW: WindowSize = WindowSize {
     height: 900,
 };
 
+/// Qué ventana abrir. El tamaño es el mismo en los tres casos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowMode {
+    /// Consola con la señal de mentira del medidor.
+    Console,
+    /// Consola con los tres canales muteados. El medidor no pide ticks.
+    Muted,
+    /// Ventana vacía, sin consola y sin pedir cuadros.
+    Empty,
+}
+
 const MIN_WIDTH: u32 = 640;
 const MIN_HEIGHT: u32 = 360;
 const MAX_WIDTH: u32 = 3840;
@@ -49,6 +60,34 @@ where
     Ok(DEFAULT_WINDOW)
 }
 
+/// `--empty` o `--muted`. Sin ninguno, la consola de siempre.
+/// Los dos juntos son un error. El resto de los argumentos no importa.
+pub fn resolve_window_mode<I, S>(args: I) -> Result<WindowMode, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut mode = WindowMode::Console;
+    for arg in args {
+        match arg.as_ref() {
+            "--empty" => {
+                if mode == WindowMode::Muted {
+                    return Err("no se puede usar --empty y --muted juntos".to_string());
+                }
+                mode = WindowMode::Empty;
+            }
+            "--muted" => {
+                if mode == WindowMode::Empty {
+                    return Err("no se puede usar --empty y --muted juntos".to_string());
+                }
+                mode = WindowMode::Muted;
+            }
+            _ => {}
+        }
+    }
+    Ok(mode)
+}
+
 fn parse_size(spec: &str) -> Result<WindowSize, String> {
     let Some((width, height)) = spec.split_once(['x', 'X']) else {
         return Err(format!(
@@ -73,7 +112,7 @@ fn parse_size(spec: &str) -> Result<WindowSize, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_WINDOW, resolve_window_size};
+    use super::{DEFAULT_WINDOW, WindowMode, resolve_window_mode, resolve_window_size};
 
     #[test]
     fn sin_nada_usa_el_default() {
@@ -110,5 +149,20 @@ mod tests {
             "falta el valor"
         );
         assert!(resolve_window_size(std::iter::empty::<&str>(), Some("10x10")).is_err());
+    }
+
+    #[test]
+    fn empty_y_muted_eligen_la_ventana() {
+        assert_eq!(
+            resolve_window_mode(std::iter::empty::<&str>()).unwrap(),
+            WindowMode::Console
+        );
+        assert_eq!(
+            resolve_window_mode(["--size", "1280x720", "--empty"]).unwrap(),
+            WindowMode::Empty
+        );
+        assert_eq!(resolve_window_mode(["--muted"]).unwrap(), WindowMode::Muted);
+        assert!(resolve_window_mode(["--empty", "--muted"]).is_err());
+        assert!(resolve_window_mode(["--muted", "--empty"]).is_err());
     }
 }

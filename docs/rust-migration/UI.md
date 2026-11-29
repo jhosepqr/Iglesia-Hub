@@ -652,6 +652,13 @@ cargo run -p ih-ui -- --size 1600x900
 
 El argumento pisa la variable. Un valor mal formado sale con error.
 
+```bash
+cargo run -p ih-ui -- --empty
+cargo run -p ih-ui -- --muted
+```
+
+`--empty` abre una ventana GPUI vacía, del mismo tamaño, sin pedir cuadros. `--muted` abre la consola con los tres canales muteados: el medidor no se avisa. En `windows-latest` el mismo paso mide el CPU idle de las tres (vacía, muteada, con medidor), con la ventana ya pintada y sin input.
+
 `cargo test -p ih-ui` cubre selección, fundido (inicio, mitad, fin y uno interrumpido), faders, mute, dB y el medidor. No abre ventana. El pin de GPUI es el del spike: `69e2130295c2649963eb639fc70b4f2ee8ea1624`. En Ubuntu hacen falta las bibliotecas del job de CI (Wayland, X11, Vulkan, xkbcommon) para linkear.
 
 En `windows-latest`, después del build, el workflow lee el área útil del escritorio (sin la barra de tareas) y abre `ih-ui` adentro, en 0,0. Pide 1280×720 si entra; si no, el tamaño que entre. La captura es solo el rectángulo de la ventana y se sube como artifact `ih-ui-screenshot` (90 días). Si todos los píxeles son del mismo color, o si queda una franja negra, ese paso falla con un mensaje y el job sigue: la captura no tumba fmt, clippy ni test. Este pin toma el primer adaptador de `EnumAdapters` que crea un device D3D11; no elige el adaptador WARP a mano. Sin GPU, ese device es el raster de software del runner.

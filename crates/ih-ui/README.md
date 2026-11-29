@@ -12,6 +12,8 @@ Click en una tarjeta: previa. «Mandar a programa» o doble click: copia la prev
 
 Los faders se arrastran (0 silencio, 1 es 0 dB). Mute por canal. Si el mouse se suelta afuera, el próximo click suelta el fader. El medidor sigue una señal de mentira proporcional a los niveles que no están muteados, y se redibuja a ~30 Hz solo mientras hay señal.
 
+`--empty` abre una ventana vacía del mismo tamaño, sin pedir cuadros. `--muted` abre la consola con los tres canales muteados, así el medidor no se avisa. El job de Windows mide el CPU idle de las tres.
+
 ```bash
 IH_UI_SIZE=1600x900 cargo run -p ih-ui
 cargo run -p ih-ui -- --size 1600x900
