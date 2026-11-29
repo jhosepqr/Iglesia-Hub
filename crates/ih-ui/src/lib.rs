@@ -16,7 +16,8 @@ mod view;
 ///
 /// El tamaño sale de `--size 1600x900` o de `IH_UI_SIZE`. El argumento gana.
 /// `--empty` abre una ventana vacía. `--muted` abre la consola con los tres
-/// canales muteados.
+/// canales muteados. `--pulse` abre una ventana vacía que se avisa a la
+/// frecuencia del medidor.
 pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let env = std::env::var("IH_UI_SIZE").ok();

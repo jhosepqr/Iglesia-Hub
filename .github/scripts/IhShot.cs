@@ -9,9 +9,11 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 class IhShot
 {
@@ -52,6 +54,9 @@ class IhShot
 
     [DllImport("user32.dll")]
     static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll")]
+    static extern bool SetCursorPos(int x, int y);
 
     [DllImport("user32.dll")]
     static extern uint GetDpiForSystem();
@@ -182,30 +187,94 @@ class IhShot
         public IntPtr Hwnd;
         public RECT Placed;
         public bool Overflow;
+        public FrameCount Frames;
+    }
+
+    class FrameCount
+    {
+        public int N;
+    }
+
+    // Cada render de la raíz escribe "F". El pipe no tiene que llenarse.
+    static void DrainFrames(Process proc, FrameCount frames)
+    {
+        Thread t = new Thread(delegate ()
+        {
+            try
+            {
+                string line;
+                while ((line = proc.StandardOutput.ReadLine()) != null)
+                {
+                    if (line == "F") Interlocked.Increment(ref frames.N);
+                }
+            }
+            catch (Exception)
+            {
+            }
+        });
+        t.IsBackground = true;
+        t.Start();
+    }
+
+    static void DrainErrors(Process proc)
+    {
+        Thread t = new Thread(delegate ()
+        {
+            try
+            {
+                while (proc.StandardError.ReadLine() != null)
+                {
+                }
+            }
+            catch (Exception)
+            {
+            }
+        });
+        t.IsBackground = true;
+        t.Start();
     }
 
     // Ventana ya pintada, sin input. % de un núcleo: 100 es un núcleo entero.
-    static bool SampleCpu(Process proc, string label)
+    // Los cuadros son renders de la raíz en esos 3 s, no el vsync.
+    static bool SampleCpu(Process proc, FrameCount frames, string label, string variant)
     {
-        if (proc == null || proc.HasExited)
+        if (proc == null || proc.HasExited || frames == null)
         {
             Note("CPU " + label + ": no se pudo medir.");
             return false;
         }
-        proc.Refresh();
-        TimeSpan start = proc.TotalProcessorTime;
-        System.Threading.Thread.Sleep(3000);
+        // Un move bajo el cursor, o el arranque, deja 1 s de presents.
+        // El cursor va a la barra de tareas y se espera a que esa ventana cierre.
+        SetCursorPos(GetSystemMetrics(0) / 2, GetSystemMetrics(1) - 1);
+        Thread.Sleep(1500);
         if (proc.HasExited)
         {
             Note("CPU " + label + ": no se pudo medir.");
             return false;
         }
         proc.Refresh();
+        TimeSpan start = proc.TotalProcessorTime;
+        int before = Interlocked.CompareExchange(ref frames.N, 0, 0);
+        Thread.Sleep(3000);
+        if (proc.HasExited)
+        {
+            Note("CPU " + label + ": no se pudo medir.");
+            return false;
+        }
+        proc.Refresh();
+        int after = Interlocked.CompareExchange(ref frames.N, 0, 0);
+        int cuadros = after - before;
+        if (cuadros < 0) cuadros = 0;
         double used = (proc.TotalProcessorTime - start).TotalMilliseconds;
         double pct = used / 3000.0 * 100.0;
         Note(string.Format(
-            "CPU {0}: {1:0.0}% de un núcleo ({2:0} ms en 3 s).",
-            label, pct, used));
+            CultureInfo.InvariantCulture,
+            "CPU {0}: {1:0.0}% de un núcleo ({2:0} ms en 3 s, {3} cuadros).",
+            label, pct, used, cuadros));
+        Note(string.Format(
+            CultureInfo.InvariantCulture,
+            "{{\"variante\":\"{0}\",\"pct\":{1:0.0},\"ms\":{2:0},\"cuadros\":{3}}}",
+            variant, pct, used, cuadros));
         return true;
     }
 
@@ -328,9 +397,17 @@ class IhShot
         string root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(exe), "..", ".."));
         psi.WorkingDirectory = root;
         psi.UseShellExecute = false;
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
         psi.EnvironmentVariables["IH_UI_SIZE"] = logicalSize;
         if (!string.IsNullOrEmpty(extraArgs)) psi.Arguments = extraArgs;
         Process proc = Process.Start(psi);
+        FrameCount frames = new FrameCount();
+        if (proc != null)
+        {
+            DrainFrames(proc, frames);
+            DrainErrors(proc);
+        }
 
         DateTime deadline = DateTime.UtcNow.AddSeconds(30);
         IntPtr hwnd = IntPtr.Zero;
@@ -376,6 +453,7 @@ class IhShot
         Session session = new Session();
         session.Proc = proc;
         session.Hwnd = hwnd;
+        session.Frames = frames;
         if (!VisibleFrame(hwnd, out session.Placed))
         {
             if (!GetWindowRect(hwnd, out session.Placed))
@@ -395,7 +473,7 @@ class IhShot
     }
 
     static bool MeasureVariant(
-        string exe, string extraArgs, string label, string logicalSize, int fitW, int fitH, RECT work, int screenW)
+        string exe, string extraArgs, string label, string variant, string logicalSize, int fitW, int fitH, RECT work, int screenW)
     {
         try
         {
@@ -405,7 +483,7 @@ class IhShot
                 Note("CPU " + label + ": no se pudo medir.");
                 return false;
             }
-            bool ok = SampleCpu(session.Proc, label);
+            bool ok = SampleCpu(session.Proc, session.Frames, label, variant);
             Kill(session.Proc);
             return ok;
         }
@@ -455,9 +533,11 @@ class IhShot
 
             string logicalSize = logicalW + "x" + logicalH;
             bool cpuOk = true;
-            if (!MeasureVariant(exe, "--empty", "(a) ventana vacía", logicalSize, fitW, fitH, work, screenW))
+            if (!MeasureVariant(exe, "--empty", "(a) ventana vacía", "a", logicalSize, fitW, fitH, work, screenW))
                 cpuOk = false;
-            if (!MeasureVariant(exe, "--muted", "(b) consola muteada", logicalSize, fitW, fitH, work, screenW))
+            if (!MeasureVariant(exe, "--muted", "(b) consola muteada", "b", logicalSize, fitW, fitH, work, screenW))
+                cpuOk = false;
+            if (!MeasureVariant(exe, "--pulse", "(d) ventana vacía con notify", "d", logicalSize, fitW, fitH, work, screenW))
                 cpuOk = false;
 
             Session session = OpenSettled(exe, "", logicalSize, fitW, fitH, work, screenW);
@@ -466,7 +546,7 @@ class IhShot
             IntPtr hwnd = session.Hwnd;
             RECT placed = session.Placed;
             bool overflow = session.Overflow;
-            if (!SampleCpu(proc, "(c) consola con medidor")) cpuOk = false;
+            if (!SampleCpu(proc, session.Frames, "(c) consola con medidor", "c")) cpuOk = false;
             if (overflow)
             {
                 Note(string.Format(

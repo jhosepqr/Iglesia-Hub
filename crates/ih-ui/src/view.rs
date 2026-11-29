@@ -5,6 +5,7 @@
 //! un contenedor fino: el header, el escenario y los faders quedan cacheados
 //! y no contienen al medidor.
 
+use std::io::Write;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -74,6 +75,10 @@ pub fn run(window_size: WindowSize, mode: WindowMode) {
                 cx.open_window(options, |_, cx| cx.new(|_cx| Empty))
                     .expect("abrir la ventana vacía");
             }
+            WindowMode::Pulse => {
+                cx.open_window(options, |_, cx| cx.new(Pulse::new))
+                    .expect("abrir la ventana de pulso");
+            }
             WindowMode::Console | WindowMode::Muted => {
                 let muted = mode == WindowMode::Muted;
                 cx.open_window(options, move |_, cx| {
@@ -104,8 +109,39 @@ fn window_options(window_size: WindowSize, cx: &mut App) -> WindowOptions {
 
 struct Empty;
 
+fn note_frame() {
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(b"F\n");
+    let _ = out.flush();
+}
+
 impl Render for Empty {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        note_frame();
+        div().size_full().bg(rgb(CANVAS))
+    }
+}
+
+struct Pulse;
+
+impl Pulse {
+    fn new(cx: &mut Context<Self>) -> Self {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(METER_TICK).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Self
+    }
+}
+
+impl Render for Pulse {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        note_frame();
         div().size_full().bg(rgb(CANVAS))
     }
 }
@@ -219,6 +255,7 @@ impl Console {
 
 impl Render for Console {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        note_frame();
         self.arm(window);
         if self.state.picture(self.elapsed()).progress.is_some() {
             window.request_animation_frame();

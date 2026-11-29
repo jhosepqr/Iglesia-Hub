@@ -16,7 +16,7 @@ pub const DEFAULT_WINDOW: WindowSize = WindowSize {
     height: 900,
 };
 
-/// Qué ventana abrir. El tamaño es el mismo en los tres casos.
+/// Qué ventana abrir. El tamaño es el mismo en los cuatro casos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowMode {
     /// Consola con la señal de mentira del medidor.
@@ -25,6 +25,8 @@ pub enum WindowMode {
     Muted,
     /// Ventana vacía, sin consola y sin pedir cuadros.
     Empty,
+    /// Ventana vacía que se avisa a la frecuencia del medidor.
+    Pulse,
 }
 
 const MIN_WIDTH: u32 = 640;
@@ -60,8 +62,8 @@ where
     Ok(DEFAULT_WINDOW)
 }
 
-/// `--empty` o `--muted`. Sin ninguno, la consola de siempre.
-/// Los dos juntos son un error. El resto de los argumentos no importa.
+/// `--empty`, `--muted` o `--pulse`. Sin ninguno, la consola de siempre.
+/// Dos distintos juntos son un error. El resto de los argumentos no importa.
 pub fn resolve_window_mode<I, S>(args: I) -> Result<WindowMode, String>
 where
     I: IntoIterator<Item = S>,
@@ -69,21 +71,16 @@ where
 {
     let mut mode = WindowMode::Console;
     for arg in args {
-        match arg.as_ref() {
-            "--empty" => {
-                if mode == WindowMode::Muted {
-                    return Err("no se puede usar --empty y --muted juntos".to_string());
-                }
-                mode = WindowMode::Empty;
-            }
-            "--muted" => {
-                if mode == WindowMode::Empty {
-                    return Err("no se puede usar --empty y --muted juntos".to_string());
-                }
-                mode = WindowMode::Muted;
-            }
-            _ => {}
+        let next = match arg.as_ref() {
+            "--empty" => WindowMode::Empty,
+            "--muted" => WindowMode::Muted,
+            "--pulse" => WindowMode::Pulse,
+            _ => continue,
+        };
+        if mode != WindowMode::Console && mode != next {
+            return Err("no se puede combinar --empty, --muted y --pulse".to_string());
         }
+        mode = next;
     }
     Ok(mode)
 }
@@ -162,7 +159,15 @@ mod tests {
             WindowMode::Empty
         );
         assert_eq!(resolve_window_mode(["--muted"]).unwrap(), WindowMode::Muted);
+        assert_eq!(resolve_window_mode(["--pulse"]).unwrap(), WindowMode::Pulse);
+        assert_eq!(
+            resolve_window_mode(["--pulse", "--pulse"]).unwrap(),
+            WindowMode::Pulse
+        );
         assert!(resolve_window_mode(["--empty", "--muted"]).is_err());
         assert!(resolve_window_mode(["--muted", "--empty"]).is_err());
+        assert!(resolve_window_mode(["--empty", "--pulse"]).is_err());
+        assert!(resolve_window_mode(["--pulse", "--muted"]).is_err());
+        assert!(resolve_window_mode(["--muted", "--pulse"]).is_err());
     }
 }

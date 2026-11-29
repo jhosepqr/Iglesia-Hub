@@ -641,7 +641,7 @@ Un click en una tarjeta carga la previa. «Mandar a programa» (o un doble click
 
 Al mandar a programa o a negro, el monitor de programa cruza el contenido anterior con el nuevo. Dura `FADE_MS` (300 ms), constante en `crates/ih-ui/src/state.rs`. La previa no se funde: el slot de programa cambia al instante y las capas son solo lo que se pinta. Un fundido nuevo corta al anterior y arranca desde lo que se estaba viendo.
 
-Los tres faders se arrastran con el mouse. El nivel va de 0 a 1 y la etiqueta lo muestra en dB (1 es 0 dB, 0 es −∞). Cada canal tiene Mute. Si el mouse se suelta afuera de la ventana, el próximo click izquierdo suelta el fader: un arrastre sobre una tarjeta no mueve el volumen. El medidor son dos senos rectificados, escalados por el promedio de los niveles que no están muteados. Vive en su propia vista y se avisa a ~30 Hz solo si hay señal. Las tarjetas y los monitores quedan cacheados, así ese aviso no los rearma. La ventana entera pide un cuadro solo mientras dura un fundido.
+Los tres faders se arrastran con el mouse. El nivel va de 0 a 1 y la etiqueta lo muestra en dB (1 es 0 dB, 0 es −∞). Cada canal tiene Mute. Si el mouse se suelta afuera de la ventana, el próximo click izquierdo suelta el fader: un arrastre sobre una tarjeta no mueve el volumen. El medidor son dos senos rectificados, escalados por el promedio de los niveles que no están muteados. Vive en su propia vista. El tick es `METER_HZ` (30) y el aviso sale solo si hay señal y alguna barra se mueve al menos un píxel (`METER_BAR_PX`, 160). GPUI, en `mark_view_dirty` (`window.rs` del pin, alrededor de la línea 1304), marca sucios a todos los ancestros. No hay forma de avisar una vista sin ensuciarlos, y este prototipo no parchea GPUI. Por eso la raíz es un contenedor fino: el header, el escenario y los faders son vistas cacheadas y no contienen al medidor. Esas vistas no se rearman con el tick. La ventana entera pide un cuadro solo mientras dura un fundido.
 
 El tamaño de la ventana es 1440×900. Para la captura, u otro tamaño:
 
@@ -655,9 +655,10 @@ El argumento pisa la variable. Un valor mal formado sale con error.
 ```bash
 cargo run -p ih-ui -- --empty
 cargo run -p ih-ui -- --muted
+cargo run -p ih-ui -- --pulse
 ```
 
-`--empty` abre una ventana GPUI vacía, del mismo tamaño, sin pedir cuadros. `--muted` abre la consola con los tres canales muteados: el medidor no se avisa. En `windows-latest` el mismo paso mide el CPU idle de las tres (vacía, muteada, con medidor), con la ventana ya pintada y sin input.
+`--empty` abre una ventana GPUI vacía, del mismo tamaño, sin pedir cuadros. `--muted` abre la consola con los tres canales muteados: el medidor no se avisa. `--pulse` abre otra ventana vacía, del mismo tamaño, que se avisa sola a `METER_TICK`: es el piso de presentar a la frecuencia del medidor. En `windows-latest` el mismo paso mide el CPU idle de las cuatro, con la ventana ya pintada y sin input, y anota los renders de la raíz en esos 3 s. La medición en la Iris Xe sigue en la checklist de la Etapa 3.
 
 `cargo test -p ih-ui` cubre selección, fundido (inicio, mitad, fin y uno interrumpido), faders, mute, dB y el medidor. No abre ventana. El pin de GPUI es el del spike: `69e2130295c2649963eb639fc70b4f2ee8ea1624`. En Ubuntu hacen falta las bibliotecas del job de CI (Wayland, X11, Vulkan, xkbcommon) para linkear.
 
