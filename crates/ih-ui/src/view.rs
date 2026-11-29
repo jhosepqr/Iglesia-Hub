@@ -6,6 +6,7 @@
 //! y no contienen al medidor.
 
 use std::io::Write;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -109,7 +110,19 @@ fn window_options(window_size: WindowSize, cx: &mut App) -> WindowOptions {
 
 struct Empty;
 
+fn frame_trace_enabled(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+fn frame_trace() -> bool {
+    static TRACE: OnceLock<bool> = OnceLock::new();
+    *TRACE.get_or_init(|| frame_trace_enabled(std::env::var("IH_FRAME_TRACE").ok().as_deref()))
+}
+
 fn note_frame(tag: u8) {
+    if !frame_trace() {
+        return;
+    }
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(&[tag, b'\n']);
     let _ = out.flush();
@@ -1025,5 +1038,19 @@ fn cuenta(count: usize) -> String {
         "1 diapositiva".to_string()
     } else {
         format!("{count} diapositivas")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frame_trace_enabled;
+
+    #[test]
+    fn el_trace_de_cuadros_solo_con_la_variable_en_uno() {
+        assert!(frame_trace_enabled(Some("1")));
+        assert!(!frame_trace_enabled(None));
+        assert!(!frame_trace_enabled(Some("")));
+        assert!(!frame_trace_enabled(Some("0")));
+        assert!(!frame_trace_enabled(Some("true")));
     }
 }

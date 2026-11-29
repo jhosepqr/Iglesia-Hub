@@ -418,6 +418,7 @@ class IhShot
         psi.RedirectStandardOutput = true;
         psi.RedirectStandardError = true;
         psi.EnvironmentVariables["IH_UI_SIZE"] = logicalSize;
+        psi.EnvironmentVariables["IH_FRAME_TRACE"] = "1";
         if (!string.IsNullOrEmpty(extraArgs)) psi.Arguments = extraArgs;
         Process proc = Process.Start(psi);
         FrameCount frames = new FrameCount();
