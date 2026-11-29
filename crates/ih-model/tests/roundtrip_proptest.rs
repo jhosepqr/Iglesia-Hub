@@ -1,8 +1,8 @@
 //! Round-trip de shows chicos generados. Sin `unsafe`.
 
 use ih_model::{
-    Chord, DiagnosticKind, IndexMap, Item, Layout, Lenient, Line, Presence, Show, ShowFile, Slide,
-    SlideData, TextRun, Timestamps, parse_show, semantic_eq, write_show,
+    Chord, DiagnosticKind, IndexMap, Item, JsonValue, Layout, Lenient, Line, Presence, Show,
+    ShowFile, Slide, SlideData, TextRun, Timestamps, parse_show, semantic_eq, write_show,
 };
 use proptest::prelude::*;
 use serde_json::value::RawValue;
@@ -74,11 +74,11 @@ fn json_leaf() -> impl Strategy<Value = Value> {
     ]
 }
 
-fn extra_map() -> impl Strategy<Value = Map<String, Value>> {
+fn extra_map() -> impl Strategy<Value = IndexMap<String, JsonValue>> {
     proptest::collection::vec((extra_key(), json_leaf()), 0..=4).prop_map(|pairs| {
-        let mut map = Map::new();
+        let mut map = IndexMap::new();
         for (key, value) in pairs {
-            map.insert(key, value);
+            map.insert(key, JsonValue::from(value));
         }
         map
     })
@@ -291,7 +291,10 @@ proptest! {
         let file = ShowFile {
             id: "prop".into(),
             show,
-            extra_elements: vec![Value::Array(vec![]), Value::Null],
+            extra_elements: vec![
+                JsonValue::from(Value::Array(vec![])),
+                JsonValue::from(Value::Null),
+            ],
             root_duplicate_keys: Vec::new(),
         };
         let written = write_show(&file).unwrap();

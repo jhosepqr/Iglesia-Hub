@@ -31,6 +31,9 @@ pub enum DiagnosticKind {
     DuplicateKey,
     /// El token no entra en el campo (un `1.50` donde va un `u64`). Se conserva.
     RawFallback,
+    /// El número no entra en `f64` (`34000e0040000`). El token se conserva.
+    /// FreeShow lo leería como Infinity y al guardar escribiría `null`.
+    NumberOutOfRange,
 }
 
 /// Resultado de leer: el valor y los avisos, en ese orden de recorrido.
@@ -55,7 +58,7 @@ pub(crate) fn join(parent: &str, segment: &str) -> String {
     }
 }
 
-fn key_segment(key: &str) -> String {
+pub(crate) fn key_segment(key: &str) -> String {
     if is_plain_key(key) {
         key.to_owned()
     } else {
@@ -78,6 +81,7 @@ fn raw_message(kind: DiagnosticKind) -> &'static str {
         DiagnosticKind::TypeMismatch => "el tipo JSON no coincide; se conserva el token",
         DiagnosticKind::RawFallback => "el token no entra en el campo; se conserva",
         DiagnosticKind::DuplicateKey => "clave duplicada; queda la última",
+        DiagnosticKind::NumberOutOfRange => "el número no entra en f64; se conserva el token",
     }
 }
 

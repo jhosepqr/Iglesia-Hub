@@ -190,29 +190,29 @@ fn u64_odd_tokens_differ_in_spelling_and_match_by_value() {
 }
 
 #[test]
-fn f64_fields_gain_a_decimal_that_javascript_does_not_write() {
-    // `volume` y `speed` son `f64`. ryu escribe `1.0`. `JSON.stringify(1)` es `1`.
+fn f64_fields_match_json_stringify() {
+    // `volume` y `speed` son `f64`. `JSON.stringify(1)` es `1`, no `1.0`.
     let input = r#"["id",{"slides":{"s":{"items":[{"volume":1,"speed":2}]}}}]"#;
     let js = r#"["id",{"slides":{"s":{"items":[{"volume":1,"speed":2}]}}}]"#;
     let rust = rewrite(input.as_bytes());
-    assert!(rust.contains("\"volume\":1.0"), "{rust}");
-    assert!(rust.contains("\"speed\":2.0"), "{rust}");
-    assert_ne!(rust, js);
+    assert_eq!(rust, js);
     values_match("volume-entero", &rust, js);
 }
 
 #[test]
-fn integer_above_mantissa_stays_exact_and_javascript_rounds_it() {
+fn integer_above_mantissa_in_extra_matches_json_stringify_and_u64_stays_exact() {
     // Medido en Node: `JSON.stringify(JSON.parse("9007199254740993"))` es
-    // `9007199254740992`. Rust deja el entero. `semantic_eq` de los dos
-    // enteros es falso, a propósito. En JS los dos literales son el mismo
-    // Number: FreeShow no distingue el archivo de Rust del que él guardaría.
+    // `9007199254740992`. En `extra` sale así. El campo `u64` se queda con
+    // todos los dígitos. JS también lo escribe como entero, así que los dos
+    // documentos no son `semantic_eq`: son enteros distintos. El cruce
+    // u64/f64, aparte, sí los considera el mismo número.
     let input =
         r#"["id",{"futureField":9007199254740993,"timestamps":{"created":9007199254740993}}]"#;
     let js = r#"["id",{"futureField":9007199254740992,"timestamps":{"created":9007199254740992}}]"#;
     let rust = rewrite(input.as_bytes());
-    assert!(rust.contains("9007199254740993"), "{rust}");
-    assert!(!rust.contains("9007199254740992"), "{rust}");
+    assert!(rust.contains("\"created\":9007199254740993"), "{rust}");
+    assert!(rust.contains("\"futureField\":9007199254740992"), "{rust}");
+    assert_ne!(rust, js);
     let rust_value: Value = serde_json::from_str(&rust).unwrap();
     let js_value: Value = serde_json::from_str(js).unwrap();
     assert!(!semantic_eq(&rust_value, &js_value));

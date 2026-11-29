@@ -3,24 +3,25 @@
 //! Cada objeto abierto guarda las claves que este modelo no nombra en
 //! `extra`. No se rechazan las claves que el struct no declara: eso tiraría
 //! la clave antes de que `flatten` pudiera guardarla. Sacar una clave de
-//! `extra` es `shift_remove` (`Map::remove` reordena).
+//! `extra` es `shift_remove` (`swap_remove` reordena).
 //!
 //! Los subárboles `any` o muy anidados (`actions`, `timeline`, `timer`,
-//! `clock`, …) quedan en [`serde_json::Value`]. La clave es un campo del
-//! struct, no cae en `extra`, y un entero que FreeShow escribió sigue siendo
-//! entero: no lo pasamos a `f64` (eso le pondría `.0`).
+//! `clock`, …) quedan en [`crate::JsonValue`]. La clave es un campo del
+//! struct, no cae en `extra`. Al guardar, el número sale como
+//! `JSON.stringify` (`1` sigue `1`, `1e3` sale `1000`). Un token que no
+//! entra en `f64` queda en bruto y se reescribe byte a byte.
 
 use crate::diag::{CollectDiagnostics, Diagnostic, join};
+use crate::json_value::JsonValue;
 use crate::lenient::Lenient;
 use crate::presence::Presence;
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde::Serialize;
 
 /// Show de FreeShow. El id de archivo vive en el sobre [`crate::ShowFile`],
 /// no acá: en TypeScript `Show.id` no se persiste, pero si el JSON lo trae
 /// se conserva.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Show {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -36,7 +37,7 @@ pub struct Show {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub category: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub quick_access: Presence<Value>,
+    pub quick_access: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub reference: Presence<Lenient<Reference>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -54,9 +55,9 @@ pub struct Show {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub media: Presence<Lenient<IndexMap<String, Lenient<Media>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub midi: Presence<Lenient<IndexMap<String, Value>>>,
+    pub midi: Presence<Lenient<IndexMap<String, JsonValue>>>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 impl Show {
@@ -74,19 +75,19 @@ impl Show {
 }
 
 /// `reference` de un show (calendario, escritura, etc.). `data` es `any`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Reference {
     #[serde(default, skip_serializing_if = "Presence::is_absent", rename = "type")]
     pub kind: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub data: Presence<Value>,
+    pub data: Presence<JsonValue>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Ajustes del show. `template` es `null | id`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ShowSettings {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -98,11 +99,11 @@ pub struct ShowSettings {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub custom_fonts: Presence<Lenient<Vec<Lenient<CustomFont>>>>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Fuente embebida. `type` en el JSON es `"local"` o `"google"`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomFont {
     #[serde(default, skip_serializing_if = "Presence::is_absent", rename = "type")]
@@ -112,14 +113,14 @@ pub struct CustomFont {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub path: Presence<Lenient<String>>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Tiempos del show. `created`, `modified` y `used` son enteros de
 /// `Date.now()` (entran en 2^53) y se guardan como [`Lenient`] de `u64`, no como
 /// `f64`: un `f64` se reescribiría con `.0`. `modified` y `used` pueden ser
 /// `null`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Timestamps {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -129,21 +130,21 @@ pub struct Timestamps {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub used: Presence<Lenient<u64>>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// `metadata` del show. Distinto de [`Meta`] (título, CCLI, …).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Metadata {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub tags: Presence<Lenient<Vec<Lenient<String>>>>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Metadatos de la canción o la presentación. `CCLI` conserva las mayúsculas.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Meta {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -167,11 +168,11 @@ pub struct Meta {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub key: Presence<Lenient<String>>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Slide. `group` y `color` son `null | string`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Slide {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -193,15 +194,15 @@ pub struct Slide {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub items: Presence<Lenient<Vec<Lenient<Item>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub timeline: Presence<Value>,
+    pub timeline: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub custom_dynamic_values: Presence<Value>,
+    pub custom_dynamic_values: Presence<JsonValue>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Ajustes del slide. `resolution` es ancho y alto en píxeles.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SlideSettings {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -215,11 +216,11 @@ pub struct SlideSettings {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub resolution: Presence<Lenient<Resolution>>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Resolución en píxeles. Entera: un `1920` no sale como `1920.0`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Resolution {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -227,16 +228,16 @@ pub struct Resolution {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub height: Presence<Lenient<u64>>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
-/// Ítem de un slide. `volume` y `speed` son ratios (`f64`): un entero en
-/// esos campos se reescribe con la grafía de ryu (`1` → `1.0`). Los índices
-/// y los timestamps no se tipan así.
+/// Ítem de un slide. `volume` y `speed` son ratios (`f64`). Al guardar
+/// salen como `JSON.stringify` (`1` sigue `1`, no `1.0`). Los índices y
+/// los timestamps no se tipan así.
 ///
 /// `timerId` (pre 1.5.0) es campo del modelo, no `extra`: sigue en la
 /// interfaz de TypeScript.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -244,29 +245,29 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub lines: Presence<Lenient<Vec<Lenient<Line>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub list: Presence<Value>,
+    pub list: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub text_fit: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub auto_font_size: Presence<Value>,
+    pub auto_font_size: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub style: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub align: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub special_style: Presence<Value>,
+    pub special_style: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub media: Presence<Value>,
+    pub media: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub cropping: Presence<Value>,
+    pub cropping: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub timer: Presence<Value>,
+    pub timer: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub timer_id: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub clock: Presence<Value>,
+    pub clock: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub events: Presence<Value>,
+    pub events: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent", rename = "type")]
     pub item_type: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -276,7 +277,7 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub custom_svg: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub device: Presence<Value>,
+    pub device: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub fit: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -296,25 +297,25 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub speed: Presence<Lenient<f64>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub from_time: Presence<Value>,
+    pub from_time: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub to_time: Presence<Value>,
+    pub to_time: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub variable: Presence<Value>,
+    pub variable: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub web: Presence<Value>,
+    pub web: Presence<JsonValue>,
     #[serde(
         default,
         skip_serializing_if = "Presence::is_absent",
         rename = "qr_code"
     )]
-    pub qr_code: Presence<Value>,
+    pub qr_code: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub tracker: Presence<Value>,
+    pub tracker: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub bindings: Presence<Lenient<Vec<Lenient<String>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub actions: Presence<Value>,
+    pub actions: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub click_reveal: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -322,32 +323,32 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub chords: Presence<Lenient<ChordStyle>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub scrolling: Presence<Value>,
+    pub scrolling: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub button: Presence<Value>,
+    pub button: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub weather: Presence<Value>,
+    pub weather: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub visualizer: Presence<Value>,
+    pub visualizer: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub captions: Presence<Value>,
+    pub captions: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub language: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub from_template: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub conditions: Presence<Value>,
+    pub conditions: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub chart: Presence<Value>,
+    pub chart: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub table: Presence<Value>,
+    pub table: Presence<JsonValue>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Estilo de los acordes del ítem (`Item.chords`). No es la lista de
 /// [`Chord`] de una línea.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ChordStyle {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -355,15 +356,15 @@ pub struct ChordStyle {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub color: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub size: Presence<Value>,
+    pub size: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub offset_y: Presence<Value>,
+    pub offset_y: Presence<JsonValue>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Línea de texto. `chords[].pos` es un offset UTF-16.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Line {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -373,12 +374,12 @@ pub struct Line {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub chords: Presence<Lenient<Vec<Lenient<Chord>>>>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Trozo de texto dentro de una línea. En TypeScript es el elemento de
 /// `Line.text`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TextRun {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -390,13 +391,13 @@ pub struct TextRun {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub source_dynamic_key: Presence<Lenient<String>>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Un acorde. En TypeScript la interfaz se llama `Chords` (plural) y es un
 /// solo acorde. `pos` cuenta unidades UTF-16 (`encode_utf16().count()`), no
 /// `char` ni graphemes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Chord {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -406,12 +407,12 @@ pub struct Chord {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub key: Presence<Lenient<String>>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Layout. `recording` (pre 1.5.7, deprecado) es campo del modelo, no
 /// `extra`: sigue en la interfaz de TypeScript.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Layout {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -421,17 +422,17 @@ pub struct Layout {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub notes: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub timeline: Presence<Value>,
+    pub timeline: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub recording: Presence<Value>,
+    pub recording: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub slides: Presence<Lenient<Vec<Lenient<SlideData>>>>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Referencia a un slide dentro de un layout.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SlideData {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -441,19 +442,19 @@ pub struct SlideData {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub parent: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub children: Presence<Value>,
+    pub children: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub color: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub next_timer: Presence<Value>,
+    pub next_timer: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub transition: Presence<Value>,
+    pub transition: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub filter: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub end: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub timer: Presence<Value>,
+    pub timer: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub background: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -463,24 +464,24 @@ pub struct SlideData {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub audio: Presence<Lenient<Vec<Lenient<String>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub mics: Presence<Value>,
+    pub mics: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub media_transition: Presence<Value>,
+    pub media_transition: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub remove: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub actions: Presence<Value>,
+    pub actions: Presence<JsonValue>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub bindings: Presence<Lenient<Vec<Lenient<String>>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub break_duration: Presence<Value>,
+    pub break_duration: Presence<JsonValue>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Medio del show (`show.media[id]`). `path` se guarda como vino: no se
 /// reescribe a slash ni a la forma canónica.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Media {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -506,7 +507,7 @@ pub struct Media {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub cloud: Presence<Lenient<IndexMap<String, Lenient<String>>>>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 macro_rules! collect_fields {
@@ -516,7 +517,37 @@ macro_rules! collect_fields {
                 $(
                     self.$field.collect_diagnostics(&join(path, $json), out);
                 )*
-                let _ = &self.extra;
+                self.extra.collect_diagnostics(path, out);
+            }
+        }
+
+        // `flatten` rechaza un número fuera de rango antes de entregar el
+        // token. Se lee el objeto como tokens crudos y cada campo se parsea
+        // solo. Una clave conocida repetida sigue siendo `duplicate field`.
+        impl<'de> serde::Deserialize<'de> for $ty {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                let owned = crate::lenient::OwnedRaw::deserialize(deserializer)?;
+                let known = [$($json),*];
+                let duplicates: Vec<&str> = owned
+                    .keys
+                    .iter()
+                    .filter(|key| known.contains(&key.as_str()))
+                    .map(String::as_str)
+                    .collect();
+                if !duplicates.is_empty() {
+                    return Err(serde::de::Error::custom(format!(
+                        "duplicate field {}",
+                        duplicates.join(", ")
+                    )));
+                }
+                let mut fields = owned.fields;
+                Ok(Self {
+                    $($field: crate::lenient::take_field(&mut fields, $json)?,)*
+                    extra: crate::json_value::extra_from_rest(fields)?,
+                })
             }
         }
     };

@@ -4,7 +4,7 @@ mod common;
 
 use common::{fixture, round_trip};
 use ih_model::{
-    CompatShow, CompatWarning, Lenient, ParseError, Presence, Show, ShowFile, parse_fsb,
+    CompatShow, CompatWarning, JsonValue, Lenient, ParseError, Presence, Show, ShowFile, parse_fsb,
     parse_show, parse_show_compat, semantic_eq, utf16_len, write_show,
 };
 use serde_json::Value;
@@ -186,7 +186,7 @@ fn null_is_not_absent() {
     assert_eq!(file.show.category, Presence::Null);
     assert_eq!(
         file.show.extra.get("futureNull").cloned(),
-        Some(Value::Null)
+        Some(JsonValue::from(Value::Null))
     );
     assert!(text.contains("\"category\":null"), "{text}");
     assert!(text.contains("\"futureNull\":null"), "{text}");

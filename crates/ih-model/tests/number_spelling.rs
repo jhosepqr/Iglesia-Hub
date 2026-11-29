@@ -73,7 +73,6 @@ fn one_point_fifty_in_extra_and_volume_matches_json_stringify() {
 }
 
 #[test]
-#[ignore = "falla: extra/Value y un f64 Valid no coinciden con JSON.stringify en 1e3→1000.0 (JS 1000), -0→-0.0 (JS 0) y 18446744073709551616→1.8446744073709552e+19 (JS 18446744073709552000). 1.50→1.5 sí coincide"]
 fn extra_and_f64_match_json_stringify() {
     if arbitrary_precision_leaked() {
         panic!("este fallo es del build de producto, sin arbitrary_precision");

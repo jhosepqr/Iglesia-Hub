@@ -299,9 +299,23 @@ fn is_fatal(message: &str) -> bool {
         || message.contains("EOF while parsing")
 }
 
-struct OwnedRaw {
-    fields: IndexMap<String, Box<RawValue>>,
-    keys: Vec<String>,
+pub(crate) struct OwnedRaw {
+    pub(crate) fields: IndexMap<String, Box<RawValue>>,
+    pub(crate) keys: Vec<String>,
+}
+
+pub(crate) fn take_field<T, E>(
+    fields: &mut IndexMap<String, Box<RawValue>>,
+    key: &str,
+) -> Result<T, E>
+where
+    T: DeserializeOwned + Default,
+    E: de::Error,
+{
+    match fields.shift_remove(key) {
+        None => Ok(T::default()),
+        Some(raw) => serde_json::from_str(raw.get()).map_err(E::custom),
+    }
 }
 
 fn dedupe_object(token: &str) -> Result<(String, Vec<String>), serde_json::Error> {

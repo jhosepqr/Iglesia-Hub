@@ -1,7 +1,8 @@
 //! Tests de números de TESTING.md §1.2. Entran en `rust/1-model-show`.
 
 use ih_model::{
-    Item, Lenient, Presence, ShowFile, U64Field, parse_show, semantic_eq, utf16_len, write_show,
+    Item, JsonValue, Lenient, Presence, ShowFile, U64Field, parse_show, semantic_eq, utf16_len,
+    write_show,
 };
 use serde_json::{Number, Value};
 
@@ -193,8 +194,14 @@ fn u64_above_mantissa_stays_exact() {
     assert_ne!(extra.as_u64(), Some(9_007_199_254_740_992));
 
     let written = String::from_utf8(write_show(&file).unwrap()).unwrap();
-    assert!(written.contains("9007199254740993"), "{written}");
-    assert!(!written.contains("9007199254740992"), "{written}");
+    assert!(
+        has_field_token(&written, "created", "9007199254740993"),
+        "{written}"
+    );
+    assert!(
+        has_field_token(&written, "futureField", "9007199254740992"),
+        "{written}"
+    );
     assert!(!written.contains("9007199254740993.0"), "{written}");
 
     let as_u64 = Value::Number(Number::from(big));
@@ -362,7 +369,10 @@ fn typed_f64_beside_flatten_deserializes() {
     // la feature prohibida está prendida. Acá `ih-model` no la pide.
     let item: Item = serde_json::from_str(r#"{"volume":0.5,"other":1.25}"#).unwrap();
     assert_eq!(item.volume, Presence::Value(Lenient::Valid(0.5)));
-    assert_eq!(item.extra.get("other").and_then(Value::as_f64), Some(1.25));
+    assert_eq!(
+        item.extra.get("other").and_then(JsonValue::as_f64),
+        Some(1.25)
+    );
 }
 
 /// `34000e0040000` no es un `u64` canónico. `Lenient` lo guarda y `write_show`
@@ -396,10 +406,11 @@ fn raw_exponent_past_f64_roundtrips_bytes_but_not_value() {
 }
 
 /// El arnés `to_value` no arma este token (`number out of range`) y
-/// `semantic_eq` no corre. `parse_show` + `write_show` no cambian los bytes
-/// del campo tipado, y en `extra` el archivo se rechaza. Ver BUGS.md M10.
+/// `semantic_eq` no corre. `write_show` del campo tipado no cambia los
+/// bytes. En `extra` el show abre y conserva el token: eso ya no es el
+/// arnés. Ver BUGS.md M10.
 #[test]
-#[ignore = "BUG M10: to_value del arnés no arma 34000e0040000 (number out of range) y semantic_eq no corre. write_show deja el campo tipado igual; en extra parse_show rechaza el archivo y no reescribe bytes"]
+#[ignore = "BUG M10: to_value del arnés no arma 34000e0040000 (number out of range) y semantic_eq no corre. write_show deja el campo tipado igual. En extra el show abre y conserva el token"]
 fn raw_exponent_past_f64_can_be_compared() {
     let bytes = br#"["id",{"timestamps":{"created":34000e0040000}}]"#;
     let file = show_of(bytes);

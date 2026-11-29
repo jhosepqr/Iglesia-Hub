@@ -11,6 +11,8 @@
 
 mod diag;
 mod error;
+mod js_format;
+mod json_value;
 mod lenient;
 mod parse;
 mod presence;
@@ -20,6 +22,7 @@ mod show;
 pub use diag::{CollectDiagnostics, Diagnostic, DiagnosticKind, Parsed};
 pub use error::ParseError;
 pub use indexmap::IndexMap;
+pub use json_value::JsonValue;
 pub use lenient::{Lenient, U64Field};
 pub use parse::{
     CompatShow, CompatWarning, FsbFile, ShowFile, parse_fsb, parse_show, parse_show_compat,

@@ -2,6 +2,8 @@
 
 use crate::diag::{DiagnosticKind, Parsed};
 use crate::error::{NOT_TUPLE_MARK, ParseError};
+use crate::js_format::JsFormatter;
+use crate::json_value::JsonValue;
 use crate::lenient::read_show_object;
 use crate::show::Show;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -19,7 +21,7 @@ pub struct ShowFile {
     /// El objeto show. `null`, un array o un string en ese lugar son
     /// [`ParseError::Shape`]: el `Lenient` aplica adentro, no a la raíz.
     pub show: Show,
-    pub extra_elements: Vec<Value>,
+    pub extra_elements: Vec<JsonValue>,
     /// Claves repetidas en el objeto show. No se serializan. `show` ya
     /// tiene el valor que ganó.
     pub root_duplicate_keys: Vec<String>,
@@ -138,14 +140,19 @@ pub fn parse_show_compat(bytes: &[u8]) -> Result<CompatShow, ParseError> {
 }
 
 /// Serializa el sobre en JSON compacto, sin BOM y sin newline final.
-/// Misma forma que `JSON.stringify([id, show, ...])`.
+/// Los números salen como `JSON.stringify`. Un token fuera de rango que
+/// quedó en crudo se reescribe byte a byte.
 pub fn write_show(file: &ShowFile) -> Result<Vec<u8>, ParseError> {
-    serde_json::to_vec(file).map_err(|error| ParseError::Syntax {
-        message: error.to_string(),
-        line: None,
-        column: None,
-        path: None,
-    })
+    let mut buf = Vec::new();
+    let mut serializer = serde_json::Serializer::with_formatter(&mut buf, JsFormatter);
+    file.serialize(&mut serializer)
+        .map_err(|error| ParseError::Syntax {
+            message: error.to_string(),
+            line: None,
+            column: None,
+            path: None,
+        })?;
+    Ok(buf)
 }
 
 /// Acepta un objeto suelto o una tupla `[id, biblia]`, como `importFSB`.
@@ -337,7 +344,7 @@ impl<'de> Visitor<'de> for ShowFileVisitor {
         };
         let (show, root_duplicate_keys) = read_show_object(raw)?;
         let mut extra_elements = Vec::new();
-        while let Some(element) = seq.next_element::<Value>()? {
+        while let Some(element) = seq.next_element::<JsonValue>()? {
             extra_elements.push(element);
         }
         Ok(ShowFile {
