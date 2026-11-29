@@ -46,6 +46,10 @@ allow = [
 # abre NCSA en la allowlist global.
 exceptions = [
     { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "ar_archive_writer" },
+    # `target-lexicon` 0.12.16 publica la misma expresión. Entra por
+    # `image` → `ravif` → `rav1e` → `system-deps` → `cfg-expr`. Tampoco
+    # se abre en la allowlist global.
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
     { allow = ["NCSA"], crate = "libfuzzer-sys" },
 ]
 

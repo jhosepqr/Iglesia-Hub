@@ -23,9 +23,10 @@ repository = "https://github.com/jhosepqr/Iglesia-Hub"
 # libc 0.2.190 sacó `ENOATTR` en Linux. `xattr` y `nix` del rev de GPUI
 # `69e2130295c2649963eb639fc70b4f2ee8ea1624` todavía lo nombran. `mio` 1.2.5
 # pide `libc ^0.2.190`, así que `mio` queda en 1.2.4. El `=` de acá no
-# alcanza solo: `ih-ui` los declara (`libc.workspace = true`,
-# `mio.workspace = true`) y el workflow lee `Cargo.lock`. Estos dos se
-# mueven juntos con el `rev` de GPUI, que vive en `crates/ih-ui/Cargo.toml`.
+# alcanza solo: `ih-ui` e `ih-video-spike` los declaran
+# (`libc.workspace = true`, `mio.workspace = true`) y el workflow lee
+# `Cargo.lock`. Estos dos se mueven juntos con el `rev` de GPUI, que vive
+# en `crates/ih-ui/Cargo.toml` y en `crates/ih-video-spike/Cargo.toml`.
 
 [workspace.dependencies]
 libc = "=0.2.189"
