@@ -851,6 +851,9 @@ impl WindowsWindowInner {
         // in this case, the OS will move our window to another monitor, and minimize it.
         // we deminimize the window and query the monitor after moving
         unsafe {
+            // M33: SW_SHOWNORMAL saca a la ventana de fullscreen. La salida
+            // de la Etapa 3 tiene que volver a pantalla completa en el
+            // monitor que quede. No se cambia en este parche.
             let _ = ShowWindow(handle, SW_SHOWNORMAL);
         };
         let new_monitor = unsafe { MonitorFromWindow(handle, MONITOR_DEFAULTTONULL) };
@@ -860,8 +863,8 @@ impl WindowsWindowInner {
         } else {
             Err(anyhow::anyhow!("No monitor detected!"))
         };
-        // The bool is taken before the match. In edition 2024 a borrow in the
-        // scrutinee lives for the whole match, and the arms move `rebuild`.
+        // `is_ok` borrows `rebuild`. The bool is copied out so the match arms
+        // can move it.
         let rebuild_ok = rebuild.is_ok();
         match display_change_from_os(false, new_monitor_valid, rebuild_ok) {
             DisplayChange::Keep => None,

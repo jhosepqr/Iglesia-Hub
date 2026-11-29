@@ -49,10 +49,12 @@ Sale de la review del PR #9. El Juez lo dejó como condición bloqueante abierta
 
 Con la opción A de [UI.md](./UI.md) §8, consola y proyector comparten el hilo de UI. Un panic ahí se lleva los dos. En el pin `69e2130295c2649963eb639fc70b4f2ee8ea1624` estos puntos pasan a `Result` y `log_err`. El `[patch."https://github.com/zed-industries/zed"]` apunta por `path` a `third_party/gpui` y está activo. Cada test simula el unplug y verifica que la consola sigue viva.
 
-Los números se releyeron en ese rev y coinciden. El parche está en `third_party/gpui` (Apache-2.0, `PATCHES.md`). Las decisiones puras están en `src/platform/display_probe.rs`. `ih-gpui-display` las incluye y `cargo test --workspace` las corre en `ubuntu-latest` y en `windows-latest`. No hay job de macOS: el punto de `CGGetActiveDisplayList` corre igual, porque la función no llama al sistema.
+Los números se releyeron en ese rev y coinciden. El parche está en `third_party/gpui` (Apache-2.0, `PATCHES.md`). Las decisiones puras están en `src/platform/display_probe.rs`. `ih-gpui-display` las incluye y `cargo test --workspace` las corre en `ubuntu-latest` y en `windows-latest`.
+
+M6 queda cerrado para Windows. En esta base el CI no compila el crate: el `[patch]` está sin uso en el grafo. Después del rebase, `windows-latest` lo compila vía `ih-ui`. `mac/display.rs` no lo compila ningún job: no hay `macos-latest`. La función pura de la línea 61 corre en Linux y en Windows, y el archivo en sí no pasó por rustc.
 
 - `crates/gpui/src/platform/windows/display.rs:67`, `WindowsDisplay::new_with_handle`, `expect` si `GetMonitorInfo` falla. `handle_display_change_msg` la llama (`windows/events.rs:851`). La misma función hace `unwrap` en la línea 73 y otro `expect` en la 75; el parche los pasa junto con el `expect` de la 67. Test: `new_with_handle_sobrevive_si_get_monitor_info_falla` (el `BOOL` en falso, el índice ausente y el DPI que no llega). El mensaje de la ventana usa `display_change_from_os`: test `handle_display_change_sobrevive_con_monitor_invalido`. En `windows-latest`, `get_monitor_info_con_hmonitor_invalido_no_paniquea` llama a `GetMonitorInfoW` con un `HMONITOR` nulo y mete ese `BOOL` en la misma función. No llama al método `handle_display_change_msg` de GPUI: ese tipo no está en este workspace.
-- `crates/gpui/src/platform/windows/display.rs:253`, `get_scale_factor_for_monitor`, `assert_eq!(dpi_x, dpi_y)`. Test: `scale_factor_sobrevive_si_el_dpi_no_es_cuadrado`.
+- `crates/gpui/src/platform/windows/display.rs:253`, `get_scale_factor_for_monitor`, `assert_eq!(dpi_x, dpi_y)`. M31: el factor sale de `dpi_x`, el call site loguea el par y el monitor sigue en la lista. Test: `scale_factor_sobrevive_si_el_dpi_no_es_cuadrado`.
 - `crates/gpui/src/platform/mac/display.rs:61`, `MacDisplay::all`, `panic!` si `CGGetActiveDisplayList` no devuelve 0. Test: `mac_all_sobrevive_si_cg_get_active_display_list_falla`.
 - Los `expect` de `App::displays()`, que entra por `new_with_handle_and_id`: línea 102 y línea 106. Un test por cada `expect`: `displays_sobrevive_si_get_monitor_info_falla` y `displays_sobrevive_si_el_scale_factor_falla`.
 
@@ -64,8 +66,11 @@ No hay fork. `third_party/gpui` es el crate completo de ese rev, con el `Cargo.t
 #[test]
 fn el_binario_usa_el_gpui_vendorizado() {
     assert!(gpui::IH_M6_PATCHED);
+    let _ = gpui::display_probe::probe_monitor_info(false);
 }
 ```
+
+`display_probe` está reexportado en la raíz con `#[doc(hidden)]`. El pin no tiene ese módulo: si el `[patch]` se cae, ese test no compila.
 
 `third_party/gpui/tests/ih_m6_patched.rs` afirma la misma constante dentro del crate. Corre cuando se testea `gpui`, no en `cargo test --workspace` de esta base.
 
@@ -125,3 +130,19 @@ Ese crate no está en esta base. No se toca el código. Propuesta, para el rebas
 ## M30. Panic sin GPU al abrir la ventana de video
 
 En `rust/spike-video-gpui` (PR #10, `56adfc4d`), `crates/ih-video-spike/src/view.rs:194` hace `expect("abrir la ventana de video")` sobre `open_window`. Es el mismo corte que M23, en el spike de video. Ese crate no está en esta base. No se toca el código. La propuesta es la de M23: loguear el error y salir sin panic. Se cierra en el rebase sobre el #10.
+
+## M31. DPI no cuadrado no saca el monitor de la lista
+
+En el pin, `assert_eq!(dpi_x, dpi_y)` paniqueaba. La primera versión del parche devolvía `Err` y `displays()` se salteaba ese monitor. `MDT_EFFECTIVE_DPI` documenta que los dos valores vienen iguales, así que el caso es teórico. El factor ahora sale de `dpi_x`, `get_scale_factor_for_monitor` y los dos constructores loguean el par, y el monitor queda. El test `scale_factor_sobrevive_si_el_dpi_no_es_cuadrado` afirma escala 1.5 para 144×120.
+
+## M32. `MacDisplay::primary()` con cero pantallas
+
+`objectAtIndex(screens, 0)` sobre un array vacío (Mac dormida, clamshell sin monitor) tira `NSRangeException` y aborta. Es el mismo corte que M6. La devolución tiene que ser `Option`. No entra en este PR: `platform.rs:593` arma `Some(Rc::new(primary()))` y `window.rs:630` hace `unwrap_or_else(MacDisplay::primary)` y después usa `display.bounds()` (línea 657). Sin un job que compile `mac/display.rs`, ese cambio no se puede verificar. Queda abierto.
+
+## M33. `ShowWindow(SW_SHOWNORMAL)` en el unplug
+
+En `windows/events.rs`, al desconectarse una pantalla el pin llama `ShowWindow` con `SW_SHOWNORMAL`. La ventana vuelve a tamaño normal. Una salida a pantalla completa sale de fullscreen en vivo. No es de M6. Para la Etapa 3, la salida tiene que volver a fullscreen en la pantalla que quede. El comentario está al lado de la llamada. No se cambia el comportamiento.
+
+## M34. Leak de `CFUUID` en `MacDisplay::uuid`
+
+`CGDisplayCreateUUIDFromDisplayID` sigue la regla Create y el `uuid()` de `mac/display.rs` no llama a `CFRelease`. Se llama en cada enumeración. Queda abierto: el archivo no lo compila ningún job, y un `CFRelease` mal tipeado no se ve hasta macOS.

@@ -4,10 +4,10 @@
 // Modified by Iglesia Hub on 2026-11-29.
 // See PATCHES.md.
 
-// Compiled on every target so the pure functions can be tested on Linux.
-// Windows and macOS call sites are cfg-gated, so Linux would warn dead_code.
-#[allow(dead_code)]
-mod display_probe;
+// Reexportado desde la raíz del crate. El pin de Zed no tiene este módulo:
+// si el `[patch]` no entra, el test de `ih-ui` no compila.
+#[doc(hidden)]
+pub mod display_probe;
 mod app_menu;
 mod keyboard;
 mod keystroke;

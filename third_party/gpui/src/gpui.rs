@@ -14,6 +14,10 @@ extern crate self as gpui;
 /// de Cargo resolvió a este árbol y no al git.
 pub const IH_M6_PATCHED: bool = true;
 
+/// Módulo del parche M6. El pin de Zed no lo tiene: un dependiente que lo
+/// nombre deja de compilar si el patch de Cargo no apunta a este árbol.
+#[doc(hidden)]
+pub use platform::display_probe;
 
 #[macro_use]
 mod action;

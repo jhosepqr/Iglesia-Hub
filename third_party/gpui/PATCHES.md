@@ -38,7 +38,7 @@ Se sacó todo `workspace = true`.
 
 ## Marca del vendor
 
-`src/gpui.rs` exporta `pub const IH_M6_PATCHED: bool = true`. El pin no la tiene. `tests/ih_m6_patched.rs` la lee como crate externo. Corre con `cargo test -p gpui --test ih_m6_patched`, no con `cargo test --workspace` de esta base.
+`src/gpui.rs` exporta `pub const IH_M6_PATCHED: bool = true` y `#[doc(hidden)] pub use platform::display_probe`. El pin no tiene ni la constante ni el módulo. `tests/ih_m6_patched.rs` llama a los dos. Corre con `cargo test -p gpui --test ih_m6_patched`, no con `cargo test --workspace` de esta base.
 
 El test que pide el Juez, en un crate que depende de `gpui` por el git y por lo tanto pasa por el `[patch]`, queda pendiente hasta el rebase sobre el #8. Ahí `crates/ih-ui` suma:
 
@@ -46,8 +46,13 @@ El test que pide el Juez, en un crate que depende de `gpui` por el git y por lo 
 #[test]
 fn el_binario_usa_el_gpui_vendorizado() {
     assert!(gpui::IH_M6_PATCHED);
+    let _ = gpui::display_probe::probe_monitor_info(false);
 }
 ```
+
+Si el `[patch]` se cae, ese nombre no existe y el build de `ih-ui` rompe.
+
+En esta base el CI no compila el crate. Después del rebase, `windows-latest` compila `windows/display.rs` y `events.rs` vía `ih-ui`. `mac/display.rs` no lo compila ningún job: no hay `macos-latest`. M6 queda cerrado para Windows. La función pura de la línea 61 corre en Linux y en Windows; el archivo no pasó por rustc.
 
 ## Cómo regenerar
 
@@ -66,11 +71,13 @@ Después, volver a aplicar los diffs de abajo (o copiar los archivos ya parchead
 Los números de línea de M6 son los del pin, antes del parche.
 
 - `src/platform/display_probe.rs` es nuevo. Funciones puras: `probe_monitor_info`, `probe_display_index`, `probe_scale_factor`, `new_with_handle_from_os` (líneas 67, 73 y 75), `new_with_handle_and_id_from_os` (líneas 102 y 106), `mac_active_display_list` (línea 61), `active_display_len` (no hace `set_len` por encima de la capacidad si Core Graphics reporta más de 32) y `display_change_from_os`. `ih-gpui-display` las incluye y las testea en Linux y Windows.
-- `src/platform.rs` declara `mod display_probe` en todos los targets, con `#[allow(dead_code)]` porque en Linux los call sites de Windows y macOS no están.
-- `src/platform/windows/display.rs`: `new_with_handle` y `new_with_handle_and_id` devuelven `anyhow::Result`. `GetMonitorInfo` en falso, el índice ausente y el DPI que no llega son `Err`. `get_scale_factor_for_monitor` devuelve `Err` si el DPI no es cuadrado, en vez de `assert_eq!`. `displays` hace `log_err` y sigue.
-- `src/platform/windows/events.rs`: `handle_move` y `handle_display_change_msg` usan `log_err`. La decisión del mensaje sale de `display_change_from_os`. El `bool` de `is_ok` se toma antes del `match` porque en edition 2024 un borrow en el scrutinee vive todo el match, y los brazos mueven el `Result`.
-- `src/platform/mac/display.rs`: si `CGGetActiveDisplayList` no devuelve 0, `log_err` y la lista queda vacía. `set_len` usa `active_display_len`.
-- `src/gpui.rs`: la constante `IH_M6_PATCHED`.
+- `src/platform.rs` declara `pub mod display_probe`. La raíz lo reexporta.
+- `src/platform/windows/display.rs`: `new_with_handle` y `new_with_handle_and_id` devuelven `anyhow::Result`. `GetMonitorInfo` en falso, el índice ausente y el DPI que no llega son `Err`. Si `dpi_x != dpi_y`, el factor sale de `dpi_x` y se loguea el par (M31); el monitor no se saca de la lista. `displays` hace `log_err` y sigue.
+- `src/platform/windows/events.rs`: `handle_move` y `handle_display_change_msg` usan `log_err`. La decisión del mensaje sale de `display_change_from_os`. El `bool` de `is_ok` se copia antes del `match` para que los brazos puedan mover el `Result`. `ShowWindow(SW_SHOWNORMAL)` queda como en el pin (M33).
+- `src/platform/mac/display.rs`: si `CGGetActiveDisplayList` no devuelve 0, `log_err` y la lista queda vacía. `set_len` usa `active_display_len`. `primary()` con cero pantallas queda abierto (M32). `uuid()` no llama a `CFRelease` (M34). Este archivo no lo compila el CI.
+- `src/gpui.rs`: la constante `IH_M6_PATCHED` y el reexport de `display_probe`.
+
+Los diffs de abajo son el parche contra el rev. M31 y el reexport están en los archivos; si un hunk de escala todavía muestra solo el `map_err`, el fuente manda: `log_uneven_dpi` y `scale.factor`.
 
 ## Diffs contra el rev
 

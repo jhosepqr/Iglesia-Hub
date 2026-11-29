@@ -12,6 +12,7 @@
 /// 96. Es `USER_DEFAULT_SCREEN_DPI` de Win32.
 pub const USER_DEFAULT_SCREEN_DPI: u32 = 96;
 
+/// Fallo del camino de displays. El call site lo loguea y sigue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisplayFault {
     /// `GetMonitorInfo` devolvió FALSE.
@@ -20,10 +21,11 @@ pub enum DisplayFault {
     MonitorNotEnumerated,
     /// `GetDpiForMonitor` falló.
     ScaleFactorUnavailable,
-    /// `dpi_x != dpi_y`. Antes era `assert_eq!`.
-    NonSquareDpi { dpi_x: u32, dpi_y: u32 },
     /// `CGGetActiveDisplayList` no devolvió 0.
-    ActiveDisplayList { code: i32 },
+    ActiveDisplayList {
+        /// Código que devolvió la llamada.
+        code: i32,
+    },
 }
 
 impl std::fmt::Display for DisplayFault {
@@ -36,9 +38,6 @@ impl std::fmt::Display for DisplayFault {
             DisplayFault::ScaleFactorUnavailable => {
                 f.write_str("unable to get scale factor for monitor")
             }
-            DisplayFault::NonSquareDpi { dpi_x, dpi_y } => {
-                write!(f, "monitor reported unequal dpi {dpi_x} and {dpi_y}")
-            }
             DisplayFault::ActiveDisplayList { code } => {
                 write!(f, "Failed to get active display list. Result: {code}")
             }
@@ -48,6 +47,7 @@ impl std::fmt::Display for DisplayFault {
 
 impl std::error::Error for DisplayFault {}
 
+/// Decisión de `handle_display_change_msg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisplayChange {
     /// El monitor de la ventana sigue conectado.
@@ -60,10 +60,26 @@ pub enum DisplayChange {
     Rebound,
 }
 
+/// Factor de escala. Si el DPI no es cuadrado, `factor` sale de `dpi_x`
+/// y `non_square` trae el par para que el call site lo loguee. El monitor
+/// sigue en la lista (M31).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScaleFactor {
+    /// `dpi_x / 96`.
+    pub factor: f32,
+    /// `Some((dpi_x, dpi_y))` cuando no son iguales.
+    pub non_square: Option<(u32, u32)>,
+}
+
+/// Partes para armar un `WindowsDisplay`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DisplayParts {
+    /// Índice en la enumeración.
     pub display_id: u32,
+    /// `dpi_x / 96`.
     pub scale_factor: f32,
+    /// `Some((dpi_x, dpi_y))` cuando no son iguales.
+    pub non_square: Option<(u32, u32)>,
 }
 
 /// `BOOL` de `GetMonitorInfo`. `false` es el unplug.
@@ -86,15 +102,21 @@ pub fn probe_display_index(position: Option<usize>) -> Result<u32, DisplayFault>
 /// Par `dpi_x` / `dpi_y` de `GetDpiForMonitor`.
 ///
 /// `dpi_call_ok == false` es el fallo de la llamada. Con la llamada bien y
-/// los dos valores distintos, antes paniqueaba el `assert_eq!`.
-pub fn probe_scale_factor(dpi_call_ok: bool, dpi_x: u32, dpi_y: u32) -> Result<f32, DisplayFault> {
+/// los dos valores distintos, el pin paniqueaba en el `assert_eq!`. Acá el
+/// factor sale de `dpi_x` y el par queda en `non_square` para el log (M31).
+pub fn probe_scale_factor(
+    dpi_call_ok: bool,
+    dpi_x: u32,
+    dpi_y: u32,
+) -> Result<ScaleFactor, DisplayFault> {
     if !dpi_call_ok {
         return Err(DisplayFault::ScaleFactorUnavailable);
     }
-    if dpi_x != dpi_y {
-        return Err(DisplayFault::NonSquareDpi { dpi_x, dpi_y });
-    }
-    Ok(dpi_x as f32 / USER_DEFAULT_SCREEN_DPI as f32)
+    let non_square = (dpi_x != dpi_y).then_some((dpi_x, dpi_y));
+    Ok(ScaleFactor {
+        factor: dpi_x as f32 / USER_DEFAULT_SCREEN_DPI as f32,
+        non_square,
+    })
 }
 
 /// `WindowsDisplay::new_with_handle`: info, índice, escala. El primero que falla corta.
@@ -107,10 +129,11 @@ pub fn new_with_handle_from_os(
 ) -> Result<DisplayParts, DisplayFault> {
     probe_monitor_info(get_monitor_info_ok)?;
     let display_id = probe_display_index(enumerated_index)?;
-    let scale_factor = probe_scale_factor(dpi_call_ok, dpi_x, dpi_y)?;
+    let scale = probe_scale_factor(dpi_call_ok, dpi_x, dpi_y)?;
     Ok(DisplayParts {
         display_id,
-        scale_factor,
+        scale_factor: scale.factor,
+        non_square: scale.non_square,
     })
 }
 
@@ -121,7 +144,7 @@ pub fn new_with_handle_and_id_from_os(
     dpi_call_ok: bool,
     dpi_x: u32,
     dpi_y: u32,
-) -> Result<f32, DisplayFault> {
+) -> Result<ScaleFactor, DisplayFault> {
     probe_monitor_info(get_monitor_info_ok)?;
     probe_scale_factor(dpi_call_ok, dpi_x, dpi_y)
 }
@@ -168,9 +191,9 @@ pub fn display_change_from_os(
 #[cfg(test)]
 mod tests {
     use super::{
-        DisplayChange, DisplayFault, DisplayParts, active_display_len, display_change_from_os,
-        mac_active_display_list, new_with_handle_and_id_from_os, new_with_handle_from_os,
-        probe_display_index, probe_scale_factor,
+        DisplayChange, DisplayFault, DisplayParts, ScaleFactor, active_display_len,
+        display_change_from_os, mac_active_display_list, new_with_handle_and_id_from_os,
+        new_with_handle_from_os, probe_display_index, probe_scale_factor,
     };
 
     fn survives<T>(body: impl FnOnce() -> T + std::panic::UnwindSafe) -> T {
@@ -199,6 +222,7 @@ mod tests {
             Ok(DisplayParts {
                 display_id: 1,
                 scale_factor: 1.0,
+                non_square: None,
             })
         );
     }
@@ -213,29 +237,37 @@ mod tests {
         assert_eq!(result, Err(DisplayFault::MonitorNotEnumerated));
     }
 
-    /// Línea 253 del pin, `assert_eq!(dpi_x, dpi_y)`.
+    /// Línea 253 del pin, `assert_eq!(dpi_x, dpi_y)`. M31: el monitor queda,
+    /// el factor sale de `dpi_x` y el par viaja para el log.
     #[test]
     fn scale_factor_sobrevive_si_el_dpi_no_es_cuadrado() {
         let uneven = survives(|| probe_scale_factor(true, 144, 120));
         assert_eq!(
             uneven,
-            Err(DisplayFault::NonSquareDpi {
-                dpi_x: 144,
-                dpi_y: 120,
+            Ok(ScaleFactor {
+                factor: 1.5,
+                non_square: Some((144, 120)),
             })
         );
 
         let through_handle = survives(|| new_with_handle_from_os(true, Some(0), true, 144, 120));
         assert_eq!(
             through_handle,
-            Err(DisplayFault::NonSquareDpi {
-                dpi_x: 144,
-                dpi_y: 120,
+            Ok(DisplayParts {
+                display_id: 0,
+                scale_factor: 1.5,
+                non_square: Some((144, 120)),
             })
         );
 
         let square = survives(|| probe_scale_factor(true, 144, 144));
-        assert_eq!(square, Ok(1.5));
+        assert_eq!(
+            square,
+            Ok(ScaleFactor {
+                factor: 1.5,
+                non_square: None,
+            })
+        );
         let fallback = survives(|| probe_scale_factor(false, 144, 120));
         assert_eq!(fallback, Err(DisplayFault::ScaleFactorUnavailable));
     }
@@ -261,7 +293,13 @@ mod tests {
         assert_eq!(unplug, Err(DisplayFault::MonitorInfo));
 
         let again = survives(|| new_with_handle_and_id_from_os(true, true, 96, 96));
-        assert_eq!(again, Ok(1.0));
+        assert_eq!(
+            again,
+            Ok(ScaleFactor {
+                factor: 1.0,
+                non_square: None,
+            })
+        );
     }
 
     /// Línea 106, el `expect` del factor de escala. La info del monitor sí llegó.
@@ -271,7 +309,13 @@ mod tests {
         assert_eq!(no_dpi, Err(DisplayFault::ScaleFactorUnavailable));
 
         let again = survives(|| new_with_handle_and_id_from_os(true, true, 192, 192));
-        assert_eq!(again, Ok(2.0));
+        assert_eq!(
+            again,
+            Ok(ScaleFactor {
+                factor: 2.0,
+                non_square: None,
+            })
+        );
     }
 
     /// `handle_display_change_msg` con un monitor que ya no está.

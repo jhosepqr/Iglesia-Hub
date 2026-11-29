@@ -78,6 +78,7 @@ impl WindowsDisplay {
             .position(|handle| handle.0 == monitor.0);
         let (dpi_ok, dpi_x, dpi_y) = read_dpi(monitor);
         let parts = new_with_handle_from_os(info_ok, enumerated, dpi_ok, dpi_x, dpi_y)?;
+        log_uneven_dpi(parts.non_square);
         let Some(info) = info else {
             return Err(anyhow::anyhow!(DisplayFault::MonitorInfo));
         };
@@ -112,7 +113,9 @@ impl WindowsDisplay {
     fn new_with_handle_and_id(handle: HMONITOR, display_id: DisplayId) -> anyhow::Result<Self> {
         let (info, info_ok) = read_monitor_info(handle);
         let (dpi_ok, dpi_x, dpi_y) = read_dpi(handle);
-        let scale_factor = new_with_handle_and_id_from_os(info_ok, dpi_ok, dpi_x, dpi_y)?;
+        let scale = new_with_handle_and_id_from_os(info_ok, dpi_ok, dpi_x, dpi_y)?;
+        log_uneven_dpi(scale.non_square);
+        let scale_factor = scale.factor;
         let Some(info) = info else {
             return Err(anyhow::anyhow!(DisplayFault::MonitorInfo));
         };
@@ -275,7 +278,15 @@ fn generate_uuid(device_name: &[u16]) -> Uuid {
     Uuid::new_v5(&Uuid::NAMESPACE_DNS, &name)
 }
 
+fn log_uneven_dpi(non_square: Option<(u32, u32)>) {
+    if let Some((dpi_x, dpi_y)) = non_square {
+        log::warn!("monitor dpi is not square ({dpi_x}, {dpi_y}); using dpi_x");
+    }
+}
+
 fn get_scale_factor_for_monitor(monitor: HMONITOR) -> anyhow::Result<f32> {
     let (dpi_ok, dpi_x, dpi_y) = read_dpi(monitor);
-    probe_scale_factor(dpi_ok, dpi_x, dpi_y).map_err(anyhow::Error::from)
+    let scale = probe_scale_factor(dpi_ok, dpi_x, dpi_y).map_err(anyhow::Error::from)?;
+    log_uneven_dpi(scale.non_square);
+    Ok(scale.factor)
 }
