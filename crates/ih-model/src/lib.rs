@@ -18,6 +18,7 @@ mod json_value;
 mod lenient;
 mod parse;
 mod presence;
+mod project;
 mod read;
 mod semantic;
 mod show;
@@ -33,6 +34,7 @@ pub use parse::{
     parse_show_parsed, write_show,
 };
 pub use presence::Presence;
+pub use project::{Folder, Project, ProjectFile, ProjectItem, parse_projects, write_projects};
 pub use semantic::semantic_eq;
 pub use show::{
     Chord, ChordStyle, CustomFont, Item, Layout, Line, Media, Meta, Metadata, Reference,
