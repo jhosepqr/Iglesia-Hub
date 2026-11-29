@@ -454,8 +454,10 @@ fn program_layer(layer: &Layer) -> AnyElement {
 }
 
 fn widescreen(mut frame: gpui::Div) -> gpui::Div {
+    // El alto mínimo tiene que poder achicarse: en un escritorio de 1024 px
+    // dos cuadros 16:9 más la columna de audio no entran si el piso es 220.
     frame.style().aspect_ratio = Some(16.0 / 9.0);
-    frame.w_full().min_h(px(220.))
+    frame.w_full().min_h(px(128.))
 }
 
 fn frame(accent: u32, content: &Monitor) -> gpui::Div {

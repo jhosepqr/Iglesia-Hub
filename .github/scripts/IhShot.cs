@@ -59,6 +59,9 @@ class IhShot
     [DllImport("user32.dll")]
     static extern bool SystemParametersInfo(uint action, uint param, ref RECT rect, uint winIni);
 
+    [DllImport("dwmapi.dll")]
+    static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT rect, int size);
+
     struct RECT
     {
         public int Left, Top, Right, Bottom;
@@ -82,11 +85,18 @@ class IhShot
         return string.Join(" | ", Titles.ToArray());
     }
 
-    static Bitmap FromScreen(IntPtr hwnd)
+    // El rectángulo visible, sin el margen transparente que GetWindowRect
+    // incluye y que copia el escritorio de atrás.
+    static bool VisibleFrame(IntPtr hwnd, out RECT rect)
     {
-        RECT rect;
-        if (!GetWindowRect(hwnd, out rect))
-            throw new InvalidOperationException("GetWindowRect falló");
+        rect = new RECT();
+        // DWMWA_EXTENDED_FRAME_BOUNDS
+        int hr = DwmGetWindowAttribute(hwnd, 9, out rect, Marshal.SizeOf(typeof(RECT)));
+        return hr == 0 && rect.Right > rect.Left && rect.Bottom > rect.Top;
+    }
+
+    static Bitmap FromScreen(RECT rect)
+    {
         int w = rect.Right - rect.Left;
         int h = rect.Bottom - rect.Top;
         if (w <= 0 || h <= 0)
@@ -324,15 +334,30 @@ class IhShot
             System.Threading.Thread.Sleep(6000);
             // Por si GPUI la movió al crearla. La segunda vez ya está pintada.
             SetWindowPos(hwnd, IntPtr.Zero, 0, 0, fitW, fitH, 0x0040);
+            System.Threading.Thread.Sleep(500);
+            RECT frame;
+            RECT outer;
+            if (VisibleFrame(hwnd, out frame) && GetWindowRect(hwnd, out outer))
+            {
+                int dx = -frame.Left;
+                int dy = -frame.Top;
+                if (dx != 0 || dy != 0)
+                {
+                    SetWindowPos(hwnd, IntPtr.Zero, outer.Left + dx, outer.Top + dy, fitW, fitH, 0x0040);
+                }
+            }
             System.Threading.Thread.Sleep(1000);
 
             RECT placed;
-            if (!GetWindowRect(hwnd, out placed))
-                throw new InvalidOperationException("GetWindowRect falló después de ubicar la ventana");
+            if (!VisibleFrame(hwnd, out placed))
+            {
+                if (!GetWindowRect(hwnd, out placed))
+                    throw new InvalidOperationException("GetWindowRect falló después de ubicar la ventana");
+            }
             bool overflow = placed.Left < 0 || placed.Top < 0
                 || placed.Right > screenW || placed.Bottom > work.Bottom;
             Note(string.Format(
-                "Ventana ubicada en ({0},{1})-({2},{3}).",
+                "Ventana visible en ({0},{1})-({2},{3}).",
                 placed.Left, placed.Top, placed.Right, placed.Bottom));
             if (overflow)
             {
@@ -343,7 +368,7 @@ class IhShot
 
             try
             {
-                screen = FromScreen(hwnd);
+                screen = FromScreen(placed);
             }
             catch (Exception ex)
             {
