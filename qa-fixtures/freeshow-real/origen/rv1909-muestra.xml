@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<XMLBIBLE biblename="RV1909-muestra">
+  <INFORMATION>
+    <title>RV1909 muestra</title>
+    <publisher>Dominio publico</publisher>
+    <rights>Reina-Valera 1909 es de dominio publico. Muestra breve generada como entrada del importador.</rights>
+    <language>es</language>
+  </INFORMATION>
+  <BIBLEBOOK bnumber="1" bname="Génesis" babbr="Gn">
+    <CHAPTER cnumber="1">
+      <VERS vnumber="1">En el principio crió Dios los cielos y la tierra.</VERS>
+      <VERS vnumber="2">Y la tierra estaba desordenada y vacía, y las tinieblas estaban sobre la haz del abismo, y el Espíritu de Dios se movía sobre la haz de las aguas.</VERS>
+      <VERS vnumber="3">Y dijo Dios: Sea la luz: y fué la luz.</VERS>
+      <VERS vnumber="4">Y vió Dios que la luz era buena: y apartó Dios la luz de las tinieblas.</VERS>
+      <VERS vnumber="5">Y llamó Dios á la luz Día, y á las tinieblas llamó Noche: y fué la tarde y la mañana un día.</VERS>
+    </CHAPTER>
+  </BIBLEBOOK>
+  <BIBLEBOOK bnumber="43" bname="San Juan" babbr="Jn">
+    <CHAPTER cnumber="1">
+      <VERS vnumber="1">EN el principio era el Verbo, y el Verbo era con Dios, y el Verbo era Dios.</VERS>
+      <VERS vnumber="14">Y aquel Verbo fué hecho carne, y habitó entre nosotros (y vimos su gloria, gloria como del unigénito del Padre), lleno de gracia y de verdad.</VERS>
+    </CHAPTER>
+    <CHAPTER cnumber="3">
+      <VERS vnumber="16">Porque de tal manera amó Dios al mundo, que ha dado á su Hijo unigénito, para que todo aquel que en él cree, no se pierda, mas tenga vida eterna.</VERS>
+    </CHAPTER>
+  </BIBLEBOOK>
+</XMLBIBLE>
