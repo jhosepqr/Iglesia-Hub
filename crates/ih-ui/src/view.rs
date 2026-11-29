@@ -1,7 +1,9 @@
 //! Ventana de la consola. Pinta [`crate::state::ConsoleState`] y nada más.
 //! No hay motor, ni cola, ni frames del actor. El fundido pide un cuadro
 //! mientras dura. El medidor es otra vista y se avisa solo, a ~30 Hz, si hay
-//! señal. El escenario queda cacheado para que ese aviso no rearme las tarjetas.
+//! señal. GPUI marca sucios a los ancestros de esa vista, así que la raíz es
+//! un contenedor fino: el header, el escenario y los faders quedan cacheados
+//! y no contienen al medidor.
 
 use std::time::{Duration, Instant};
 
@@ -30,17 +32,30 @@ const INK: u32 = 0x12141a;
 
 const TRACK: f32 = 160.0;
 
+/// Alto de los tres faders: dos líneas de 18, tres separaciones de 8, la
+/// pista y el botón de 44. El cache usa este alto fijo: en un acierto GPUI
+/// no vuelve a medir el contenido.
+const FADER_COL_H: f32 = 18.0 + 8.0 + 18.0 + 8.0 + TRACK + 8.0 + 44.0;
+
 pub struct Console {
     state: ConsoleState,
     focus: FocusHandle,
     armed: bool,
     started: Instant,
     grab: Option<usize>,
+    header: Entity<Header>,
     board: Entity<Board>,
+    faders: Entity<Faders>,
     meter: Entity<Vu>,
 }
 
+struct Header;
+
 struct Board {
+    console: WeakEntity<Console>,
+}
+
+struct Faders {
     console: WeakEntity<Console>,
 }
 
@@ -97,7 +112,11 @@ impl Render for Empty {
 impl Console {
     fn new(cx: &mut Context<Self>, muted: bool) -> Self {
         let console = cx.weak_entity();
-        let board = cx.new(|_| Board { console });
+        let header = cx.new(|_| Header);
+        let board = cx.new(|_| Board {
+            console: console.clone(),
+        });
+        let faders = cx.new(|_| Faders { console });
         let meter = cx.new(|_| Vu::new());
         let mut state = ConsoleState::demo();
         if muted {
@@ -109,7 +128,9 @@ impl Console {
             armed: false,
             started: Instant::now(),
             grab: None,
+            header,
             board,
+            faders,
             meter,
         }
     }
@@ -189,6 +210,10 @@ impl Console {
     fn wake_stage(&self, cx: &mut Context<Self>) {
         self.board.update(cx, |_, cx| cx.notify());
     }
+
+    fn wake_faders(&self, cx: &mut Context<Self>) {
+        self.faders.update(cx, |_, cx| cx.notify());
+    }
 }
 
 impl Render for Console {
@@ -203,10 +228,9 @@ impl Render for Console {
         }
         let gain = self.state.mixer().meter_gain();
         self.meter.update(cx, |vu, cx| vu.set_gain(gain, cx));
-        let view = cx.entity();
-        let header = self.header();
+        let header = AnyView::from(self.header.clone()).cached(header_cache_style());
         let stage = AnyView::from(self.board.clone()).cached(stage_cache_style());
-        let audio = self.audio_column(view, cx);
+        let audio = self.audio_column();
         div()
             .id("consola")
             .track_focus(&self.focus)
@@ -233,8 +257,8 @@ impl Render for Console {
     }
 }
 
-impl Console {
-    fn header(&self) -> AnyElement {
+impl Render for Header {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_row()
@@ -264,9 +288,10 @@ impl Console {
                     .text_color(rgb(MUTED))
                     .child("prototipo · sin motor"),
             )
-            .into_any_element()
     }
+}
 
+impl Console {
     fn stage(&self, now: Duration, cx: &mut Context<Self>) -> AnyElement {
         let preview = monitor("PREVIEW", PREVIEW, &self.state.preview_monitor());
         let program = program_monitor(&self.state.picture(now));
@@ -613,7 +638,7 @@ fn frame_body(content: &Monitor) -> AnyElement {
 }
 
 impl Console {
-    fn audio_column(&self, view: Entity<Self>, cx: &mut Context<Self>) -> AnyElement {
+    fn fader_row(&self, view: Entity<Console>, cx: &mut Context<Self>) -> AnyElement {
         let channels: Vec<_> = self
             .state
             .mixer()
@@ -633,6 +658,18 @@ impl Console {
         let faders = channels.into_iter().map(|(index, name, level, muted, db)| {
             fader(index, name, level, muted, db, view.clone(), cx)
         });
+        div()
+            .flex()
+            .flex_row()
+            .items_end()
+            .gap(px(12.))
+            .size_full()
+            .children(faders)
+            .into_any_element()
+    }
+
+    fn audio_column(&self) -> AnyElement {
+        let faders = AnyView::from(self.faders.clone()).cached(fader_cache_style());
         div()
             .id("audio")
             .w(px(420.))
@@ -657,7 +694,8 @@ impl Console {
                     .flex_row()
                     .items_end()
                     .gap(px(12.))
-                    .children(faders)
+                    .w_full()
+                    .child(faders)
                     .child(self.meter.clone()),
             )
             .child(
@@ -686,10 +724,11 @@ fn fader(
         .items_center()
         .gap(px(8.))
         .flex_1()
-        .child(div().text_size(px(18.)).child(name))
+        .child(div().text_size(px(18.)).line_height(px(18.)).child(name))
         .child(
             div()
                 .text_size(px(18.))
+                .line_height(px(18.))
                 .font_weight(gpui::FontWeight::BOLD)
                 .child(db),
         )
@@ -749,6 +788,7 @@ fn watch_fader(index: usize, bounds: Bounds<Pixels>, view: Entity<Console>, wind
             down_view.update(cx, |console, cx| {
                 console.grab = grab_after(console.grab, Some(index));
                 console.drag_fader(index, &down_bounds, event.position);
+                console.wake_faders(cx);
                 cx.notify();
             });
         }
@@ -761,6 +801,7 @@ fn watch_fader(index: usize, bounds: Bounds<Pixels>, view: Entity<Console>, wind
             move_view.update(cx, |console, cx| {
                 if drag_follows(console.grab, index, left_held) {
                     console.drag_fader(index, &move_bounds, event.position);
+                    console.wake_faders(cx);
                     cx.notify();
                 }
             });
@@ -803,6 +844,7 @@ fn mute_button(index: usize, muted: bool, cx: &mut Context<Console>) -> AnyEleme
             cx.listener(move |console, _: &MouseDownEvent, window, cx| {
                 console.state.toggle_mute(index);
                 console.focus.focus(window);
+                console.wake_faders(cx);
                 cx.notify();
             }),
         )
@@ -849,8 +891,16 @@ fn meter(levels: [f32; 2]) -> AnyElement {
         .into_any_element()
 }
 
+fn header_cache_style() -> StyleRefinement {
+    StyleRefinement::default().h(px(72.)).flex_shrink_0()
+}
+
 fn stage_cache_style() -> StyleRefinement {
     StyleRefinement::default().flex_1()
+}
+
+fn fader_cache_style() -> StyleRefinement {
+    StyleRefinement::default().flex_1().h(px(FADER_COL_H))
 }
 
 impl Vu {
@@ -897,6 +947,16 @@ impl Vu {
             }
         })
         .detach();
+    }
+}
+
+impl Render for Faders {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(view) = self.console.upgrade() else {
+            return div().into_any_element();
+        };
+        let handle = view.clone();
+        view.update(cx, |console, cx| console.fader_row(handle, cx))
     }
 }
 
