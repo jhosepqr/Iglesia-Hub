@@ -641,7 +641,7 @@ Un click en una tarjeta carga la previa. «Mandar a programa» (o un doble click
 
 Al mandar a programa o a negro, el monitor de programa cruza el contenido anterior con el nuevo. Dura `FADE_MS` (300 ms), constante en `crates/ih-ui/src/state.rs`. La previa no se funde: el slot de programa cambia al instante y las capas son solo lo que se pinta. Un fundido nuevo corta al anterior y arranca desde lo que se estaba viendo.
 
-Los tres faders se arrastran con el mouse. El nivel va de 0 a 1 y la etiqueta lo muestra en dB (1 es 0 dB, 0 es −∞). Cada canal tiene Mute. El medidor son dos senos rectificados, escalados por el promedio de los niveles que no están muteados.
+Los tres faders se arrastran con el mouse. El nivel va de 0 a 1 y la etiqueta lo muestra en dB (1 es 0 dB, 0 es −∞). Cada canal tiene Mute. Si el mouse se suelta afuera de la ventana, el próximo click izquierdo suelta el fader: un arrastre sobre una tarjeta no mueve el volumen. El medidor son dos senos rectificados, escalados por el promedio de los niveles que no están muteados. Vive en su propia vista y se avisa a ~30 Hz solo si hay señal. Las tarjetas y los monitores quedan cacheados, así ese aviso no los rearma. La ventana entera pide un cuadro solo mientras dura un fundido.
 
 El tamaño de la ventana es 1440×900. Para la captura, u otro tamaño:
 

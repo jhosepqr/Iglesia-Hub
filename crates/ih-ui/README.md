@@ -10,7 +10,7 @@ cargo run -p ih-ui
 
 Click en una tarjeta: previa. «Mandar a programa» o doble click: copia la previa al programa, con un fundido de 300 ms (`FADE_MS` en `src/state.rs`). Flechas izquierda y derecha: diapositiva de la previa, sin pasar los bordes. «Negro/Limpiar»: el programa queda en negro, también con fundido. La previa no se funde.
 
-Los faders se arrastran (0 silencio, 1 es 0 dB). Mute por canal. El medidor sigue una señal de mentira proporcional a los niveles que no están muteados.
+Los faders se arrastran (0 silencio, 1 es 0 dB). Mute por canal. Si el mouse se suelta afuera, el próximo click suelta el fader. El medidor sigue una señal de mentira proporcional a los niveles que no están muteados, y se redibuja a ~30 Hz solo mientras hay señal.
 
 ```bash
 IH_UI_SIZE=1600x900 cargo run -p ih-ui

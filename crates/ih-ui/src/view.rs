@@ -1,17 +1,22 @@
 //! Ventana de la consola. Pinta [`crate::state::ConsoleState`] y nada más.
-//! No hay motor, ni cola, ni frames del actor. El fundido y el medidor piden
-//! frames locales para que el estado avance.
+//! No hay motor, ni cola, ni frames del actor. El fundido pide un cuadro
+//! mientras dura. El medidor es otra vista y se avisa solo, a ~30 Hz, si hay
+//! señal. El escenario queda cacheado para que ese aviso no rearme las tarjetas.
 
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Application, Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, canvas, div, prelude::*, px, rgb, size,
+    AnyElement, AnyView, App, Application, Bounds, Context, Entity, FocusHandle, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyleRefinement,
+    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, canvas, div, prelude::*, px,
+    rgb, size,
 };
 
 use crate::size::WindowSize;
-use crate::state::{ConsoleState, Layer, Mixer, Monitor, Picture, format_db};
+use crate::state::{
+    ConsoleState, Layer, METER_TICK, Mixer, Monitor, Picture, drag_follows, format_db, grab_after,
+    meter_is_live, meter_levels,
+};
 
 const CANVAS: u32 = 0x12141a;
 const PANEL: u32 = 0x1c1f27;
@@ -31,6 +36,18 @@ pub struct Console {
     armed: bool,
     started: Instant,
     grab: Option<usize>,
+    board: Entity<Board>,
+    meter: Entity<Vu>,
+}
+
+struct Board {
+    console: WeakEntity<Console>,
+}
+
+struct Vu {
+    started: Instant,
+    gain: f32,
+    ticking: bool,
 }
 
 pub fn run(window_size: WindowSize) {
@@ -58,12 +75,17 @@ pub fn run(window_size: WindowSize) {
 
 impl Console {
     fn new(cx: &mut Context<Self>) -> Self {
+        let console = cx.weak_entity();
+        let board = cx.new(|_| Board { console });
+        let meter = cx.new(|_| Vu::new());
         Self {
             state: ConsoleState::demo(),
             focus: cx.focus_handle(),
             armed: false,
             started: Instant::now(),
             grab: None,
+            board,
+            meter,
         }
     }
 
@@ -103,6 +125,7 @@ impl Console {
         };
         if moved {
             self.focus.focus(window);
+            self.wake_stage(cx);
             cx.notify();
         }
     }
@@ -120,31 +143,45 @@ impl Console {
             self.state.select(index);
         }
         self.focus.focus(window);
+        self.wake_stage(cx);
         cx.notify();
     }
 
     fn on_take(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.take_at(self.elapsed());
         self.focus.focus(window);
+        self.wake_stage(cx);
         cx.notify();
     }
 
     fn on_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.clear_at(self.elapsed());
         self.focus.focus(window);
+        self.wake_stage(cx);
         cx.notify();
+    }
+
+    fn wake_stage(&self, cx: &mut Context<Self>) {
+        self.board.update(cx, |_, cx| cx.notify());
     }
 }
 
 impl Render for Console {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.arm(window);
-        window.request_animation_frame();
-        let now = self.elapsed();
+        if self.state.picture(self.elapsed()).progress.is_some() {
+            window.request_animation_frame();
+            let board = self.board.clone();
+            window.on_next_frame(move |_, cx| {
+                board.update(cx, |_, cx| cx.notify());
+            });
+        }
+        let gain = self.state.mixer().meter_gain();
+        self.meter.update(cx, |vu, cx| vu.set_gain(gain, cx));
         let view = cx.entity();
         let header = self.header();
-        let stage = self.stage(now, cx);
-        let audio = self.audio_column(now, view, cx);
+        let stage = AnyView::from(self.board.clone()).cached(stage_cache_style());
+        let audio = self.audio_column(view, cx);
         div()
             .id("consola")
             .track_focus(&self.focus)
@@ -551,12 +588,7 @@ fn frame_body(content: &Monitor) -> AnyElement {
 }
 
 impl Console {
-    fn audio_column(
-        &self,
-        now: Duration,
-        view: Entity<Self>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn audio_column(&self, view: Entity<Self>, cx: &mut Context<Self>) -> AnyElement {
         let channels: Vec<_> = self
             .state
             .mixer()
@@ -573,7 +605,6 @@ impl Console {
                 )
             })
             .collect();
-        let meters = self.state.meters(now);
         let faders = channels.into_iter().map(|(index, name, level, muted, db)| {
             fader(index, name, level, muted, db, view.clone(), cx)
         });
@@ -602,7 +633,7 @@ impl Console {
                     .items_end()
                     .gap(px(12.))
                     .children(faders)
-                    .child(meter(meters)),
+                    .child(self.meter.clone()),
             )
             .child(
                 div()
@@ -678,12 +709,20 @@ fn watch_fader(index: usize, bounds: Bounds<Pixels>, view: Entity<Console>, wind
     let down_bounds = bounds;
     let down_view = view.clone();
     window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
-        if phase.bubble()
-            && event.button == MouseButton::Left
-            && down_bounds.contains(&event.position)
-        {
+        if event.button != MouseButton::Left {
+            return;
+        }
+        if phase.capture() {
+            // El mouse-up afuera de la ventana no llega. El próximo click,
+            // en fase capture y antes de que alguien vuelva a agarrar, suelta.
+            down_view.update(cx, |console, _| {
+                console.grab = grab_after(console.grab, None);
+            });
+            return;
+        }
+        if phase.bubble() && down_bounds.contains(&event.position) {
             down_view.update(cx, |console, cx| {
-                console.grab = Some(index);
+                console.grab = grab_after(console.grab, Some(index));
                 console.drag_fader(index, &down_bounds, event.position);
                 cx.notify();
             });
@@ -692,9 +731,10 @@ fn watch_fader(index: usize, bounds: Bounds<Pixels>, view: Entity<Console>, wind
     let move_bounds = bounds;
     let move_view = view.clone();
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-        if phase.bubble() && event.dragging() {
+        let left_held = event.pressed_button == Some(MouseButton::Left);
+        if phase.bubble() && left_held {
             move_view.update(cx, |console, cx| {
-                if console.grab == Some(index) {
+                if drag_follows(console.grab, index, left_held) {
                     console.drag_fader(index, &move_bounds, event.position);
                     cx.notify();
                 }
@@ -782,6 +822,71 @@ fn meter(levels: [f32; 2]) -> AnyElement {
                 .children(bars),
         )
         .into_any_element()
+}
+
+fn stage_cache_style() -> StyleRefinement {
+    StyleRefinement::default().flex_1()
+}
+
+impl Vu {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            gain: 0.0,
+            ticking: false,
+        }
+    }
+
+    fn set_gain(&mut self, gain: f32, cx: &mut Context<Self>) {
+        let changed = (self.gain - gain).abs() > f32::EPSILON;
+        if changed {
+            self.gain = gain;
+            cx.notify();
+        }
+        if meter_is_live(self.gain) {
+            self.ensure_tick(cx);
+        }
+    }
+
+    fn ensure_tick(&mut self, cx: &mut Context<Self>) {
+        if self.ticking {
+            return;
+        }
+        self.ticking = true;
+        cx.spawn(async move |vu, cx| {
+            loop {
+                cx.background_executor().timer(METER_TICK).await;
+                let keep = vu
+                    .update(cx, |vu, cx| {
+                        if !meter_is_live(vu.gain) {
+                            vu.ticking = false;
+                            return false;
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+impl Render for Board {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.console
+            .update(cx, |console, cx| console.stage(console.elapsed(), cx))
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
+impl Render for Vu {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        meter(meter_levels(self.gain, self.started.elapsed()))
+    }
 }
 
 fn cuenta(count: usize) -> String {

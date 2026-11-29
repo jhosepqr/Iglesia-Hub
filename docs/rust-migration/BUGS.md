@@ -6,7 +6,9 @@ Salen de la revisión de [UI.md](./UI.md) en el PR #3. No cambian el contrato de
 
 `request_animation_frame` en cada cuadro mantiene despierta la UI aunque no cambie nada. La notebook de referencia es un i5 con Iris Xe. En producto, la vista se despierta cuando cambia el `generation` del slot de frame o de medidor, o con un tick del motor.
 
-Criterio de la Etapa 3, junto con la meta de RAM del plan (menos de 300 MB). El spike de GPUI sigue pidiendo el cuadro siguiente: el video de prueba tiene que moverse, y esa rama no es el binario de producto.
+El prototipo `crates/ih-ui` ya no pide un cuadro por frame. El medidor es su propia vista y se avisa a ~30 Hz solo si hay señal. El escenario (tarjetas y monitores) queda cacheado, así ese aviso no lo rearma. El cuadro de toda la ventana se pide solo mientras hay un fundido. GPUI igual marca como sucios a los ancestros de la vista que se avisa: el tick del medidor redibuja la cáscara de la consola, no las tarjetas.
+
+Criterio de la Etapa 3, junto con la meta de RAM del plan (menos de 300 MB). El spike de GPUI puede seguir pidiendo el cuadro siguiente: el video de prueba tiene que moverse, y esa rama no es el binario de producto.
 
 ## M2. Quién es dueño del event loop de las salidas
 
@@ -102,3 +104,25 @@ Un `volume: 1e400` da `ParseError::Syntax` con `number out of range`. JavaScript
 ### M20. La clave duplicada se recupera por el texto `duplicate field`
 
 `Lenient` decide el last-wins con `message.contains("duplicate field")`. Si serde cambia ese texto, la recuperación deja de entrar y el objeto cae a `Raw` sin un fallo de compilación. El test `libro_con_clave_duplicada_sigue_tipado` lo atrapa en esta versión. Es el mismo estilo que M7: se clasifica por el mensaje.
+
+## M13. Las capas de un fundido encadenado no se descartan
+
+`mix` en `crates/ih-ui/src/state.rs` deja toda capa con opacidad mayor a cero. Cada corte a mitad de fundido guarda la anterior a `x·(1−t)`, y solo se aplasta si pasan 300 ms sin otro corte. Cortes cada 16 ms hacen crecer la lista sin tope, y cada capa pinta una diapositiva entera.
+
+Cuando se conecte el motor, tirar las capas con opacidad menor a 1/255 y dejar como máximo tres.
+
+## M14. `playback()` del mock no es el layout activo
+
+`Show::playback` en `crates/ih-ui/src/mock.rs` usa el primer layout que tiene diapositivas, no `settings.activeLayout`. `filter_map` se traga una referencia rota y corre los índices. Recorre slides por cada id del layout, en cada cuadro.
+
+Alcanza para el mock. No se copia. Cuando entre el motor, el orden sale de `ih-model`.
+
+## M15. Una línea vacía de letra no es una línea que sobra
+
+`Slide::plain_lines` tira las líneas vacías. En FreeShow una línea vacía es un renglón en blanco a propósito, y sacarla cambia el texto. El mock puede seguir así. El texto que venga del motor tiene que conservar ese renglón.
+
+## M16. En Windows un tamaño mal escrito no se ve
+
+El binario lleva `windows_subsystem = "windows"`. Un `IH_UI_SIZE` mal formado sale con código 1 por `eprintln`, y no hay consola. El hook de pánico (`remember_panics` en `crates/ih-ui/src/lib.rs`) pisa el log con `fs::write` y reemplaza el hook anterior.
+
+Hay que mostrar el error de tamaño en un `MessageBox` o en el log. El hook tiene que abrir el archivo con `OpenOptions::append` y llamar al hook anterior (`take_hook`).

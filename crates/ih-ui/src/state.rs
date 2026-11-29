@@ -26,6 +26,12 @@ pub const METER_RIGHT_HZ: f64 = 2.3;
 /// Fase del seno derecho, en radianes.
 pub const METER_RIGHT_PHASE: f64 = 0.7;
 
+/// El medidor se avisa solo, cerca de 30 Hz. No es el vsync de la ventana.
+pub const METER_HZ: u64 = 30;
+
+/// Pausa entre avisos del medidor. `1000 / METER_HZ` milisegundos.
+pub const METER_TICK: Duration = Duration::from_millis(1000 / METER_HZ);
+
 /// Show y diapositiva elegidos. Los índices siguen el orden de [`Show::playback`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slot {
@@ -154,11 +160,7 @@ impl Mixer {
     /// Dos barras. Cada una es un seno rectificado, escalado por [`Self::meter_gain`].
     #[must_use]
     pub fn meters(&self, now: Duration) -> [f32; 2] {
-        let gain = self.meter_gain();
-        [
-            pulse(now, METER_LEFT_HZ, 0.0) * gain,
-            pulse(now, METER_RIGHT_HZ, METER_RIGHT_PHASE) * gain,
-        ]
+        meter_levels(self.meter_gain(), now)
     }
 
     /// 0 arriba del recorrido, 1 abajo. Fuera del track, queda en el extremo.
@@ -201,6 +203,38 @@ fn clamp_level(level: f32) -> f32 {
     } else {
         level.clamp(0.0, 1.0)
     }
+}
+
+/// Hay señal para el medidor. En silencio no hace falta avisarlo.
+#[must_use]
+pub fn meter_is_live(gain: f32) -> bool {
+    gain > 0.0
+}
+
+/// Dos barras a partir de la ganancia ya promediada.
+#[must_use]
+pub fn meter_levels(gain: f32, now: Duration) -> [f32; 2] {
+    let gain = clamp_level(gain);
+    [
+        pulse(now, METER_LEFT_HZ, 0.0) * gain,
+        pulse(now, METER_RIGHT_HZ, METER_RIGHT_PHASE) * gain,
+    ]
+}
+
+/// Qué fader queda agarrado después de un click izquierdo.
+///
+/// El click siempre suelta el anterior. Si cae sobre un fader, ese queda
+/// agarrado. Un mouse-up perdido afuera de la ventana no deja el fader
+/// pegado: el próximo click, aunque sea en una tarjeta, lo suelta.
+#[must_use]
+pub fn grab_after(_previous: Option<usize>, down_in_fader: Option<usize>) -> Option<usize> {
+    down_in_fader
+}
+
+/// El arrastre mueve ese fader solo con el botón izquierdo todavía abajo.
+#[must_use]
+pub fn drag_follows(grab: Option<usize>, index: usize, left_held: bool) -> bool {
+    left_held && grab == Some(index)
 }
 
 fn pulse(now: Duration, hz: f64, phase: f64) -> f32 {
@@ -500,7 +534,10 @@ fn already_showing(from: &[Layer], to: &Monitor) -> bool {
 mod tests {
     use std::time::Duration;
 
-    use super::{ConsoleState, FADE_MS, Mixer, Monitor, Picture, Slot, format_db, gain_to_db};
+    use super::{
+        ConsoleState, FADE_MS, METER_HZ, METER_TICK, Mixer, Monitor, Picture, Slot, drag_follows,
+        format_db, gain_to_db, grab_after, meter_is_live, meter_levels,
+    };
     use crate::mock::{Layout, Show, SlideData, show, slide};
 
     fn dos() -> ConsoleState {
@@ -948,6 +985,27 @@ mod tests {
             (a[0] - despues[0]).abs() > 0.05 || (a[1] - despues[1]).abs() > 0.05,
             "la señal de mentira tiene que moverse"
         );
+    }
+
+    #[test]
+    fn un_click_afuera_suelta_el_fader_agarrado() {
+        assert_eq!(grab_after(Some(1), None), None);
+        assert_eq!(grab_after(Some(0), Some(2)), Some(2));
+        assert_eq!(grab_after(None, Some(0)), Some(0));
+        assert!(!drag_follows(Some(1), 1, false));
+        assert!(drag_follows(Some(1), 1, true));
+        assert!(!drag_follows(Some(1), 0, true));
+        assert!(!drag_follows(None, 0, true));
+    }
+
+    #[test]
+    fn el_medidor_en_silencio_no_esta_vivo() {
+        assert!(!meter_is_live(0.0));
+        assert!(meter_is_live(0.2));
+        assert_eq!(METER_HZ, 30);
+        assert_eq!(METER_TICK, Duration::from_millis(33));
+        let barras = meter_levels(0.0, Duration::from_millis(166));
+        assert_eq!(barras, [0.0, 0.0]);
     }
 
     #[test]
