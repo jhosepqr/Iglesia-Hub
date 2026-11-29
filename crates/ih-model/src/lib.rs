@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+mod bible;
 mod diag;
 mod error;
 mod field;
@@ -21,6 +22,7 @@ mod read;
 mod semantic;
 mod show;
 
+pub use bible::{Bible, BibleFile, Book, Chapter, Verse, parse_bible, write_bible};
 pub use diag::{CollectDiagnostics, Diagnostic, DiagnosticKind, Parsed};
 pub use error::ParseError;
 pub use indexmap::IndexMap;
