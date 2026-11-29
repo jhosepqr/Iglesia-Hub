@@ -72,6 +72,17 @@ La variante es la de parseo. Una `Serialize` o `Io` describiría mejor el caso. 
 
 `prepare` usa `char::is_whitespace`, así que un archivo que solo tiene NBSP (`U+00A0`) es `ParseError::Empty` y no `Syntax`. Trivial. No se cambia.
 
+### M10. `to_value` no arma `34000e0040000`
+
+`serde_json::to_value` de un show con `timestamps.created: 34000e0040000` falla con `number out of range`. `semantic_eq` no se puede calcular. Es el arnés de tests, no el camino de producto.
+
+Reproducción del camino de producto, sin `arbitrary_precision`:
+
+- Campo tipado: `parse_show` de `["id",{"timestamps":{"created":34000e0040000}}]` abre y `write_show` devuelve los mismos bytes.
+- `extra` y otros `Value` (`{"zz":34000e0040000}`, `slides.s.future`, `quickAccess.n`): `parse_show` devuelve `Syntax` con `number out of range`. No reescribe el archivo.
+
+El test `raw_exponent_past_f64_can_be_compared` queda `#[ignore]` por esto. FreeShow no escribe ese token: en JS es `Infinity` y `JSON.stringify` lo vuelve `null`.
+
 ### M11. `1e400` en un `f64` es error de sintaxis
 
 Un `volume: 1e400` da `ParseError::Syntax` con `number out of range`. JavaScript lo lee como `Infinity`. Es raro. `ih-model` no lo recupera. El test `number_out_of_range_stays_syntax` afirma que sigue siendo sintaxis.
