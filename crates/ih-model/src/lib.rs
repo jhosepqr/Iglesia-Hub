@@ -16,11 +16,13 @@ mod field;
 mod js_format;
 mod json_value;
 mod lenient;
+mod output;
 mod parse;
 mod presence;
 mod project;
 mod read;
 mod semantic;
+mod settings;
 mod show;
 
 pub use bible::{Bible, BibleFile, Book, Chapter, Verse, parse_bible, write_bible};
@@ -29,6 +31,9 @@ pub use error::ParseError;
 pub use indexmap::IndexMap;
 pub use json_value::JsonValue;
 pub use lenient::{Lenient, U64Field};
+pub use output::{
+    Blending, Bounds, Cropping, OutData, Output, RtmpData, RtmpDestination, WebrtcData,
+};
 pub use parse::{
     CompatShow, CompatWarning, FsbFile, ShowFile, parse_fsb, parse_show, parse_show_compat,
     parse_show_parsed, write_show,
@@ -36,6 +41,11 @@ pub use parse::{
 pub use presence::Presence;
 pub use project::{Folder, Project, ProjectFile, ProjectItem, parse_projects, write_projects};
 pub use semantic::semantic_eq;
+pub use settings::{
+    Category, Drawer, Group, Ports, ResizedPanels, Scripture, ScriptureSettings, Settings,
+    SyncedSettings, Theme, ThemeFile, ThemeFont, Timer, Variable, parse_settings,
+    parse_synced_settings, parse_themes, write_settings, write_synced_settings, write_themes,
+};
 pub use show::{
     Chord, ChordStyle, CustomFont, Item, Layout, Line, Media, Meta, Metadata, Reference,
     Resolution, Show, ShowSettings, Slide, SlideData, SlideSettings, TextRun, Timestamps,
