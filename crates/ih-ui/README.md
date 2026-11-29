@@ -10,7 +10,7 @@ cargo run -p ih-ui
 
 Click en una tarjeta: previa. «Mandar a programa» o doble click: copia la previa al programa, con un fundido de 300 ms (`FADE_MS` en `src/state.rs`). Flechas izquierda y derecha: diapositiva de la previa, sin pasar los bordes. «Negro/Limpiar»: el programa queda en negro, también con fundido. La previa no se funde.
 
-Los faders se arrastran (0 silencio, 1 es 0 dB). Mute por canal. Si el mouse se suelta afuera, el próximo click suelta el fader. El medidor sigue una señal de mentira proporcional a los niveles que no están muteados. El tick es de 30 Hz (`METER_HZ`) y solo avisa si alguna barra se mueve al menos un píxel. El header, el escenario y los faders están cacheados y no contienen al medidor: GPUI ensucia a los ancestros, y la raíz es un contenedor fino.
+Los faders se arrastran (0 silencio, 1 es 0 dB). Mute por canal. Si el mouse se suelta afuera, el próximo click suelta el fader. El medidor sigue una señal de mentira proporcional a los niveles que no están muteados. El tick es de 2 Hz (`METER_HZ`) y solo avisa si alguna barra se mueve al menos un píxel. A 30 Hz el present de la consola en el raster de software de `windows-latest` quedaba muy por encima de una ventana vacía avisada a la misma frecuencia. El header, el escenario y los faders están cacheados y no contienen al medidor: GPUI ensucia a los ancestros, y la raíz es un contenedor fino.
 
 `--empty` abre una ventana vacía del mismo tamaño, sin pedir cuadros. `--muted` abre la consola con los tres canales muteados, así el medidor no se avisa. `--pulse` abre una ventana vacía que se avisa a la misma frecuencia del medidor. El job de Windows mide el CPU idle de las cuatro y cuenta los renders de la raíz.
 

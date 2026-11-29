@@ -26,8 +26,13 @@ pub const METER_RIGHT_HZ: f64 = 2.3;
 /// Fase del seno derecho, en radianes.
 pub const METER_RIGHT_PHASE: f64 = 0.7;
 
-/// El medidor se avisa solo, cerca de 30 Hz. No es el vsync de la ventana.
-pub const METER_HZ: u64 = 30;
+/// Frecuencia a la que el medidor mira la señal. No es el vsync.
+///
+/// En `windows-latest`, a 30 Hz, la ventana vacía que se avisa a esta
+/// frecuencia ya ocupaba 51,6 % de un núcleo, y la consola quedaba 87
+/// puntos arriba: cada present redibuja la escena entera en el raster de
+/// software. 2 Hz es la frecuencia con la que ese extra entra en 10 puntos.
+pub const METER_HZ: u64 = 2;
 
 /// Pausa entre avisos del medidor. `1000 / METER_HZ` milisegundos.
 pub const METER_TICK: Duration = Duration::from_millis(1000 / METER_HZ);
@@ -1069,8 +1074,8 @@ mod tests {
     fn el_medidor_en_silencio_no_esta_vivo() {
         assert!(!meter_is_live(0.0));
         assert!(meter_is_live(0.2));
-        assert_eq!(METER_HZ, 30);
-        assert_eq!(METER_TICK, Duration::from_millis(33));
+        assert_eq!(METER_HZ, 2);
+        assert_eq!(METER_TICK, Duration::from_millis(500));
         let barras = meter_levels(0.0, Duration::from_millis(166));
         assert_eq!(barras, [0.0, 0.0]);
     }

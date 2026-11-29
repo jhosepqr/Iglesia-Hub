@@ -1,6 +1,6 @@
 //! Ventana de la consola. Pinta [`crate::state::ConsoleState`] y nada más.
 //! No hay motor, ni cola, ni frames del actor. El fundido pide un cuadro
-//! mientras dura. El medidor es otra vista y se avisa solo, a ~30 Hz, si hay
+//! mientras dura. El medidor es otra vista y se avisa solo, a `METER_HZ`, si hay
 //! señal. GPUI marca sucios a los ancestros de esa vista, así que la raíz es
 //! un contenedor fino: el header, el escenario y los faders quedan cacheados
 //! y no contienen al medidor.
@@ -109,15 +109,15 @@ fn window_options(window_size: WindowSize, cx: &mut App) -> WindowOptions {
 
 struct Empty;
 
-fn note_frame() {
+fn note_frame(tag: u8) {
     let mut out = std::io::stdout().lock();
-    let _ = out.write_all(b"F\n");
+    let _ = out.write_all(&[tag, b'\n']);
     let _ = out.flush();
 }
 
 impl Render for Empty {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        note_frame();
+        note_frame(b'F');
         div().size_full().bg(rgb(CANVAS))
     }
 }
@@ -141,7 +141,7 @@ impl Pulse {
 
 impl Render for Pulse {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        note_frame();
+        note_frame(b'F');
         div().size_full().bg(rgb(CANVAS))
     }
 }
@@ -255,7 +255,7 @@ impl Console {
 
 impl Render for Console {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        note_frame();
+        note_frame(b'F');
         self.arm(window);
         if self.state.picture(self.elapsed()).progress.is_some() {
             window.request_animation_frame();
@@ -297,6 +297,7 @@ impl Render for Console {
 
 impl Render for Header {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        note_frame(b'H');
         div()
             .flex()
             .flex_row()
@@ -995,6 +996,7 @@ impl Vu {
 
 impl Render for Faders {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        note_frame(b'A');
         let Some(view) = self.console.upgrade() else {
             return div().into_any_element();
         };
@@ -1005,6 +1007,7 @@ impl Render for Faders {
 
 impl Render for Board {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        note_frame(b'B');
         self.console
             .update(cx, |console, cx| console.stage(console.elapsed(), cx))
             .unwrap_or_else(|_| div().into_any_element())

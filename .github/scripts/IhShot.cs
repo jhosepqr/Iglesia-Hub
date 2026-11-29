@@ -193,6 +193,9 @@ class IhShot
     class FrameCount
     {
         public int N;
+        public int H;
+        public int B;
+        public int A;
     }
 
     // Cada render de la raíz escribe "F". El pipe no tiene que llenarse.
@@ -206,6 +209,9 @@ class IhShot
                 while ((line = proc.StandardOutput.ReadLine()) != null)
                 {
                     if (line == "F") Interlocked.Increment(ref frames.N);
+                else if (line == "H") Interlocked.Increment(ref frames.H);
+                else if (line == "B") Interlocked.Increment(ref frames.B);
+                else if (line == "A") Interlocked.Increment(ref frames.A);
                 }
             }
             catch (Exception)
@@ -255,6 +261,9 @@ class IhShot
         proc.Refresh();
         TimeSpan start = proc.TotalProcessorTime;
         int before = Interlocked.CompareExchange(ref frames.N, 0, 0);
+        int beforeH = Interlocked.CompareExchange(ref frames.H, 0, 0);
+        int beforeB = Interlocked.CompareExchange(ref frames.B, 0, 0);
+        int beforeA = Interlocked.CompareExchange(ref frames.A, 0, 0);
         Thread.Sleep(3000);
         if (proc.HasExited)
         {
@@ -263,8 +272,17 @@ class IhShot
         }
         proc.Refresh();
         int after = Interlocked.CompareExchange(ref frames.N, 0, 0);
+        int afterH = Interlocked.CompareExchange(ref frames.H, 0, 0);
+        int afterB = Interlocked.CompareExchange(ref frames.B, 0, 0);
+        int afterA = Interlocked.CompareExchange(ref frames.A, 0, 0);
         int cuadros = after - before;
+        int header = afterH - beforeH;
+        int escenario = afterB - beforeB;
+        int faders = afterA - beforeA;
         if (cuadros < 0) cuadros = 0;
+        if (header < 0) header = 0;
+        if (escenario < 0) escenario = 0;
+        if (faders < 0) faders = 0;
         double used = (proc.TotalProcessorTime - start).TotalMilliseconds;
         double pct = used / 3000.0 * 100.0;
         Note(string.Format(
@@ -273,8 +291,8 @@ class IhShot
             label, pct, used, cuadros));
         Note(string.Format(
             CultureInfo.InvariantCulture,
-            "{{\"variante\":\"{0}\",\"pct\":{1:0.0},\"ms\":{2:0},\"cuadros\":{3}}}",
-            variant, pct, used, cuadros));
+            "{{\"variante\":\"{0}\",\"pct\":{1:0.0},\"ms\":{2:0},\"cuadros\":{3},\"header\":{4},\"escenario\":{5},\"faders\":{6}}}",
+            variant, pct, used, cuadros, header, escenario, faders));
         return true;
     }
 
