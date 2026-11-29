@@ -53,6 +53,20 @@ pub enum DiagnosticKind {
     /// (`responsesMain.ts:338-345`) igual lo lista. Lo escribe `ih-store`.
     /// El parser de un JSON no lo emite.
     ScriptureCase,
+    /// El archivo está en la lista de shows, pero `loadShowsCache`
+    /// (`src/electron/utils/files.ts:1209-1229`, `main`) y `loadShowsAsync`
+    /// (`files.ts:1269-1311`) reabren `<tallo>.show` con la extensión en
+    /// minúsculas (`files.ts:1229` y `:1311`). En este sistema de archivos
+    /// ese path no es este archivo. `loadShows` (`files.ts:1078-1087`) sí
+    /// lee el `fileName` original: es la excepción, y no es el camino de
+    /// carga normal. Lo escribe `ih-store`. El parser de un JSON no lo emite.
+    ShowCase,
+    /// El `name` del objeto de arriba no se pudo leer (un surrogate suelto
+    /// u otro escape inválido). El índice conserva el id y usa el tallo del
+    /// archivo. El parser completo rechaza el archivo
+    /// ([`crate::ParseError::Encoding`] o un error de sintaxis). Lo escribe
+    /// `ih-store`.
+    NameFallback,
 }
 
 /// Resultado de leer: el valor y los avisos, en ese orden de recorrido.
@@ -104,6 +118,12 @@ fn raw_message(kind: DiagnosticKind) -> &'static str {
         DiagnosticKind::NameCollision => "el nombre del archivo colisiona con otro",
         DiagnosticKind::ScriptureCase => {
             "loadScripture abre <tallo>.fsb en minúsculas y este archivo no es ese path"
+        }
+        DiagnosticKind::ShowCase => {
+            "loadShowsCache y loadShowsAsync reabren <tallo>.show en minúsculas y este archivo no es ese path"
+        }
+        DiagnosticKind::NameFallback => {
+            "el name no se pudo leer; el índice usa el tallo del archivo"
         }
     }
 }

@@ -204,6 +204,16 @@ pub enum StoreError {
         failure: FileFailure,
     },
 
+    /// El archivo cambió entre `open_root` y `load_*`: el id de la tupla ya
+    /// no es el que se pidió. La UI tiene que volver a indexar. Un objeto
+    /// suelto, sin id de tupla, deja `found` vacío.
+    #[error("el archivo {path} ya no tiene el id {expected}; ahora es {found}")]
+    Stale {
+        expected: String,
+        found: String,
+        path: Utf8PathBuf,
+    },
+
     #[error("no está el proyecto {id}")]
     ProjectNotFound { id: String },
 

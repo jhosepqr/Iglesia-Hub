@@ -10,9 +10,9 @@ use crate::paths::{self, read_shared};
 use crate::scan::{self, Candidate};
 use camino::{Utf8Path, Utf8PathBuf};
 use ih_model::{
-    CompatShow, Diagnostic, DiagnosticKind, ParseError, Parsed, Project, ProjectFile, Settings,
-    parse_bible, parse_events, parse_overlays, parse_projects, parse_settings, parse_show_compat,
-    parse_stage, parse_synced_settings, parse_templates, parse_themes,
+    CompatShow, Diagnostic, DiagnosticKind, Lenient, ParseError, Parsed, Project, ProjectFile,
+    Settings, parse_bible, parse_events, parse_overlays, parse_projects, parse_settings,
+    parse_show_compat, parse_stage, parse_synced_settings, parse_templates, parse_themes,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -39,7 +39,12 @@ impl DataRoot {
         &self.path
     }
 
-    /// Shows, incluidos los que no parsearon. Ordenados por path.
+    /// Shows, incluidos los que no se pudieron indexar. Ordenados por path.
+    ///
+    /// Estar en esta lista no quiere decir que [`Self::load_show`] cierre.
+    /// El índice corta en el primer `name` de la raíz: un archivo truncado
+    /// después, o con un JSON que el parser completo rechaza, igual aparece
+    /// acá y falla recién al cargarlo (M28).
     #[must_use]
     pub fn list_shows(&self) -> &[ShowRecord] {
         &self.shows
@@ -73,15 +78,28 @@ impl DataRoot {
 
     /// Parsea el `.show` completo. Respeta [`crate::MAX_DOCUMENT_BYTES`].
     /// Un id repetido es [`StoreError::DuplicateShowId`], sin leer el archivo.
+    ///
+    /// Si el archivo cambió y el id de la tupla ya no es `id`,
+    /// [`StoreError::Stale`]. Un show de [`Self::list_shows`] puede fallar
+    /// acá: el índice no valida el resto del JSON (M28).
     pub fn load_show(&self, id: &ShowId) -> Result<LoadedShow, StoreError> {
         let record = self.read_show(id)?;
         match read_shared(&record.path) {
             Ok(bytes) => match parse_show_compat(&bytes) {
-                Ok(CompatShow::Exact(file)) => Ok(LoadedShow { file, compat: None }),
-                Ok(CompatShow::Recovered { file, warning }) => Ok(LoadedShow {
-                    file,
-                    compat: Some(warning),
-                }),
+                Ok(parsed) => {
+                    let (file, compat) = match parsed {
+                        CompatShow::Exact(file) => (file, None),
+                        CompatShow::Recovered { file, warning } => (file, Some(warning)),
+                    };
+                    if file.id != id.as_str() {
+                        return Err(StoreError::Stale {
+                            expected: id.as_str().to_owned(),
+                            found: file.id,
+                            path: record.path.clone(),
+                        });
+                    }
+                    Ok(LoadedShow { file, compat })
+                }
                 Err(error) => Err(StoreError::ShowLoad {
                     id: id.clone(),
                     failure: FileFailure::Parse(error),
@@ -120,14 +138,32 @@ impl DataRoot {
     /// Parsea el `.fsb` completo. Respeta [`crate::MAX_DOCUMENT_BYTES`] y
     /// [`StoreError::DuplicateBibleId`]. El path es el del registro, que ya
     /// pasó el criterio de `<tallo>.fsb`.
+    ///
+    /// Si el archivo cambió y el id de la tupla ya no es `id`,
+    /// [`StoreError::Stale`]. Un objeto suelto no tiene ese id.
     pub fn load_bible(&self, id: &str) -> Result<LoadedBible, StoreError> {
         let record = self.read_bible(id)?;
         match read_shared(&record.path) {
             Ok(bytes) => match parse_bible(&bytes) {
-                Ok(parsed) => Ok(LoadedBible {
-                    file: parsed.value,
-                    diagnostics: parsed.diagnostics,
-                }),
+                Ok(parsed) => {
+                    let found = parsed
+                        .value
+                        .id()
+                        .and_then(Lenient::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    if found != id {
+                        return Err(StoreError::Stale {
+                            expected: id.to_owned(),
+                            found,
+                            path: record.path.clone(),
+                        });
+                    }
+                    Ok(LoadedBible {
+                        file: parsed.value,
+                        diagnostics: parsed.diagnostics,
+                    })
+                }
                 Err(error) => Err(StoreError::BibleLoad {
                     id: id.to_owned(),
                     failure: FileFailure::Parse(error),
@@ -337,7 +373,8 @@ fn paths_of_bibles(records: &[BibleRecord], indexes: &[usize]) -> Vec<Utf8PathBu
 /// Un archivo ilegible no corta: queda en la lista con su error. Una colisión
 /// de nombres tampoco: los archivos quedan listados, con
 /// [`DiagnosticKind::NameCollision`], y [`DataRoot::shows_named`] devuelve
-/// [`StoreError::AmbiguousName`].
+/// [`StoreError::AmbiguousName`]. Un show de la lista puede igual fallar en
+/// [`DataRoot::load_show`]: el índice no arma el árbol (M28).
 pub fn open_root(path: &Utf8Path) -> Result<DataRoot, StoreError> {
     let path = paths::absolute_utf8(path)?;
     match paths::metadata(&path) {
@@ -396,6 +433,18 @@ fn load_bibles(
 
 fn read_show_file(candidate: Candidate) -> ShowRecord {
     let stem = scan::stem_of(&candidate.file_name);
+    if !scan::is_show_load_target(&candidate) {
+        let file_name = candidate.file_name;
+        return ShowRecord {
+            id: None,
+            name: stem,
+            path: candidate.path,
+            diagnostics: vec![show_case(&file_name)],
+            error: None,
+            same_id: Vec::new(),
+            file_name,
+        };
+    }
     let mut record = ShowRecord {
         id: None,
         name: stem.clone(),
@@ -408,14 +457,19 @@ fn read_show_file(candidate: Candidate) -> ShowRecord {
     match header::read_header(&record.path, DocKind::Show) {
         Ok(header) => {
             record.id = header.id.as_deref().and_then(ShowId::new);
-            record.name = header.name.or(stem);
-            record
+            apply_name(
+                &mut record.name,
+                &mut record.diagnostics,
+                header,
+                stem,
+                &record.file_name,
+            );
         }
         Err(failure) => {
             record.error = Some(failure);
-            record
         }
     }
+    record
 }
 
 fn read_bible_file(candidate: Candidate) -> BibleRecord {
@@ -443,14 +497,55 @@ fn read_bible_file(candidate: Candidate) -> BibleRecord {
     };
     match header::read_header(&record.path, DocKind::Bible) {
         Ok(header) => {
-            record.id = header.id.filter(|id| !id.is_empty());
-            record.name = header.name.or(stem);
-            record
+            record.id = header.id.clone().filter(|id| !id.is_empty());
+            apply_name(
+                &mut record.name,
+                &mut record.diagnostics,
+                header,
+                stem,
+                &record.file_name,
+            );
         }
         Err(failure) => {
             record.error = Some(failure);
-            record
         }
+    }
+    record
+}
+
+fn apply_name(
+    name: &mut Option<String>,
+    diagnostics: &mut Vec<Diagnostic>,
+    header: header::Header,
+    stem: Option<String>,
+    file_name: &str,
+) {
+    if header.name_rejected {
+        *name = stem;
+        diagnostics.push(name_fallback(file_name));
+        return;
+    }
+    *name = header.name.or(stem);
+}
+
+fn show_case(file_name: &str) -> Diagnostic {
+    let exact = scan::show_load_name(file_name).unwrap_or_else(|| file_name.to_owned());
+    Diagnostic {
+        path: file_name.to_owned(),
+        kind: DiagnosticKind::ShowCase,
+        message: format!(
+            "loadShowsCache (files.ts:1229) y loadShowsAsync (files.ts:1311) reabren `{exact}`; este archivo es `{file_name}` y en este sistema de archivos no es el mismo. loadShows (files.ts:1078-1087) sí leería el nombre original: es la excepción, y no es el camino de carga normal"
+        ),
+    }
+}
+
+fn name_fallback(file_name: &str) -> Diagnostic {
+    Diagnostic {
+        path: file_name.to_owned(),
+        kind: DiagnosticKind::NameFallback,
+        message: format!(
+            "el name de `{file_name}` no se pudo leer (surrogate suelto u otro escape); el índice usa el tallo. El parser completo rechaza el archivo"
+        ),
     }
 }
 
@@ -1027,22 +1122,143 @@ mod tests {
         }
     }
 
-    /// `files.ts:1081`, `:1211` y `:1271` aceptan `.SHOW`. El id sale del JSON
-    /// (`files.ts:1235`), así que se lee el archivo que devolvió `readdir`.
+    /// `loadShowsCache` (`files.ts:1229`) y `loadShowsAsync` (`files.ts:1311`)
+    /// reabren `<tallo>.show`. En ext4 `Canto.SHOW` se lista y no es legible.
+    /// `loadShows` (`files.ts:1078-1087`) sí leería el nombre original: es la
+    /// excepción, y no es el camino de carga normal.
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
-    fn un_show_con_extension_en_mayusculas_se_lee_por_id() {
+    fn show_en_mayusculas_se_lista_y_no_es_legible() {
         let (_dir, root) = temp_root("show-mayus");
+        let shows = root.join(SHOWS_FOLDER);
+        write_bytes(&shows.join("Canto.SHOW"), br#"["mayus",{"name":"Canto"}]"#);
+        write_bytes(&shows.join("Otra.Show"), br#"["mixta",{"name":"Otra"}]"#);
+        write_bytes(&shows.join("bien.show"), br#"["bien",{"name":"Bien"}]"#);
+        let data = open_root(&root).expect("la mayúscula no tira la carpeta");
+        for nombre in ["Canto.SHOW", "Otra.Show"] {
+            let show = data
+                .list_shows()
+                .iter()
+                .find(|show| show.file_name == nombre)
+                .unwrap_or_else(|| panic!("falta {nombre}"));
+            assert!(show.error.is_none(), "{nombre} no es un error de lectura");
+            assert!(show.id.is_none());
+            assert!(
+                show.diagnostics
+                    .iter()
+                    .any(|note| note.kind == DiagnosticKind::ShowCase),
+                "{nombre}: {:?}",
+                show.diagnostics
+            );
+            assert!(
+                show.diagnostics.iter().any(|note| {
+                    note.message.contains("files.ts:1229") && note.message.contains("files.ts:1311")
+                }),
+                "{nombre}: {:?}",
+                show.diagnostics
+            );
+        }
+        assert!(matches!(
+            data.read_show(&ShowId::new("mayus").expect("id")),
+            Err(StoreError::ShowNotFound { .. })
+        ));
+        assert!(matches!(
+            data.load_show(&ShowId::new("mixta").expect("id")),
+            Err(StoreError::ShowNotFound { .. })
+        ));
+        assert!(data.load_show(&ShowId::new("bien").expect("id")).is_ok());
+        assert_eq!(data.list_shows().len(), 3);
+    }
+
+    /// En Windows y en macOS abrir `<tallo>.show` es el mismo archivo que
+    /// `Canto.SHOW`. `loadShowsCache` (`files.ts:1229`) lo carga.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn show_en_mayusculas_es_legible() {
+        let (_dir, root) = temp_root("show-mayus");
+        let shows = root.join(SHOWS_FOLDER);
+        write_bytes(&shows.join("Canto.SHOW"), br#"["mayus",{"name":"Canto"}]"#);
+        write_bytes(&shows.join("Otra.Show"), br#"["mixta",{"name":"Otra"}]"#);
+        let data = open_root(&root).expect("abrir");
+        for (nombre, id) in [("Canto.SHOW", "mayus"), ("Otra.Show", "mixta")] {
+            let show = data
+                .list_shows()
+                .iter()
+                .find(|show| show.file_name.eq_ignore_ascii_case(nombre))
+                .unwrap_or_else(|| panic!("falta {nombre}"));
+            assert!(
+                show.diagnostics
+                    .iter()
+                    .all(|note| note.kind != DiagnosticKind::ShowCase),
+                "{nombre}: {:?}",
+                show.diagnostics
+            );
+            let leido = data.read_show(&ShowId::new(id).expect("id")).expect(nombre);
+            assert!(leido.error.is_none());
+            assert!(data.load_show(&ShowId::new(id).expect("id")).is_ok());
+        }
+    }
+
+    #[test]
+    fn el_load_avisa_si_el_archivo_cambio_de_id() {
+        let (_dir, root) = temp_root("stale");
+        let show = root.join(SHOWS_FOLDER).join("canto.show");
+        let bible = root.join(BIBLES_FOLDER).join("libro.fsb");
+        write_bytes(&show, br#"["viejo",{"name":"Canto"}]"#);
+        write_bytes(&bible, br#"["b1",{"name":"Texto","books":[]}]"#);
+        let data = open_root(&root).expect("abrir");
+        write_bytes(&show, br#"["nuevo",{"name":"Canto"}]"#);
+        write_bytes(&bible, br#"["b2",{"name":"Texto","books":[]}]"#);
+        let show_error = data
+            .load_show(&ShowId::new("viejo").expect("id"))
+            .expect_err("show");
+        let StoreError::Stale {
+            expected,
+            found,
+            path,
+        } = show_error
+        else {
+            panic!("se esperaba Stale, llegó {show_error}");
+        };
+        assert_eq!(expected, "viejo");
+        assert_eq!(found, "nuevo");
+        assert!(path.as_str().ends_with("canto.show"));
+        let bible_error = data.load_bible("b1").expect_err("biblia");
+        let StoreError::Stale {
+            expected,
+            found,
+            path,
+        } = bible_error
+        else {
+            panic!("se esperaba Stale, llegó {bible_error}");
+        };
+        assert_eq!(expected, "b1");
+        assert_eq!(found, "b2");
+        assert!(path.as_str().ends_with("libro.fsb"));
+    }
+
+    #[test]
+    fn un_name_con_surrogate_suelto_conserva_el_id() {
+        let (_dir, root) = temp_root("surrogate");
         write_bytes(
-            &root.join(SHOWS_FOLDER).join("Canto.SHOW"),
-            br#"["mayus",{"name":"Canto"}]"#,
+            &root.join(SHOWS_FOLDER).join("canto.show"),
+            br#"["queda",{"name":"Alabanza \uD800"}]"#,
         );
         let data = open_root(&root).expect("abrir");
         let show = data
-            .read_show(&ShowId::new("mayus").expect("id"))
-            .expect("por id");
-        assert_eq!(show.file_name, "Canto.SHOW");
+            .read_show(&ShowId::new("queda").expect("id"))
+            .expect("el id no se tira");
+        assert_eq!(show.name.as_deref(), Some("canto"));
         assert!(show.error.is_none());
-        assert!(data.load_show(&ShowId::new("mayus").expect("id")).is_ok());
+        assert!(
+            show.diagnostics
+                .iter()
+                .any(|note| note.kind == DiagnosticKind::NameFallback)
+        );
+        assert!(matches!(
+            data.load_show(&ShowId::new("queda").expect("id")),
+            Err(StoreError::ShowLoad { .. })
+        ));
     }
 
     #[test]

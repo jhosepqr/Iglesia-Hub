@@ -2,7 +2,9 @@
 //!
 //! El id está adentro del JSON, así que hay que leer el archivo. Se corta
 //! en el primer `name` que es un string, en el objeto de arriba (el show, o
-//! el cuerpo de la biblia). No se construyen slides ni books. Si `name`
+//! el cuerpo de la biblia). Un `name` adentro de `slides`, `books` u otro
+//! valor no cuenta: ese valor se saltea entero. No se construyen slides ni
+//! books. Si `name`
 //! viene después de un valor grande, esos bytes se saltean igual: el costo
 //! es lineal en lo leído y la memoria extra es el id y el nombre.
 //!
@@ -29,6 +31,9 @@ pub(crate) enum DocKind {
 pub(crate) struct Header {
     pub id: Option<String>,
     pub name: Option<String>,
+    /// El `name` de la raíz no se pudo leer. `name` queda vacío y el índice
+    /// usa el tallo. El id, si ya se leyó, se conserva.
+    pub name_rejected: bool,
 }
 
 const CHUNK: usize = 8 * 1024;
@@ -107,6 +112,9 @@ struct Scan {
     hex_left: u8,
     hex_acc: u16,
     key_is_name: bool,
+    /// High surrogate (`\uD800`–`\uDBFF`) esperando el low.
+    pending_high: Option<u16>,
+    name_rejected: bool,
     skip_depth: u32,
     skip_string: bool,
     skip_escape: bool,
@@ -134,6 +142,8 @@ impl Scan {
             hex_left: 0,
             hex_acc: 0,
             key_is_name: false,
+            pending_high: None,
+            name_rejected: false,
             skip_depth: 0,
             skip_string: false,
             skip_escape: false,
@@ -146,6 +156,7 @@ impl Scan {
         Header {
             id: self.id.clone(),
             name: self.name.clone(),
+            name_rejected: self.name_rejected,
         }
     }
 
@@ -356,10 +367,35 @@ impl Scan {
         self.escape = false;
         self.hex_left = 0;
         self.hex_acc = 0;
+        self.pending_high = None;
         self.phase = Phase::String(dest);
     }
 
     fn eat_string(&mut self, bytes: &[u8], at_end: bool) -> Result<Step, ParseError> {
+        match self.eat_string_bytes(bytes, at_end) {
+            Err(error) => self.fail_string(error),
+            other => other,
+        }
+    }
+
+    /// Un error en el `name` de la raíz no tira el id. El resto sí: un id
+    /// inválido tampoco lo devuelve el parser completo.
+    fn fail_string(&mut self, error: ParseError) -> Result<Step, ParseError> {
+        let Phase::String(dest) = self.phase else {
+            return Err(error);
+        };
+        if dest == Dest::Name {
+            self.name_rejected = true;
+            self.name = None;
+            self.pending_high = None;
+            self.raw.clear();
+            self.phase = Phase::Done;
+            return Ok(Step::Done);
+        }
+        Err(error)
+    }
+
+    fn eat_string_bytes(&mut self, bytes: &[u8], at_end: bool) -> Result<Step, ParseError> {
         while self.i < bytes.len() {
             let byte = bytes[self.i];
             self.i += 1;
@@ -377,12 +413,12 @@ impl Scan {
             if self.escape {
                 self.escape = false;
                 match byte {
-                    b'"' | b'\\' | b'/' => self.push_byte(byte),
-                    b'b' => self.push_char('\u{0008}'),
-                    b'f' => self.push_char('\u{000c}'),
-                    b'n' => self.push_char('\n'),
-                    b'r' => self.push_char('\r'),
-                    b't' => self.push_char('\t'),
+                    b'"' | b'\\' | b'/' => self.push_byte(byte)?,
+                    b'b' => self.push_char('\u{0008}')?,
+                    b'f' => self.push_char('\u{000c}')?,
+                    b'n' => self.push_char('\n')?,
+                    b'r' => self.push_char('\r')?,
+                    b't' => self.push_char('\t')?,
                     b'u' => self.hex_left = 4,
                     _ => return Err(syntax("escape inválido")),
                 }
@@ -392,7 +428,7 @@ impl Scan {
                 b'\\' => self.escape = true,
                 b'"' => return self.finish_string(),
                 byte if byte < 0x20 => return Err(syntax("control en un string")),
-                byte => self.push_byte(byte),
+                byte => self.push_byte(byte)?,
             }
         }
         if at_end {
@@ -403,33 +439,59 @@ impl Scan {
     }
 
     fn push_unit(&mut self, unit: u16) -> Result<(), ParseError> {
-        if (0xD800..=0xDFFF).contains(&unit) {
-            return Err(ParseError::Encoding {
-                message: "surrogate en el nombre o el id".to_owned(),
-                path: None,
-            });
+        if let Some(high) = self.pending_high.take() {
+            if (0xDC00..=0xDFFF).contains(&unit) {
+                let point =
+                    0x1_0000 + ((u32::from(high) - 0xD800) << 10) + (u32::from(unit) - 0xDC00);
+                return self.push_scalar(point);
+            }
+            return Err(lone_surrogate());
         }
-        let Some(character) = char::from_u32(u32::from(unit)) else {
+        if (0xD800..=0xDBFF).contains(&unit) {
+            self.pending_high = Some(unit);
+            return Ok(());
+        }
+        if (0xDC00..=0xDFFF).contains(&unit) {
+            return Err(lone_surrogate());
+        }
+        self.push_scalar(u32::from(unit))
+    }
+
+    fn push_scalar(&mut self, point: u32) -> Result<(), ParseError> {
+        let Some(character) = char::from_u32(point) else {
             return Err(ParseError::Encoding {
                 message: "código unicode inválido".to_owned(),
                 path: None,
             });
         };
-        self.push_char(character);
+        self.push_char(character)
+    }
+
+    /// Un high surrogate tiene que ir seguido de `\u` low. Otra cosa es un
+    /// surrogate suelto, igual que serde_json.
+    fn reject_pending_surrogate(&mut self) -> Result<(), ParseError> {
+        if self.pending_high.take().is_some() {
+            return Err(lone_surrogate());
+        }
         Ok(())
     }
 
-    fn push_byte(&mut self, byte: u8) {
+    fn push_byte(&mut self, byte: u8) -> Result<(), ParseError> {
+        self.reject_pending_surrogate()?;
         self.raw.push(byte);
+        Ok(())
     }
 
-    fn push_char(&mut self, character: char) {
+    fn push_char(&mut self, character: char) -> Result<(), ParseError> {
+        self.reject_pending_surrogate()?;
         let mut encoded = [0u8; 4];
         self.raw
             .extend_from_slice(character.encode_utf8(&mut encoded).as_bytes());
+        Ok(())
     }
 
     fn finish_string(&mut self) -> Result<Step, ParseError> {
+        self.reject_pending_surrogate()?;
         let raw = std::mem::take(&mut self.raw);
         let text = std::str::from_utf8(&raw)
             .map_err(|_| ParseError::Encoding {
@@ -581,6 +643,13 @@ fn empty_or_truncated(bytes: &[u8]) -> ParseError {
     }
 }
 
+fn lone_surrogate() -> ParseError {
+    ParseError::Encoding {
+        message: "surrogate suelto".to_owned(),
+        path: None,
+    }
+}
+
 fn syntax(message: &str) -> ParseError {
     ParseError::Syntax {
         message: message.to_owned(),
@@ -664,6 +733,7 @@ fn hex_value(byte: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::{DocKind, Header, Scan};
+    use proptest::prelude::*;
 
     fn de_a_un_byte(bytes: &[u8], kind: DocKind) -> Header {
         let mut scan = Scan::new(kind);
@@ -713,5 +783,107 @@ mod tests {
         let mut scan = Scan::new(DocKind::Show);
         let error = scan.finish(br#"{"name":"X"}"#).expect_err("tupla");
         assert!(matches!(error, ih_model::ParseError::NotTuple { .. }));
+    }
+
+    #[test]
+    fn el_name_anidado_no_es_el_de_la_raiz() {
+        let bytes = r#"["id",{"slides":{"a":{"name":"anidado","items":[{"name":"otro"}]}},"meta":{"name":"tampoco"},"name":"Raíz"}]"#;
+        let header = de_a_un_byte(bytes.as_bytes(), DocKind::Show);
+        assert_eq!(header.id.as_deref(), Some("id"));
+        assert_eq!(header.name.as_deref(), Some("Raíz"));
+        assert!(!header.name_rejected);
+    }
+
+    #[test]
+    fn un_par_surrogate_en_el_id_y_en_el_name_coincide_con_el_parse() {
+        let bytes = r#"["\ud83d\ude4c",{"slides":{"a":{"name":"anidado"}},"name":"Alabanza \ud83d\ude4c"}]"#;
+        let header = de_a_un_byte(bytes.as_bytes(), DocKind::Show);
+        let file = ih_model::parse_show(bytes.as_bytes()).expect("parse");
+        assert_eq!(header.id.as_deref(), Some(file.id.as_str()));
+        assert_eq!(
+            header.name.as_deref(),
+            file.show.name.typed().map(String::as_str)
+        );
+        assert_eq!(header.id.as_deref(), Some("\u{1F64C}"));
+        assert_eq!(header.name.as_deref(), Some("Alabanza \u{1F64C}"));
+    }
+
+    #[test]
+    fn un_surrogate_suelto_en_el_name_no_tira_el_id() {
+        let bytes = br#"["queda",{"name":"Alabanza \uD800","slides":{}}]"#;
+        let header = de_a_un_byte(bytes, DocKind::Show);
+        assert_eq!(header.id.as_deref(), Some("queda"));
+        assert!(header.name.is_none());
+        assert!(header.name_rejected);
+        assert!(ih_model::parse_show(bytes).is_err());
+    }
+
+    #[test]
+    fn un_surrogate_suelto_en_el_id_no_es_id() {
+        let bytes = br#"["\uD800",{"name":"X"}]"#;
+        let mut scan = Scan::new(DocKind::Show);
+        let error = scan.finish(bytes).expect_err("id");
+        assert!(matches!(error, ih_model::ParseError::Encoding { .. }));
+        assert!(ih_model::parse_show(bytes).is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn el_encabezado_coincide_con_el_parse_completo(
+            id in texto_json(),
+            name in texto_json(),
+            escapado in any::<bool>(),
+        ) {
+            let id_json = json_atom(&id, escapado);
+            let name_json = json_atom(&name, escapado);
+            let bytes = format!(
+                r#"[{id_json},{{"slides":{{"s":{{"name":"anidado","items":[{{"name":"otro"}}]}}}},"name":{name_json}}}]"#
+            );
+            let header = de_a_un_byte(bytes.as_bytes(), DocKind::Show);
+            let file = ih_model::parse_show(bytes.as_bytes()).expect("parse");
+            prop_assert_eq!(header.id.as_deref(), Some(file.id.as_str()));
+            prop_assert_eq!(
+                header.name.as_deref(),
+                file.show.name.typed().map(String::as_str)
+            );
+            prop_assert!(!header.name_rejected);
+            prop_assert_eq!(header.name.as_deref(), Some(name.as_str()));
+        }
+    }
+
+    fn texto_json() -> impl Strategy<Value = String> {
+        proptest::collection::vec(any::<char>(), 1..=8)
+            .prop_map(|chars| chars.into_iter().collect())
+    }
+
+    fn json_atom(text: &str, escaped: bool) -> String {
+        if !escaped {
+            return serde_json::to_string(text).expect("json");
+        }
+        let mut out = String::from("\"");
+        for character in text.chars() {
+            let point = u32::from(character);
+            match character {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\u{0008}' => out.push_str("\\b"),
+                '\u{000c}' => out.push_str("\\f"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                _ if point > 0xFFFF => {
+                    let value = point - 0x1_0000;
+                    let high = 0xD800 + (value >> 10);
+                    let low = 0xDC00 + (value & 0x3FF);
+                    out.push_str(&format!("\\u{high:04x}\\u{low:04x}"));
+                }
+                _ if !(0x20..0x7F).contains(&point) => {
+                    out.push_str(&format!("\\u{point:04x}"));
+                }
+                _ => out.push(character),
+            }
+        }
+        out.push('"');
+        out
     }
 }

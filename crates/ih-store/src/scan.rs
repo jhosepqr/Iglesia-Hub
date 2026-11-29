@@ -124,9 +124,9 @@ fn keep_candidate(path: &Utf8Path) -> bool {
 
 /// Shows: `name.toLowerCase().endsWith(".show")` en
 /// `src/electron/utils/files.ts:1081`, `:1211` y `:1271` (`main`), y el
-/// tallo (`slice(0, -5)`) no está vacío. El id sale del JSON, así que se
-/// lee el archivo que devolvió `readdir`, aunque la extensión no sea
-/// `.show` en minúsculas.
+/// tallo (`slice(0, -5)`) no está vacío. Eso es el listado. Que se pueda
+/// abrir es [`is_show_load_target`]: `loadShowsCache` (`files.ts:1229`) y
+/// `loadShowsAsync` (`files.ts:1311`) reabren `<tallo>.show` en minúsculas.
 ///
 /// Biblias: el mismo corte con `.fsb`, que es el sufijo que
 /// `readBiblesFolder` (`responsesMain.ts:338-345`) le saca al nombre con
@@ -145,14 +145,36 @@ pub(crate) fn is_candidate(name: &str, extension: &str) -> bool {
 /// en minúsculas (`responsesMain.ts:313`).
 #[must_use]
 pub(crate) fn scripture_load_name(file_name: &str) -> Option<String> {
-    file_stem(file_name).map(|stem| format!("{stem}.fsb"))
+    exact_load_name(file_name, "fsb")
+}
+
+/// Nombre que reabren `loadShowsCache` y `loadShowsAsync`: `<tallo>.show`
+/// con la extensión literal en minúsculas (`files.ts:1229` y `:1311`).
+#[must_use]
+pub(crate) fn show_load_name(file_name: &str) -> Option<String> {
+    exact_load_name(file_name, "show")
+}
+
+fn exact_load_name(file_name: &str, extension: &str) -> Option<String> {
+    file_stem(file_name).map(|stem| format!("{stem}.{extension}"))
 }
 
 /// Verdadero si abrir [`scripture_load_name`] en este sistema de archivos
 /// es este archivo. `Libro.fsb` siempre. `Libro.FSB` solo donde el FS
 /// no distingue mayúsculas.
 pub(crate) fn is_scripture_load_target(candidate: &Candidate) -> bool {
-    let Some(exact) = scripture_load_name(&candidate.file_name) else {
+    is_exact_load_target(candidate, "fsb")
+}
+
+/// Verdadero si abrir [`show_load_name`] en este sistema de archivos es
+/// este archivo. `Canto.show` siempre. `Canto.SHOW` solo donde el FS no
+/// distingue mayúsculas.
+pub(crate) fn is_show_load_target(candidate: &Candidate) -> bool {
+    is_exact_load_target(candidate, "show")
+}
+
+fn is_exact_load_target(candidate: &Candidate, extension: &str) -> bool {
+    let Some(exact) = exact_load_name(&candidate.file_name, extension) else {
         return false;
     };
     if candidate.file_name == exact {
@@ -170,8 +192,9 @@ fn lowercase_open_is_this_file(candidate: &Candidate, load_path: &Utf8Path) -> b
 }
 
 /// NTFS no distingue mayúsculas. `file_index` no está en stable, y `readdir`
-/// devuelve un solo nombre: si solo cambia el caso, `<tallo>.fsb` es este
-/// archivo (`loadScripture`, `responsesMain.ts:313`).
+/// devuelve un solo nombre: si solo cambia el caso, `<tallo>.fsb` o
+/// `<tallo>.show` es este archivo. Una carpeta con
+/// `fsutil file setCaseSensitiveInfo` no entra en esta suposición (M27).
 #[cfg(windows)]
 fn lowercase_open_is_this_file(candidate: &Candidate, load_path: &Utf8Path) -> bool {
     load_path

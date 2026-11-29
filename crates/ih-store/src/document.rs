@@ -72,6 +72,13 @@ impl<T> Document<T> {
 ///
 /// `same_id` son todos los paths con ese id, este incluido. Vacío si el id
 /// es único o si el archivo no tiene id.
+///
+/// Si la extensión no es `.show` en minúsculas y abrir `<tallo>.show` no es
+/// este archivo, no hay id y hay un [`ih_model::DiagnosticKind::ShowCase`].
+/// El archivo igual está en la lista. `load_show` no lo abre:
+/// `loadShowsCache` (`files.ts:1229`) y `loadShowsAsync` (`files.ts:1311`)
+/// tampoco. `loadShows` (`files.ts:1078-1087`) sí leería el nombre original;
+/// no es el camino de carga normal.
 #[derive(Debug)]
 pub struct ShowRecord {
     pub id: Option<crate::ShowId>,

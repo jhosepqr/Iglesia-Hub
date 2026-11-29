@@ -122,3 +122,15 @@ No se toca en este PR. La propuesta del Revisor: un case fold simple por caráct
 Un root `\\.\C:\...` entra por la rama UNC y sale `\\?\UNC\.\C:\...`, que no existe. Nadie lo va a tipear, pero `dunce` puede devolver ese prefijo.
 
 No se toca en este PR. La propuesta del Revisor: tratar `\\.\` como `\\?\`, o devolver `None` y usar el path tal cual.
+
+### M27. NTFS con distinción de mayúsculas por carpeta
+
+En Windows, `lowercase_open_is_this_file` trata un `*.SHOW` o un `*.FSB` como el mismo archivo que `<tallo>.show` / `<tallo>.fsb` porque NTFS no distingue mayúsculas y `readdir` devuelve un solo nombre. `fsutil file setCaseSensitiveInfo` (lo usa WSL) hace que esa carpeta sí distinga. Ahí el índice diría que el archivo es legible y FreeShow no lo abriría: `loadShowsCache` (`files.ts:1229`), `loadShowsAsync` (`files.ts:1311`) y `loadScripture` (`responsesMain.ts:313`) reabren la extensión en minúsculas.
+
+No se toca en este PR. La propuesta del Revisor: comparar por `GetFileInformationByHandle` (volume serial + file index) vía `windows-sys`, si eso no mueve `libc`. `file_index` de `std` sigue siendo nightly.
+
+### M28. Un show listado puede fallar al cargar
+
+`open_root` corta en el primer `name` de la raíz. Un `.show` truncado después de ese nombre entra al índice sin error y `load_show` falla recién ahí. Lo mismo si el resto del JSON es inválido, o si el `name` tenía un surrogate suelto: el índice conserva el id (y en ese caso usa el tallo, con `NameFallback`) y el parser completo rechaza el archivo.
+
+Es el costo de no armar el árbol al abrir. La UI tiene que mostrar el error de `load_show` y no asumir que listado es cargable. Quedó en el doc de `list_shows`, `load_show` y `open_root`.

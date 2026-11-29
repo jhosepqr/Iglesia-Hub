@@ -41,9 +41,20 @@
 //! `.oculto.show` y `~$Canto.show`. No entra un nombre que no termina en
 //! `.show`: `notas.txt`, `Thumbs.db`, `desktop.ini`, `.DS_Store`,
 //! `Canto.show.tmp-<id>`, `Canto.show~`, `Canto.tmp`. El archivo que se
-//! llama exactamente `.show` tampoco. El id sale del JSON de la tupla
-//! (`loadShows`, `files.ts:1235`), así que se lee el archivo que devolvió
-//! `readdir` aunque la extensión sea `.SHOW`.
+//! llama exactamente `.show` tampoco.
+//!
+//! Legible es otra cosa. `loadShowsCache` (`files.ts:1209-1229`) y
+//! `loadShowsAsync` (`files.ts:1269-1311`) hacen `slice(0, -5)` y reabren
+//! `` `${name}.show` `` con la extensión en minúsculas (`files.ts:1229` y
+//! `:1311`). En un sistema de archivos sensible a mayúsculas, `Canto.SHOW`
+//! aparece y no carga. En Windows y en macOS, abrir `<tallo>.show` es el
+//! mismo archivo y sí carga. `loadShows` (`files.ts:1078-1087`) lee el
+//! `fileName` original, así que ahí un `.SHOW` sí cargaría: es la única
+//! excepción, y no es el camino de carga normal (el cache y el async).
+//! Seguimos a esos dos. Un `*.SHOW` o `*.Show` que no abre como
+//! `<tallo>.show` queda listado, con [`ih_model::DiagnosticKind::ShowCase`],
+//! sin parsear y sin id. [`DataRoot::load_show`] no lo abre. Cuando sí es
+//! el path en minúsculas, el id sale del JSON de la tupla (`files.ts:1235`).
 //!
 //! Un directorio cuyo nombre termina en `.show` no es un show. `readFile` en
 //! el mismo archivo devuelve `""` cuando `lstat` dice que es un directorio,
@@ -77,8 +88,12 @@
 //!
 //! `open_root` no arma el árbol. De cada show y cada biblia lee hasta el
 //! `id` y el primer `name` string del objeto de arriba (bloques de 8 KiB,
-//! y corta ahí). Si el objeto trae dos `name`, el índice se queda con el
+//! y corta ahí). Un `name` adentro de `slides` o de `books` no cuenta.
+//! Si el objeto trae dos `name` en la raíz, el índice se queda con el
 //! primero; el parseo completo, en `load_show` / `load_bible`, es last-wins.
+//! Un par `\uD83D\uDE4C` se lee igual que el parser completo. Un surrogate
+//! suelto en el `name` no tira el id: el nombre del registro es el tallo y
+//! queda un [`ih_model::DiagnosticKind::NameFallback`].
 //! El costo es lineal en esos bytes: si `name` está antes de
 //! `slides` o de `books`, el resto del archivo no se lee. Si `name` viene
 //! después, esos bytes se saltean sin construir el modelo. La memoria extra
