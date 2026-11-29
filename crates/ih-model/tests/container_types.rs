@@ -101,3 +101,43 @@ rejected_container!(
 );
 rejected_container!(metadata_string, r#"["id",{"metadata":"x"}]"#);
 rejected_container!(metadata_array, r#"["id",{"metadata":[]}]"#);
+rejected_container!(
+    children_object,
+    r#"["id",{"slides":{"s":{"children":{}}}}]"#
+);
+rejected_container!(
+    effects_object,
+    r#"["id",{"layouts":{"L":{"slides":[{"effects":{}}]}}}]"#
+);
+rejected_container!(
+    audio_object,
+    r#"["id",{"layouts":{"L":{"slides":[{"audio":{}}]}}}]"#
+);
+rejected_container!(
+    layout_bindings_object,
+    r#"["id",{"layouts":{"L":{"slides":[{"bindings":{}}]}}}]"#
+);
+rejected_container!(
+    text_string,
+    r#"["id",{"slides":{"s":{"items":[{"lines":[{"text":"hola"}]}]}}}]"#
+);
+rejected_container!(
+    text_number,
+    r#"["id",{"slides":{"s":{"items":[{"lines":[{"text":[5]}]}]}}}]"#
+);
+rejected_container!(
+    line_chords_string,
+    r#"["id",{"slides":{"s":{"items":[{"lines":[{"chords":"G"}]}]}}}]"#
+);
+rejected_container!(
+    chord_number,
+    r#"["id",{"slides":{"s":{"items":[{"lines":[{"chords":[8]}]}]}}}]"#
+);
+rejected_container!(
+    layout_slide_number,
+    r#"["id",{"layouts":{"L":{"slides":[5]}}}]"#
+);
+rejected_container!(
+    layout_slide_null,
+    r#"["id",{"layouts":{"L":{"slides":[null]}}}]"#
+);
