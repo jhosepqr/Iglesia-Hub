@@ -32,6 +32,9 @@ fn flatten_plus_arbitrary_precision_fails() {
     // `cargo tree -p ih-model -e features -i serde_json`
     // y el test `typed_f64_beside_flatten_deserializes` de `ih-model`.
     let item: ih_model::Item = serde_json::from_str(json).expect("Item deserializa el mismo JSON");
-    assert_eq!(item.volume, ih_model::Presence::Value(0.5));
+    assert_eq!(
+        item.volume,
+        ih_model::Presence::Value(ih_model::Lenient::Valid(0.5))
+    );
     assert!(item.extra.contains_key("other"));
 }

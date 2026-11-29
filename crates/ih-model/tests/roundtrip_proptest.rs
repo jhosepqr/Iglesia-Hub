@@ -1,8 +1,8 @@
 //! Round-trip de shows chicos generados. Sin `unsafe`.
 
 use ih_model::{
-    Chord, IndexMap, Item, Layout, Line, Presence, Show, ShowFile, Slide, SlideData, TextRun,
-    Timestamps, U64Field, parse_show, semantic_eq, write_show,
+    Chord, IndexMap, Item, Layout, Lenient, Line, Presence, Show, ShowFile, Slide, SlideData,
+    TextRun, Timestamps, parse_show, semantic_eq, write_show,
 };
 use proptest::prelude::*;
 
@@ -17,38 +17,38 @@ proptest! {
         pos in 0u64..8_000,
     ) {
         let timestamps = Timestamps {
-            created: Presence::Value(U64Field::Valid(created)),
+            created: Presence::Value(Lenient::Valid(created)),
             modified: Presence::Null,
             ..Timestamps::default()
         };
         let chord = Chord {
-            id: Presence::Value("c1".into()),
-            key: Presence::Value("G".into()),
-            pos: Presence::Value(U64Field::Valid(pos)),
+            id: Presence::Value(Lenient::Valid("c1".into())),
+            key: Presence::Value(Lenient::Valid("G".into())),
+            pos: Presence::Value(Lenient::Valid(pos)),
             ..Chord::default()
         };
         let text = TextRun {
-            value: Presence::Value(line),
-            style: Presence::Value(String::new()),
+            value: Presence::Value(Lenient::Valid(line)),
+            style: Presence::Value(Lenient::Valid(String::new())),
             ..TextRun::default()
         };
         let row = Line {
-            align: Presence::Value(String::new()),
+            align: Presence::Value(Lenient::Valid(String::new())),
             text: Presence::Value(vec![text]),
             chords: Presence::Value(vec![chord]),
             ..Line::default()
         };
         let item = Item {
-            style: Presence::Value("left:0px;".into()),
-            align: Presence::Value(String::new()),
+            style: Presence::Value(Lenient::Valid("left:0px;".into())),
+            align: Presence::Value(Lenient::Valid(String::new())),
             lines: Presence::Value(vec![row]),
-            volume: Presence::Value(0.5),
+            volume: Presence::Value(Lenient::Valid(0.5)),
             ..Item::default()
         };
         let slide = Slide {
-            group: Presence::Value("Verso".into()),
+            group: Presence::Value(Lenient::Valid("Verso".into())),
             color: Presence::Null,
-            notes: Presence::Value(String::new()),
+            notes: Presence::Value(Lenient::Valid(String::new())),
             items: Presence::Value(vec![item]),
             ..Slide::default()
         };
@@ -56,12 +56,12 @@ proptest! {
         slides.insert("s".into(), slide);
 
         let slide_ref = SlideData {
-            id: Presence::Value("s".into()),
+            id: Presence::Value(Lenient::Valid("s".into())),
             ..SlideData::default()
         };
         let layout = Layout {
-            name: Presence::Value("Default".into()),
-            notes: Presence::Value(String::new()),
+            name: Presence::Value(Lenient::Valid("Default".into())),
+            notes: Presence::Value(Lenient::Valid(String::new())),
             slides: Presence::Value(vec![slide_ref]),
             ..Layout::default()
         };
@@ -69,7 +69,7 @@ proptest! {
         layouts.insert("default".into(), layout);
 
         let show = Show {
-            name: Presence::Value(name),
+            name: Presence::Value(Lenient::Valid(name)),
             timestamps: Presence::Value(timestamps),
             slides: Presence::Value(slides),
             layouts: Presence::Value(layouts),

@@ -1,7 +1,7 @@
 //! Tests de números de TESTING.md §1.2. Entran en `rust/1-model-show`.
 
 use ih_model::{
-    Item, Presence, ShowFile, U64Field, parse_show, semantic_eq, utf16_len, write_show,
+    Item, Lenient, Presence, ShowFile, U64Field, parse_show, semantic_eq, utf16_len, write_show,
 };
 use serde_json::{Number, Value};
 
@@ -74,7 +74,7 @@ fn f64_roundtrip_timestamps_and_pos() {
         .items
         .as_ref()
         .unwrap()[0];
-    assert_eq!(item.volume, Presence::Value(1.5));
+    assert_eq!(item.volume, Presence::Value(Lenient::Valid(1.5)));
 
     let written = write_show(&file).unwrap();
     let text = String::from_utf8(written).unwrap();
@@ -93,7 +93,7 @@ fn f64_roundtrip_timestamps_and_pos() {
         .unwrap()[0]
         .volume
         .as_ref()
-        .copied()
+        .and_then(Lenient::as_f64)
         .unwrap();
     assert_eq!(volume.to_bits(), 1.5_f64.to_bits());
 }
@@ -109,8 +109,8 @@ fn f64_roundtrip_float_bits() {
         .items
         .as_ref()
         .unwrap()[0];
-    let volume = item.volume.as_ref().copied().unwrap();
-    let speed = item.speed.as_ref().copied().unwrap();
+    let volume = item.volume.as_ref().and_then(Lenient::as_f64).unwrap();
+    let speed = item.speed.as_ref().and_then(Lenient::as_f64).unwrap();
     assert_eq!(volume.to_bits(), 0.1_f64.to_bits());
     assert_eq!(speed.to_bits(), 2.5_f64.to_bits());
 
@@ -121,11 +121,19 @@ fn f64_roundtrip_float_bits() {
         .as_ref()
         .unwrap()[0];
     assert_eq!(
-        item.volume.as_ref().copied().unwrap().to_bits(),
+        item.volume
+            .as_ref()
+            .and_then(Lenient::as_f64)
+            .unwrap()
+            .to_bits(),
         0.1_f64.to_bits()
     );
     assert_eq!(
-        item.speed.as_ref().copied().unwrap().to_bits(),
+        item.speed
+            .as_ref()
+            .and_then(Lenient::as_f64)
+            .unwrap()
+            .to_bits(),
         2.5_f64.to_bits()
     );
 }
@@ -223,18 +231,28 @@ fn typed_f64_beside_flatten_deserializes() {
     // El mismo JSON que `flatten_plus_arbitrary_precision_fails` rechaza cuando
     // la feature prohibida está prendida. Acá `ih-model` no la pide.
     let item: Item = serde_json::from_str(r#"{"volume":0.5,"other":1.25}"#).unwrap();
-    assert_eq!(item.volume, Presence::Value(0.5));
+    assert_eq!(item.volume, Presence::Value(Lenient::Valid(0.5)));
     assert_eq!(item.extra.get("other").and_then(Value::as_f64), Some(1.25));
 }
 
 #[test]
-fn u64_field_rejects_non_numbers() {
-    let bytes = envelope(r#"{"timestamps":{"created":"no"}}"#);
-    let error = parse_show(&bytes).unwrap_err();
-    assert!(
-        matches!(error, ih_model::ParseError::Shape { .. }),
-        "{error:?}"
-    );
+fn u64_string_is_kept_raw() {
+    // FreeShow abre `created` aunque sea un string. El token vuelve igual.
+    let bytes = envelope(r#"{"timestamps":{"created":"1700"}}"#);
+    let file = show_of(&bytes);
+    assert_eq!(timestamps_created(&file).raw_json(), Some("\"1700\""));
+    let text = String::from_utf8(write_show(&file).unwrap()).unwrap();
+    assert_eq!(text, r#"["num-1",{"timestamps":{"created":"1700"}}]"#);
+}
+
+#[test]
+fn u64_bool_is_kept_raw() {
+    let bytes = envelope(r#"{"timestamps":{"created":true}}"#);
+    let file = show_of(&bytes);
+    assert_eq!(timestamps_created(&file).raw_json(), Some("true"));
+    assert_eq!(timestamps_created(&file).as_u64(), None);
+    let text = String::from_utf8(write_show(&file).unwrap()).unwrap();
+    assert_eq!(text, r#"["num-1",{"timestamps":{"created":true}}]"#);
 }
 
 #[test]

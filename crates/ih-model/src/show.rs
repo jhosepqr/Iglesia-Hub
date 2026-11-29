@@ -10,8 +10,8 @@
 //! struct, no cae en `extra`, y un entero que FreeShow escribió sigue siendo
 //! entero: no lo pasamos a `f64` (eso le pondría `.0`).
 
+use crate::lenient::Lenient;
 use crate::presence::Presence;
-use crate::u64field::U64Field;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -23,17 +23,17 @@ use serde_json::{Map, Value};
 #[serde(rename_all = "camelCase")]
 pub struct Show {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub name: Presence<String>,
+    pub name: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub id: Presence<String>,
+    pub id: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub origin: Presence<String>,
+    pub origin: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub private: Presence<bool>,
+    pub private: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub locked: Presence<bool>,
+    pub locked: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub category: Presence<String>,
+    pub category: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub quick_access: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -64,8 +64,8 @@ impl Show {
     #[must_use]
     pub fn origin(&self) -> &str {
         match &self.origin {
-            Presence::Value(origin) => origin.as_str(),
-            Presence::Absent | Presence::Null => "",
+            Presence::Value(Lenient::Valid(origin)) => origin.as_str(),
+            Presence::Value(Lenient::Raw(_)) | Presence::Absent | Presence::Null => "",
         }
     }
 }
@@ -75,7 +75,7 @@ impl Show {
 #[serde(rename_all = "camelCase")]
 pub struct Reference {
     #[serde(default, skip_serializing_if = "Presence::is_absent", rename = "type")]
-    pub kind: Presence<String>,
+    pub kind: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub data: Presence<Value>,
     #[serde(flatten)]
@@ -87,11 +87,11 @@ pub struct Reference {
 #[serde(rename_all = "camelCase")]
 pub struct ShowSettings {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub active_layout: Presence<String>,
+    pub active_layout: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub template: Presence<String>,
+    pub template: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub custom_action: Presence<String>,
+    pub custom_action: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub custom_fonts: Presence<Vec<CustomFont>>,
     #[serde(flatten)]
@@ -103,28 +103,28 @@ pub struct ShowSettings {
 #[serde(rename_all = "camelCase")]
 pub struct CustomFont {
     #[serde(default, skip_serializing_if = "Presence::is_absent", rename = "type")]
-    pub kind: Presence<String>,
+    pub kind: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub name: Presence<String>,
+    pub name: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub path: Presence<String>,
+    pub path: Presence<Lenient<String>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
 /// Tiempos del show. `created`, `modified` y `used` son enteros de
-/// `Date.now()` (entran en 2^53) y se guardan como [`U64Field`], no como
+/// `Date.now()` (entran en 2^53) y se guardan como [`Lenient`] de `u64`, no como
 /// `f64`: un `f64` se reescribiría con `.0`. `modified` y `used` pueden ser
 /// `null`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Timestamps {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub created: Presence<U64Field>,
+    pub created: Presence<Lenient<u64>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub modified: Presence<U64Field>,
+    pub modified: Presence<Lenient<u64>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub used: Presence<U64Field>,
+    pub used: Presence<Lenient<u64>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -134,7 +134,7 @@ pub struct Timestamps {
 #[serde(rename_all = "camelCase")]
 pub struct Metadata {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub tags: Presence<Vec<String>>,
+    pub tags: Presence<Vec<Lenient<String>>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -144,25 +144,25 @@ pub struct Metadata {
 #[serde(rename_all = "camelCase")]
 pub struct Meta {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub number: Presence<String>,
+    pub number: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub title: Presence<String>,
+    pub title: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub artist: Presence<String>,
+    pub artist: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub author: Presence<String>,
+    pub author: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub composer: Presence<String>,
+    pub composer: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub publisher: Presence<String>,
+    pub publisher: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub copyright: Presence<String>,
+    pub copyright: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent", rename = "CCLI")]
-    pub ccli: Presence<String>,
+    pub ccli: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub year: Presence<String>,
+    pub year: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub key: Presence<String>,
+    pub key: Presence<Lenient<String>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -172,21 +172,21 @@ pub struct Meta {
 #[serde(rename_all = "camelCase")]
 pub struct Slide {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub id: Presence<String>,
+    pub id: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub group: Presence<String>,
+    pub group: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub color: Presence<String>,
+    pub color: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub global_group: Presence<String>,
+    pub global_group: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub locked: Presence<bool>,
+    pub locked: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub settings: Presence<SlideSettings>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub children: Presence<Vec<String>>,
+    pub children: Presence<Vec<Lenient<String>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub notes: Presence<String>,
+    pub notes: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub items: Presence<Vec<Item>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -202,13 +202,13 @@ pub struct Slide {
 #[serde(rename_all = "camelCase")]
 pub struct SlideSettings {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub template: Presence<String>,
+    pub template: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub background: Presence<bool>,
+    pub background: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub color: Presence<String>,
+    pub color: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub background_image: Presence<String>,
+    pub background_image: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub resolution: Presence<Resolution>,
     #[serde(flatten)]
@@ -220,9 +220,9 @@ pub struct SlideSettings {
 #[serde(rename_all = "camelCase")]
 pub struct Resolution {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub width: Presence<U64Field>,
+    pub width: Presence<Lenient<u64>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub height: Presence<U64Field>,
+    pub height: Presence<Lenient<u64>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -237,19 +237,19 @@ pub struct Resolution {
 #[serde(rename_all = "camelCase")]
 pub struct Item {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub id: Presence<String>,
+    pub id: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub lines: Presence<Vec<Line>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub list: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub text_fit: Presence<String>,
+    pub text_fit: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub auto_font_size: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub style: Presence<String>,
+    pub style: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub align: Presence<String>,
+    pub align: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub special_style: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -259,39 +259,39 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub timer: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub timer_id: Presence<String>,
+    pub timer_id: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub clock: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub events: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent", rename = "type")]
-    pub item_type: Presence<String>,
+    pub item_type: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub decoration: Presence<bool>,
+    pub decoration: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub src: Presence<String>,
+    pub src: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub custom_svg: Presence<String>,
+    pub custom_svg: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub device: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub fit: Presence<String>,
+    pub fit: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub filter: Presence<String>,
+    pub filter: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub flipped: Presence<bool>,
+    pub flipped: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub flipped_y: Presence<bool>,
+    pub flipped_y: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub blend: Presence<String>,
+    pub blend: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub muted: Presence<bool>,
+    pub muted: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent", rename = "loop")]
-    pub r#loop: Presence<bool>,
+    pub r#loop: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub volume: Presence<f64>,
+    pub volume: Presence<Lenient<f64>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub speed: Presence<f64>,
+    pub speed: Presence<Lenient<f64>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub from_time: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -309,13 +309,13 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub tracker: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub bindings: Presence<Vec<String>>,
+    pub bindings: Presence<Vec<Lenient<String>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub actions: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub click_reveal: Presence<bool>,
+    pub click_reveal: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub line_reveal: Presence<bool>,
+    pub line_reveal: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub chords: Presence<ChordStyle>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -329,9 +329,9 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub captions: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub language: Presence<String>,
+    pub language: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub from_template: Presence<bool>,
+    pub from_template: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub conditions: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -348,9 +348,9 @@ pub struct Item {
 #[serde(rename_all = "camelCase")]
 pub struct ChordStyle {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub enabled: Presence<bool>,
+    pub enabled: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub color: Presence<String>,
+    pub color: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub size: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -364,7 +364,7 @@ pub struct ChordStyle {
 #[serde(rename_all = "camelCase")]
 pub struct Line {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub align: Presence<String>,
+    pub align: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub text: Presence<Vec<TextRun>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -379,13 +379,13 @@ pub struct Line {
 #[serde(rename_all = "camelCase")]
 pub struct TextRun {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub value: Presence<String>,
+    pub value: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub style: Presence<String>,
+    pub style: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub custom_type: Presence<String>,
+    pub custom_type: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub source_dynamic_key: Presence<String>,
+    pub source_dynamic_key: Presence<Lenient<String>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -397,11 +397,11 @@ pub struct TextRun {
 #[serde(rename_all = "camelCase")]
 pub struct Chord {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub id: Presence<String>,
+    pub id: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub pos: Presence<U64Field>,
+    pub pos: Presence<Lenient<u64>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub key: Presence<String>,
+    pub key: Presence<Lenient<String>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -412,11 +412,11 @@ pub struct Chord {
 #[serde(rename_all = "camelCase")]
 pub struct Layout {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub id: Presence<String>,
+    pub id: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub name: Presence<String>,
+    pub name: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub notes: Presence<String>,
+    pub notes: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub timeline: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -432,43 +432,43 @@ pub struct Layout {
 #[serde(rename_all = "camelCase")]
 pub struct SlideData {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub id: Presence<String>,
+    pub id: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub disabled: Presence<bool>,
+    pub disabled: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub parent: Presence<String>,
+    pub parent: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub children: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub color: Presence<String>,
+    pub color: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub next_timer: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub transition: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub filter: Presence<String>,
+    pub filter: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub end: Presence<bool>,
+    pub end: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub timer: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub background: Presence<String>,
+    pub background: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub overlays: Presence<Vec<String>>,
+    pub overlays: Presence<Vec<Lenient<String>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub effects: Presence<Vec<String>>,
+    pub effects: Presence<Vec<Lenient<String>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub audio: Presence<Vec<String>>,
+    pub audio: Presence<Vec<Lenient<String>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub mics: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub media_transition: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub remove: Presence<bool>,
+    pub remove: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub actions: Presence<Value>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub bindings: Presence<Vec<String>>,
+    pub bindings: Presence<Vec<Lenient<String>>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub break_duration: Presence<Value>,
     #[serde(flatten)]
@@ -481,27 +481,27 @@ pub struct SlideData {
 #[serde(rename_all = "camelCase")]
 pub struct Media {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub id: Presence<String>,
+    pub id: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub name: Presence<String>,
+    pub name: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub path: Presence<String>,
+    pub path: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub camera_group: Presence<String>,
+    pub camera_group: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent", rename = "type")]
-    pub media_type: Presence<String>,
+    pub media_type: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub video_type: Presence<String>,
+    pub video_type: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub muted: Presence<bool>,
+    pub muted: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent", rename = "loop")]
-    pub r#loop: Presence<bool>,
+    pub r#loop: Presence<Lenient<bool>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub filters: Presence<String>,
+    pub filters: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub base64: Presence<String>,
+    pub base64: Presence<Lenient<String>>,
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
-    pub cloud: Presence<IndexMap<String, String>>,
+    pub cloud: Presence<IndexMap<String, Lenient<String>>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

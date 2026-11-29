@@ -4,7 +4,7 @@ mod common;
 
 use common::{fixture, round_trip};
 use ih_model::{
-    CompatShow, CompatWarning, ParseError, Presence, Show, ShowFile, U64Field, parse_fsb,
+    CompatShow, CompatWarning, Lenient, ParseError, Presence, Show, ShowFile, parse_fsb,
     parse_show, parse_show_compat, semantic_eq, utf16_len, write_show,
 };
 use serde_json::Value;
@@ -47,10 +47,20 @@ fn lone_surrogate_is_encoding_and_a_pair_is_text() {
     }
     let pair = br#"["id",{"name":"\uD800\uDC00"}]"#;
     let file = parse_show(pair).unwrap();
-    assert_eq!(file.show.name.as_ref().unwrap(), "\u{10000}");
+    assert_eq!(
+        file.show.name.as_ref().and_then(Lenient::as_str),
+        Some("\u{10000}")
+    );
 
     let invalid_hex = br#"["id",{"name":"\u12"}]"#;
     let error = parse_show(invalid_hex).unwrap_err();
+    assert!(matches!(error, ParseError::Syntax { .. }), "{error:?}");
+}
+
+#[test]
+fn number_out_of_range_stays_syntax() {
+    // `1e400` no se lee como Infinity. Queda en BUGS.md.
+    let error = parse_show(br#"["id",{"slides":{"s":{"items":[{"volume":1e400}]}}}]"#).unwrap_err();
     assert!(matches!(error, ParseError::Syntax { .. }), "{error:?}");
 }
 
@@ -92,7 +102,10 @@ fn strict_vs_compat() {
     };
     assert_eq!(warning, CompatWarning::Truncated);
     assert_eq!(file.id, "trunc-1");
-    assert_eq!(file.show.name.as_ref().map(String::as_str), Some("cortado"));
+    assert_eq!(
+        file.show.name.as_ref().and_then(Lenient::as_str),
+        Some("cortado")
+    );
 
     let cut_at = truncated
         .windows(3)
@@ -243,7 +256,7 @@ fn crlf_is_accepted() {
     let bytes = b"[\r\n\"id\",\r\n{\"name\":\"con crlf\",\"notes\":\"linea\"}\r\n]";
     let (file, _) = round_trip(bytes);
     assert_eq!(
-        file.show.name.as_ref().map(String::as_str),
+        file.show.name.as_ref().and_then(Lenient::as_str),
         Some("con crlf")
     );
 }
@@ -255,6 +268,7 @@ fn rtl_text_has_no_direction_marks() {
     let notes = file.show.slides.as_ref().unwrap()["s"]
         .notes
         .as_ref()
+        .and_then(Lenient::as_str)
         .unwrap();
     assert_eq!(notes, "שלום");
     for mark in [
@@ -276,7 +290,11 @@ fn emoji_chord_pos_utf16() {
         .as_ref()
         .unwrap();
     let emoji_line = &lines[0];
-    let emoji_text = emoji_line.text.as_ref().unwrap()[0].value.as_ref().unwrap();
+    let emoji_text = emoji_line.text.as_ref().unwrap()[0]
+        .value
+        .as_ref()
+        .and_then(Lenient::as_str)
+        .unwrap();
     let mut through_emoji = String::new();
     for ch in emoji_text.chars() {
         through_emoji.push(ch);
@@ -285,10 +303,14 @@ fn emoji_chord_pos_utf16() {
         }
     }
     let pos = emoji_line.chords.as_ref().unwrap()[0].pos.as_ref().unwrap();
-    assert_eq!(pos, &U64Field::Valid(utf16_len(&through_emoji) as u64));
+    assert_eq!(pos, &Lenient::Valid(utf16_len(&through_emoji) as u64));
     assert_ne!(utf16_len(&through_emoji), through_emoji.chars().count());
 
-    let combining = lines[1].text.as_ref().unwrap()[0].value.as_ref().unwrap();
+    let combining = lines[1].text.as_ref().unwrap()[0]
+        .value
+        .as_ref()
+        .and_then(Lenient::as_str)
+        .unwrap();
     assert!(combining.chars().any(|ch| ch == '\u{0301}'));
     let prefix: String = combining.chars().take(2).collect();
     assert_eq!(utf16_len(&prefix), 2);
@@ -301,7 +323,11 @@ fn emoji_chord_pos_utf16() {
         Some(2)
     );
 
-    let hebrew = lines[2].text.as_ref().unwrap()[0].value.as_ref().unwrap();
+    let hebrew = lines[2].text.as_ref().unwrap()[0]
+        .value
+        .as_ref()
+        .and_then(Lenient::as_str)
+        .unwrap();
     assert_eq!(hebrew, "שלום");
 }
 
@@ -311,7 +337,7 @@ fn legacy_keys_are_fields_not_extra() {
     let slide = &file.show.slides.as_ref().unwrap()["verso"];
     let item = &slide.items.as_ref().unwrap()[0];
     assert_eq!(
-        item.timer_id.as_ref().map(String::as_str),
+        item.timer_id.as_ref().and_then(Lenient::as_str),
         Some("timer-pre-1.5.0")
     );
     assert!(!item.extra.contains_key("timerId"));
@@ -322,7 +348,7 @@ fn legacy_keys_are_fields_not_extra() {
         .path
         .as_ref()
         .unwrap();
-    assert_eq!(path, "C:\\Iglesia\\niños\\loop.mp4");
+    assert_eq!(path.as_str(), Some("C:\\Iglesia\\niños\\loop.mp4"));
 }
 
 #[test]
@@ -341,4 +367,50 @@ fn default_show_does_not_invent_keys() {
 fn origin_accessor_reads_the_value_when_present() {
     let file = parse_show(br#"["id",{"origin":"qa"}]"#).unwrap();
     assert_eq!(file.show.origin(), "qa");
+}
+
+#[test]
+fn duplicate_known_key_strict_fails_compat_keeps_last() {
+    let bytes = br#"["a",{"name":"x","name":"y"}]"#;
+    let owned = *bytes;
+    let strict = parse_show(bytes).unwrap_err();
+    assert!(matches!(strict, ParseError::Shape { .. }), "{strict:?}");
+    let message = match &strict {
+        ParseError::Shape { message, .. } => message.as_str(),
+        ParseError::Empty { .. }
+        | ParseError::Syntax { .. }
+        | ParseError::Encoding { .. }
+        | ParseError::NotTuple { .. } => "",
+    };
+    assert!(message.contains("duplicate field"), "{message}");
+    assert_eq!(bytes, &owned);
+
+    let recovered = parse_show_compat(bytes).unwrap();
+    let CompatShow::Recovered { file, warning } = recovered else {
+        panic!("la clave repetida tenía que rescatarse, fue {recovered:?}");
+    };
+    assert_eq!(warning, CompatWarning::DuplicateKeys);
+    assert_eq!(file.show.name.as_ref().and_then(Lenient::as_str), Some("y"));
+    assert_eq!(bytes, &owned);
+
+    let nested = br#"["a",{"slides":{"s":{"notes":"primero","notes":"ultimo"}}}]"#;
+    let nested_owned = *nested;
+    assert!(parse_show(nested).is_err());
+    let recovered = parse_show_compat(nested).unwrap();
+    let CompatShow::Recovered { file, warning } = recovered else {
+        panic!("el slide también, fue {recovered:?}");
+    };
+    assert_eq!(warning, CompatWarning::DuplicateKeys);
+    assert_eq!(
+        file.show.slides.as_ref().unwrap()["s"]
+            .notes
+            .as_ref()
+            .and_then(Lenient::as_str),
+        Some("ultimo")
+    );
+    assert_eq!(nested, &nested_owned);
+
+    // Una clave desconocida repetida ya entra en el estricto: gana la última.
+    let unknown = parse_show(br#"["a",{"future":1,"future":2}]"#).unwrap();
+    assert_eq!(unknown.show.extra["future"], 2);
 }

@@ -10,14 +10,15 @@
 #![forbid(unsafe_code)]
 
 mod error;
+mod lenient;
 mod parse;
 mod presence;
 mod semantic;
 mod show;
-mod u64field;
 
 pub use error::ParseError;
 pub use indexmap::IndexMap;
+pub use lenient::{Lenient, U64Field};
 pub use parse::{
     CompatShow, CompatWarning, FsbFile, ShowFile, parse_fsb, parse_show, parse_show_compat,
     write_show,
@@ -28,7 +29,6 @@ pub use show::{
     Chord, ChordStyle, CustomFont, Item, Layout, Line, Media, Meta, Metadata, Reference,
     Resolution, Show, ShowSettings, Slide, SlideData, SlideSettings, TextRun, Timestamps,
 };
-pub use u64field::U64Field;
 
 /// Unidades UTF-16 de `text`.
 ///

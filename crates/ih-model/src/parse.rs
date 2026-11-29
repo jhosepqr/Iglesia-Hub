@@ -29,12 +29,15 @@ pub enum CompatShow {
     },
 }
 
-/// Aviso del rescate compatible con `parseJSON` de `files.ts`.
+/// Aviso del rescate compatible con `parseJSON` de `files.ts` y con
+/// `JSON.parse`. El parser no escribe: un save automático no debería pisar
+/// el original con este resultado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompatWarning {
-    /// Se cortó en el primer `}}]` (+3). Un save automático no debería pisar
-    /// el original con este resultado: el parser no escribe.
+    /// Se cortó en el primer `}}]` (+3).
     Truncated,
+    /// Había una clave repetida. `JSON.parse` se queda con la última.
+    DuplicateKeys,
 }
 
 /// `.fsb` leído sin el modelo de `Bible` (ese entra en `rust/1-model-library`).
@@ -53,9 +56,14 @@ pub fn parse_show(bytes: &[u8]) -> Result<ShowFile, ParseError> {
     serde_json::from_slice(prepared).map_err(map_json_error)
 }
 
-/// Igual que [`parse_show`], y si el estricto falla aplica el corte de
-/// `files.ts`: el primer `}}]` + 3. Si esa secuencia no está, devuelve el
-/// error estricto.
+/// Igual que [`parse_show`], y si el estricto falla:
+///
+/// - una clave conocida repetida se resuelve como `JSON.parse` (gana la
+///   última) y el aviso es [`CompatWarning::DuplicateKeys`];
+/// - si no, se aplica el corte de `files.ts`: el primer `}}]` + 3.
+///
+/// Si ninguna de las dos recupera, devuelve el error estricto. El modo
+/// estricto ([`parse_show`]) sigue fallando con la clave repetida.
 pub fn parse_show_compat(bytes: &[u8]) -> Result<CompatShow, ParseError> {
     let prepared = prepare(bytes)?;
     match serde_json::from_slice::<ShowFile>(prepared) {
@@ -119,6 +127,12 @@ fn recover(bytes: &[u8], strict: ParseError) -> Result<CompatShow, ParseError> {
     ) {
         return Err(strict);
     }
+    if let Some(file) = duplicate_keys_show(bytes, &strict) {
+        return Ok(CompatShow::Recovered {
+            file,
+            warning: CompatWarning::DuplicateKeys,
+        });
+    }
     let Ok(text) = std::str::from_utf8(bytes) else {
         return Err(strict);
     };
@@ -131,8 +145,36 @@ fn recover(bytes: &[u8], strict: ParseError) -> Result<CompatShow, ParseError> {
             file,
             warning: CompatWarning::Truncated,
         }),
-        Err(_) => Err(strict),
+        Err(error) => {
+            if let Some(file) = duplicate_keys_show(cut.as_bytes(), &map_json_error(error)) {
+                return Ok(CompatShow::Recovered {
+                    file,
+                    warning: CompatWarning::Truncated,
+                });
+            }
+            Err(strict)
+        }
     }
+}
+
+/// serde rechaza una clave conocida repetida con `duplicate field`.
+/// `serde_json::Value` (con `preserve_order`) se queda con la última, en la
+/// posición de la primera, igual que `JSON.parse`. Se reescribe ese valor y
+/// se vuelve a leer el modelo. Si el texto del error cambia, este rescate
+/// no entra y el test lo ve.
+fn duplicate_keys_show(bytes: &[u8], error: &ParseError) -> Option<ShowFile> {
+    let message = match error {
+        ParseError::Syntax { message, .. }
+        | ParseError::Shape { message, .. }
+        | ParseError::Encoding { message, .. } => message.as_str(),
+        ParseError::Empty { .. } | ParseError::NotTuple { .. } => return None,
+    };
+    if !message.contains("duplicate field") {
+        return None;
+    }
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    let rewritten = serde_json::to_vec(&value).ok()?;
+    serde_json::from_slice(&rewritten).ok()
 }
 
 fn prepare(bytes: &[u8]) -> Result<&[u8], ParseError> {
@@ -166,6 +208,17 @@ fn map_json_error(error: serde_json::Error) -> ParseError {
     }
     if is_lone_surrogate(&message) {
         return ParseError::encoding(message);
+    }
+    // `1e400` llega como error de datos cuando el campo es `Lenient<f64>`
+    // (RawValue lo captura y el reparseo dice `number out of range`). Sigue
+    // siendo sintaxis: JSON no tiene ese número. No se lee como Infinity.
+    if message.contains("number out of range") {
+        return ParseError::Syntax {
+            message,
+            line: Some(error.line()),
+            column: Some(error.column()),
+            path: None,
+        };
     }
     let line = Some(error.line());
     let column = Some(error.column());

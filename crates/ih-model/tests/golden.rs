@@ -3,7 +3,7 @@
 mod common;
 
 use common::{fixture, round_trip};
-use ih_model::Presence;
+use ih_model::{Lenient, Presence};
 use serde_json::Value;
 
 fn show_object(text: &str) -> serde_json::Map<String, Value> {
@@ -33,8 +33,8 @@ fn show_empty_matches_show_obj() {
     // layout y `created` están fijos: el constructor usa `uid()` y `Date.now()`.
     // `template` queda en "default" cuando existe el template de fábrica.
     let (file, text) = round_trip(&fixture("show-empty.show"));
-    assert_eq!(file.show.name.as_ref().map(String::as_str), Some(""));
-    assert_eq!(file.show.private, Presence::Value(false));
+    assert_eq!(file.show.name.as_ref().and_then(Lenient::as_str), Some(""));
+    assert_eq!(file.show.private, Presence::Value(Lenient::Valid(false)));
     assert_eq!(file.show.category, Presence::Null);
     assert!(text.contains("\"private\":false"), "{text}");
     assert!(text.contains("\"category\":null"), "{text}");
@@ -43,7 +43,10 @@ fn show_empty_matches_show_obj() {
     assert!(text.contains("\"slides\":{}"), "{text}");
     assert!(text.contains("\"media\":{}"), "{text}");
     let layout = &file.show.layouts.as_ref().unwrap()["layout-1"];
-    assert_eq!(layout.name.as_ref().map(String::as_str), Some("Default"));
+    assert_eq!(
+        layout.name.as_ref().and_then(Lenient::as_str),
+        Some("Default")
+    );
     assert_eq!(layout.slides.as_ref().map(Vec::len), Some(0));
 }
 
@@ -53,18 +56,21 @@ fn show_welcome_matches_create_default_show() {
     // `example.welcome!` → "Welcome!", `example.default` → "Default".
     let (file, _) = round_trip(&fixture("show-welcome.show"));
     assert_eq!(file.id, "default");
-    assert_eq!(file.show.name.as_ref().map(String::as_str), Some("Welcome"));
     assert_eq!(
-        file.show.category.as_ref().map(String::as_str),
+        file.show.name.as_ref().and_then(Lenient::as_str),
+        Some("Welcome")
+    );
+    assert_eq!(
+        file.show.category.as_ref().and_then(Lenient::as_str),
         Some("presentation")
     );
     let settings = file.show.settings.as_ref().unwrap();
     assert_eq!(
-        settings.active_layout.as_ref().map(String::as_str),
+        settings.active_layout.as_ref().and_then(Lenient::as_str),
         Some("default")
     );
     assert_eq!(
-        settings.template.as_ref().map(String::as_str),
+        settings.template.as_ref().and_then(Lenient::as_str),
         Some("header")
     );
     let item = &file.show.slides.as_ref().unwrap()["one"]
@@ -74,10 +80,10 @@ fn show_welcome_matches_create_default_show() {
     let value = item.lines.as_ref().unwrap()[0].text.as_ref().unwrap()[0]
         .value
         .as_ref()
-        .unwrap();
-    assert_eq!(value, "Welcome!");
+        .and_then(Lenient::as_str);
+    assert_eq!(value, Some("Welcome!"));
     assert_eq!(
-        item.style.as_ref().map(String::as_str),
+        item.style.as_ref().and_then(Lenient::as_str),
         Some("top:428.50px;left:208.50px;height:220px;width:1500px;")
     );
 }
@@ -108,15 +114,18 @@ fn show_song_has_two_groups_chords_and_ccli() {
     let (file, text) = round_trip(&fixture("show-song.show"));
     let slides = file.show.slides.as_ref().unwrap();
     assert_eq!(
-        slides["verso"].group.as_ref().map(String::as_str),
+        slides["verso"].group.as_ref().and_then(Lenient::as_str),
         Some("Verso")
     );
     assert_eq!(
-        slides["estribillo"].group.as_ref().map(String::as_str),
+        slides["estribillo"]
+            .group
+            .as_ref()
+            .and_then(Lenient::as_str),
         Some("Estribillo")
     );
     let ccli = file.show.meta.as_ref().unwrap().ccli.as_ref().unwrap();
-    assert_eq!(ccli, "7654321");
+    assert_eq!(ccli.as_str(), Some("7654321"));
     assert!(text.contains("\"CCLI\":\"7654321\""), "{text}");
     let pos = slides["verso"].items.as_ref().unwrap()[0]
         .lines
