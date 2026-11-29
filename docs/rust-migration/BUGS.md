@@ -86,3 +86,7 @@ El test `raw_exponent_past_f64_can_be_compared` queda `#[ignore]` porque `to_val
 ### M11. `1e400` en un `f64` es error de sintaxis
 
 Un `volume: 1e400` da `ParseError::Syntax` con `number out of range`. JavaScript lo lee como `Infinity`. Es raro. `ih-model` no lo recupera. El test `number_out_of_range_stays_syntax` afirma que sigue siendo sintaxis.
+
+### M12. `Index<&str>` de `JsonValue` devuelve `null` en un objeto
+
+`Index<&str>` sobre `JsonValue`, a través de `promote`, devuelve `null` en `zz["a"]` cuando el valor es un objeto, un array o un `Raw`. El código de producto tiene que usar `get()`. Lo marcaron QA y el Revisor.
