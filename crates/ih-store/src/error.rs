@@ -157,9 +157,11 @@ pub enum StoreError {
     #[error("el path no es UTF-8: {}", path.display())]
     PathNotUtf8 { path: PathBuf },
 
-    /// No se pudo leer la raíz. Una sección que no se puede listar no es
-    /// este error: queda vacía y el fallo está en
-    /// [`crate::DataRoot::diagnostics`].
+    /// `metadata` de la raíz falló, o no se pudo resolver el path. No poder
+    /// listar una raíz que sí existe y es carpeta no es este error:
+    /// `open_root` devuelve `Ok` y [`crate::DataRoot::diagnostics`] trae
+    /// la raíz. Una sección que no se puede listar tampoco: queda vacía y
+    /// el fallo está en ese mismo slice.
     #[error("no se pudo leer {path}")]
     Io {
         path: Utf8PathBuf,

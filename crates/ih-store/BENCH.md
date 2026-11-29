@@ -2,7 +2,7 @@
 
 Bench `open_root`. No suma dependencias. Arma 3000 `.show` con Unicode, tres slides y el `name` antes de `slides`, y 5 `.fsb` del tamaño del bench de `ih-model` (66 libros, 18 capítulos, 26 versículos). El texto es un ensayo, no una biblia publicada. Cada biblia tiene su id.
 
-El proceso que mide no genera los archivos: así el `VmHWM` es el de la lectura. `open_root` recorre las claves de la raíz de cada `.show` y se queda con el último `name`. En un `.fsb`, si ya hay un `name`, no lee el valor de `books` (M24): las biblias no entran enteras al índice. Después se mide un `load_show` y un `load_bible`. En Windows el bench compila y imprime los tiempos; sin `/proc/self/status` el RSS sale `-`.
+El proceso que mide no genera los archivos: así el `VmHWM` es el de la lectura. `open_root` recorre las claves de la raíz de cada `.show` y se queda con el último `name`. En un `.fsb` no lee el valor de `books` (M24, decisión aprobada): las biblias no entran enteras al índice. Después se mide un `load_show` y un `load_bible`. En Windows el bench compila y imprime los tiempos; sin `/proc/self/status` el RSS sale `-`.
 
 ```text
 cargo bench -p ih-store --bench open_root --locked
@@ -31,7 +31,7 @@ No hay un corte de tiempo ni de RSS: estos números no deciden el diseño. La ca
 
 ## Misma máquina, último `name` y el corte de `books`
 
-La tabla de arriba es otra corrida (`0f7e5202`). Estas tres son esta máquina, el mismo día. El «antes» es `8efe90d3` (primer `name` no vacío, y el BOM abría el archivo otra vez). El «escaneo completo» lee también el valor de `books`. El «después» es este cambio: último `name` de la raíz, una sola apertura, y un `.fsb` que ya tiene `name` no lee `books`.
+La tabla de arriba es otra corrida (`0f7e5202`). Estas tres son esta máquina, el mismo día. El «antes» es `8efe90d3` (primer `name` no vacío, y el BOM abría el archivo otra vez). El «escaneo completo» lee también el valor de `books`. El «después» es este cambio: último `name` de la raíz, una sola apertura, y un `.fsb` no lee `books`.
 
 Leer las 5 biblias enteras triplicó el tiempo y no movió el RSS, porque los bytes ya consumidos se sueltan. FreeShow no parsea la biblia al listarla (`readBiblesFolder`, `responsesMain.ts:343`). El corte está en M24.
 
