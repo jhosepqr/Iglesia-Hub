@@ -16,8 +16,8 @@ use gpui::{
 
 use crate::size::{WindowMode, WindowSize};
 use crate::state::{
-    ConsoleState, Layer, METER_TICK, Mixer, Monitor, Picture, drag_follows, format_db, grab_after,
-    meter_is_live, meter_levels,
+    ConsoleState, Layer, METER_BAR_PX, METER_TICK, Mixer, Monitor, Picture, drag_follows,
+    format_db, grab_after, meter_bar_px, meter_bars_moved, meter_is_live, meter_levels,
 };
 
 const CANVAS: u32 = 0x12141a;
@@ -30,7 +30,7 @@ const PREVIEW: u32 = 0xd4a24c;
 const PROGRAM: u32 = 0xc4453c;
 const INK: u32 = 0x12141a;
 
-const TRACK: f32 = 160.0;
+const TRACK: f32 = METER_BAR_PX;
 
 /// Alto de los tres faders: dos líneas de 18, tres separaciones de 8, la
 /// pista y el botón de 44. El cache usa este alto fijo: en un acierto GPUI
@@ -63,6 +63,7 @@ struct Vu {
     started: Instant,
     gain: f32,
     ticking: bool,
+    shown: [i32; 2],
 }
 
 pub fn run(window_size: WindowSize, mode: WindowMode) {
@@ -851,9 +852,10 @@ fn mute_button(index: usize, muted: bool, cx: &mut Context<Console>) -> AnyEleme
         .into_any_element()
 }
 
-fn meter(levels: [f32; 2]) -> AnyElement {
-    let bars = levels.into_iter().map(|level| {
-        let color = if level > 0.75 { PROGRAM } else { PREVIEW };
+fn meter(bars_px: [i32; 2]) -> AnyElement {
+    let hot = (TRACK * 0.75).round() as i32;
+    let bars = bars_px.into_iter().map(|height| {
+        let color = if height > hot { PROGRAM } else { PREVIEW };
         div()
             .w(px(12.))
             .h(px(TRACK))
@@ -862,12 +864,7 @@ fn meter(levels: [f32; 2]) -> AnyElement {
             .flex()
             .flex_col()
             .justify_end()
-            .child(
-                div()
-                    .w_full()
-                    .h(px(TRACK * level.clamp(0.0, 1.0)))
-                    .bg(rgb(color)),
-            )
+            .child(div().w_full().h(px(height.max(0) as f32)).bg(rgb(color)))
     });
     div()
         .flex()
@@ -909,6 +906,7 @@ impl Vu {
             started: Instant::now(),
             gain: 0.0,
             ticking: false,
+            shown: [0, 0],
         }
     }
 
@@ -916,10 +914,19 @@ impl Vu {
         let changed = (self.gain - gain).abs() > f32::EPSILON;
         if changed {
             self.gain = gain;
-            cx.notify();
+            self.paint_if_moved(cx);
         }
         if meter_is_live(self.gain) {
             self.ensure_tick(cx);
+        }
+    }
+
+    fn paint_if_moved(&mut self, cx: &mut Context<Self>) {
+        let levels = meter_levels(self.gain, self.started.elapsed());
+        let next = [meter_bar_px(levels[0]), meter_bar_px(levels[1])];
+        if meter_bars_moved(self.shown, next) {
+            self.shown = next;
+            cx.notify();
         }
     }
 
@@ -935,10 +942,9 @@ impl Vu {
                     .update(cx, |vu, cx| {
                         if !meter_is_live(vu.gain) {
                             vu.ticking = false;
-                            return false;
                         }
-                        cx.notify();
-                        true
+                        vu.paint_if_moved(cx);
+                        vu.ticking
                     })
                     .unwrap_or(false);
                 if !keep {
@@ -970,7 +976,7 @@ impl Render for Board {
 
 impl Render for Vu {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        meter(meter_levels(self.gain, self.started.elapsed()))
+        meter(self.shown)
     }
 }
 

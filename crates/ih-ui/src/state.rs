@@ -218,6 +218,21 @@ pub fn meter_is_live(gain: f32) -> bool {
     gain > 0.0
 }
 
+/// Alto de la pista del medidor, en píxeles. El aviso usa este paso.
+pub const METER_BAR_PX: f32 = 160.0;
+
+/// Píxeles de una barra para un nivel de 0 a 1.
+#[must_use]
+pub fn meter_bar_px(level: f32) -> i32 {
+    (METER_BAR_PX * clamp_level(level)).round() as i32
+}
+
+/// Alguna barra se movió al menos un píxel.
+#[must_use]
+pub fn meter_bars_moved(before: [i32; 2], after: [i32; 2]) -> bool {
+    before[0].abs_diff(after[0]) >= 1 || before[1].abs_diff(after[1]) >= 1
+}
+
 /// Dos barras a partir de la ganancia ya promediada.
 #[must_use]
 pub fn meter_levels(gain: f32, now: Duration) -> [f32; 2] {
@@ -548,8 +563,9 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Channel, ConsoleState, FADE_MS, METER_HZ, METER_TICK, Mixer, Monitor, Picture, Slot,
-        drag_follows, format_db, gain_to_db, grab_after, meter_is_live, meter_levels,
+        Channel, ConsoleState, FADE_MS, METER_BAR_PX, METER_HZ, METER_TICK, Mixer, Monitor,
+        Picture, Slot, drag_follows, format_db, gain_to_db, grab_after, meter_bar_px,
+        meter_bars_moved, meter_is_live, meter_levels,
     };
     use crate::mock::{Layout, Show, SlideData, show, slide};
 
@@ -1032,6 +1048,21 @@ mod tests {
         assert!(drag_follows(Some(1), 1, true));
         assert!(!drag_follows(Some(1), 0, true));
         assert!(!drag_follows(None, 0, true));
+    }
+
+    #[test]
+    fn la_barra_avisa_solo_si_se_mueve_un_pixel() {
+        assert_eq!(meter_bar_px(0.0), 0);
+        assert_eq!(meter_bar_px(1.0), 160);
+        assert_eq!(meter_bar_px(0.5), 80);
+        assert_eq!(meter_bar_px(f32::NAN), 0);
+        assert!(!meter_bars_moved([80, 40], [80, 40]));
+        assert!(meter_bars_moved([80, 40], [81, 40]));
+        assert!(meter_bars_moved([80, 40], [80, 39]));
+        let quiet = meter_levels(0.0, Duration::from_millis(0));
+        assert_eq!([meter_bar_px(quiet[0]), meter_bar_px(quiet[1])], [0, 0]);
+        let almost = 80.0 / METER_BAR_PX;
+        assert_eq!(meter_bar_px(almost + 0.001), 80);
     }
 
     #[test]
