@@ -47,16 +47,25 @@ Lo acordado para la Etapa 2 es otro. El rename sube la `version`. El pendiente s
 
 ## M6. Panic del pin de GPUI en el camino de los displays
 
-Sale de la review del PR #9. El Juez lo dejó como condición bloqueante abierta de la Etapa 3. Bloquea el primer PR de la Etapa 3 que abra la ventana de salida. Se destraba con los parches en el fork de GPUI más un test por cada panic.
+Sale de la review del PR #9. El Juez lo dejó como condición bloqueante abierta de la Etapa 3. Bloquea el primer PR de la Etapa 3 que abra la ventana de salida. Se destraba con el crate `gpui` vendorizado y un test por cada panic.
 
-Con la opción A de [UI.md](./UI.md) §8, consola y proyector comparten el hilo de UI. Un panic ahí se lleva los dos. En el pin `69e2130295c2649963eb639fc70b4f2ee8ea1624` estos puntos pasan a `Result` y `log_err` en el fork (o en un `[patch]` con rev fijo). Cada test simula el unplug y verifica que la consola sigue viva:
+Con la opción A de [UI.md](./UI.md) §8, consola y proyector comparten el hilo de UI. Un panic ahí se lleva los dos. En el pin `69e2130295c2649963eb639fc70b4f2ee8ea1624` estos puntos pasan a `Result` y `log_err`. El `[patch."https://github.com/zed-industries/zed"]` apunta por `path` a `third_party/gpui` y está activo. Cada test simula el unplug y verifica que la consola sigue viva.
 
-- `crates/gpui/src/platform/windows/display.rs:67`, `WindowsDisplay::new_with_handle`, `expect` si `GetMonitorInfo` falla. `handle_display_change_msg` la llama (`windows/events.rs:851`). La misma función hace `unwrap` en la línea 73 y otro `expect` en la 75; el fork de esa función los pasa junto con el `expect` de la 67. El test de esta entrada es el de la línea 67.
-- `crates/gpui/src/platform/windows/display.rs:253`, `get_scale_factor_for_monitor`, `assert_eq!(dpi_x, dpi_y)`. Un test.
-- `crates/gpui/src/platform/mac/display.rs:61`, `MacDisplay::all`, `panic!` si `CGGetActiveDisplayList` no devuelve 0. Un test.
-- Los `expect` de `App::displays()`, que entra por `new_with_handle_and_id`: línea 102 y línea 106. Un test por cada `expect`.
+Los números se releyeron en ese rev y coinciden. El parche está en `third_party/gpui` (Apache-2.0, `PATCHES.md`). Las decisiones puras están en `src/platform/display_probe.rs`. `ih-gpui-display` las incluye y `cargo test --workspace` las corre en `ubuntu-latest` y en `windows-latest`.
 
-Ninguno de estos tests se corrió.
+M6 queda cerrado. `ubuntu-latest` y `windows-latest` corren `cargo test --workspace`, que incluye `ih-gpui-display` y el marcador de `ih-ui`. `macos-latest` y el paso `gpui en Windows` corren `cargo check -p ih-ui --locked` con el lock de la raíz (`third_party/gpui/Cargo.lock` no existe) y el mismo marcador. `cargo tree -p ih-ui -i gpui` tiene que mostrar `third_party/gpui`.
+
+- `crates/gpui/src/platform/windows/display.rs:67`, `WindowsDisplay::new_with_handle`, `expect` si `GetMonitorInfo` falla. `handle_display_change_msg` la llama (`windows/events.rs:851`). La misma función hace `unwrap` en la línea 73 y otro `expect` en la 75; el parche los pasa junto con el `expect` de la 67. Test: `new_with_handle_sobrevive_si_get_monitor_info_falla` (el `BOOL` en falso, el índice ausente y el DPI que no llega). El mensaje de la ventana usa `display_change_from_os`: test `handle_display_change_sobrevive_con_monitor_invalido`. En `windows-latest`, `get_monitor_info_con_hmonitor_invalido_no_paniquea` llama a `GetMonitorInfoW` con un `HMONITOR` nulo y mete ese `BOOL` en la misma función. No llama al método `handle_display_change_msg` de GPUI: ese tipo no está en este workspace.
+- `crates/gpui/src/platform/windows/display.rs:253`, `get_scale_factor_for_monitor`, `assert_eq!(dpi_x, dpi_y)`. M31: el factor sale de `dpi_x`, el call site loguea el par y el monitor sigue en la lista. Test: `scale_factor_sobrevive_si_el_dpi_no_es_cuadrado`.
+- `crates/gpui/src/platform/mac/display.rs:61`, `MacDisplay::all`, `panic!` si `CGGetActiveDisplayList` no devuelve 0. Test: `mac_all_sobrevive_si_cg_get_active_display_list_falla`.
+- Los `expect` de `App::displays()`, que entra por `new_with_handle_and_id`: línea 102 y línea 106. Un test por cada `expect`: `displays_sobrevive_si_get_monitor_info_falla` y `displays_sobrevive_si_el_scale_factor_falla`.
+- `windows/window.rs`, `WindowsWindow::new`: `WindowsDisplay::new(display_id).unwrap()` y `primary_monitor().unwrap()` al abrir la ventana. Los dos pasan por `display_for_new_window` y salen con `context("display no disponible")`. Test: `abrir_ventana_sin_monitor_no_paniquea`. En la misma función, `context.inner.take().unwrap()` y `get_module_handle().expect` también pasan a `Err`.
+
+No hay fork. `third_party/gpui` es el crate completo de ese rev, con el `Cargo.toml` normalizado (sin `workspace = true`) y estos parches. Las deps internas de Zed (`collections`, `gpui_macros`, `http_client`, `refineable`, `semantic_version`, `sum_tree`, `util`, `util_macros`, `media`, `reqwest_client`) quedan como git del mismo rev; no se vendorizan. `gpui_macros` y `reqwest_client` dependen de `gpui` solo como dev-dependency, así que `cargo build` no se cicla. El detalle y cómo regenerar el árbol están en `third_party/gpui/PATCHES.md`. `libc = "=0.2.189"` y `mio = "=1.2.4"` no se mueven. En el vendor, `libc` queda en `"0.2"`, el valor de Zed.
+
+`gpui::IH_M6_PATCHED` la exporta solo este vendor. `crates/ih-ui` la lee en `el_binario_usa_el_gpui_vendorizado`. No es `assert!` sobre la constante: clippy `assertions_on_constants` lo niega con `-D warnings`. El test hace `if !gpui::IH_M6_PATCHED { panic!(...) }` y llama a `probe_monitor_info(false)`. Corre en los tres sistemas. `display_probe` está reexportado en la raíz con `#[doc(hidden)]`. El pin no tiene ese módulo: si el `[patch]` se cae, ese test no compila.
+
+`third_party/gpui/tests/ih_m6_patched.rs` usa el mismo `panic!`. No entra en `cargo test --workspace` porque el vendor está en `exclude`.
 
 ## Menores del review de `5ef7341` (`ih-model`)
 
@@ -138,3 +147,35 @@ Lo dejó el Revisor en el OK sobre `2f3d864a` (https://github.com/jhosepqr/Igles
 `METER_HZ` en `crates/ih-ui/src/state.rs` está en 1. Esos 1 Hz son solo el gate de CI: en `windows-latest` WARP rasteriza en CPU, y una ventana vacía a 30 Hz ya costaba 51,6 % de un núcleo.
 
 Antes de cerrar la Etapa 3, el medidor vuelve a por lo menos 15 a 20 Hz (ideal 30) y se valida en la Iris Xe con la misma tabla de (a) a (d). Si ahí también sale caro, se ataca con redibujo parcial o entendiendo el costo por cuadro de GPUI, no bajando la frecuencia.
+
+## M23. Panic sin GPU en `ih-ui`
+
+En `rust/1-ui-layout` (PR #8, `50cb8e6a`), `crates/ih-ui/src/view.rs` hace `expect` si `open_window` falla. Sin GPU el `App` de GPUI no abre la ventana y el hilo paniquea. Los `expect` están en la línea 77 (`WindowMode::Empty`, «abrir la ventana vacía»), la 81 (`Pulse`, «abrir la ventana de pulso») y la 88 (`Console` y `Muted`, «abrir la ventana de la consola»). El encargo los ubicó en 76, 80 y 87: 76 y 80 son el `open_window` de la línea anterior, y 87 cierra el closure de la consola.
+
+El crate está en esta rama. Este rebase no cambia el `expect`. La propuesta sigue siendo que el `Err` de `open_window` se loguee (el aviso de M5, o `log_err`) y el proceso salga con código 1, sin panic. Un test puede pasarle un `Err` ya armado a esa función, sin GPU.
+
+## M30. Panic sin GPU al abrir la ventana de video
+
+En `rust/spike-video-gpui` (PR #10, `56adfc4d`), `crates/ih-video-spike/src/view.rs:194` hace `expect("abrir la ventana de video")` sobre `open_window`. Es el mismo corte que M23, en el spike de video. El crate está en esta rama. Este rebase no cambia el `expect`. La propuesta es la de M23: loguear el error y salir sin panic.
+
+## M31. DPI no cuadrado no saca el monitor de la lista
+
+En el pin, `assert_eq!(dpi_x, dpi_y)` paniqueaba. La primera versión del parche devolvía `Err` y `displays()` se salteaba ese monitor. `MDT_EFFECTIVE_DPI` documenta que los dos valores vienen iguales, así que el caso es teórico. El factor ahora sale de `dpi_x`, `get_scale_factor_for_monitor` y los dos constructores loguean el par, y el monitor queda. El test `scale_factor_sobrevive_si_el_dpi_no_es_cuadrado` afirma escala 1.5 para 144×120.
+
+## M32. `MacDisplay::primary()` con cero pantallas
+
+`objectAtIndex(screens, 0)` sobre un array vacío (Mac dormida, clamshell sin monitor) tira `NSRangeException` y aborta. Es el mismo corte que M6. La devolución tiene que ser `Option`. No entra en este PR: `platform.rs:593` arma `Some(Rc::new(primary()))` y `window.rs:630` hace `unwrap_or_else(MacDisplay::primary)` y después usa `display.bounds()` (línea 657). El job `macos-latest` ahora compila el archivo, pero el cambio de firma toca esos dos callers. Queda abierto.
+
+## M33. `ShowWindow(SW_SHOWNORMAL)` en el unplug
+
+En `windows/events.rs`, al desconectarse una pantalla el pin llama `ShowWindow` con `SW_SHOWNORMAL`. La ventana vuelve a tamaño normal. Una salida a pantalla completa sale de fullscreen en vivo. No es de M6. Para la Etapa 3, la salida tiene que volver a fullscreen en la pantalla que quede. El comentario está al lado de la llamada. No se cambia el comportamiento.
+
+## M34. Leak de `CFUUID` en `MacDisplay::uuid`
+
+`CGDisplayCreateUUIDFromDisplayID` sigue la regla Create y el `uuid()` de `mac/display.rs` no llama a `CFRelease`. Se llama en cada enumeración. Queda abierto. El job `macos-latest` ahora compila el archivo, pero el `CFRelease` pide un cast que no se adivina: no se cambia el leak en este PR.
+
+## M35. En Windows `DisplayId` es el índice de enumeración
+
+`WindowsDisplay::new(display_id)` hace `available_monitors().nth(display_id.0)`. Ese id es el índice de `EnumDisplayMonitors`, no un id estable. Si se desconecta un monitor, los índices se corren y el mismo id apunta a otra pantalla. La salida puede terminar en el monitor del operador sin error. Mac no tiene este corte: `CGDirectDisplayID` es estable.
+
+No se arregla en este PR. En la Etapa 3 hay que guardar el `uuid` del display elegido y resolverlo por uuid al abrir y al reconectar, no por índice. El `unwrap` de cuando el índice ya no existe es otro corte, y ese sí pasa a `Err` en `WindowsWindow::new`.

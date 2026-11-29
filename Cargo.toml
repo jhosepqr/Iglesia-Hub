@@ -4,7 +4,9 @@ members = ["crates/*"]
 # `ih-serde-regression` pide `serde_json/arbitrary_precision`. Si es miembro,
 # Cargo unifica esa feature en `ih-model`. Queda afuera, con su Cargo.lock,
 # y el CI lo testea en un paso aparte.
-exclude = ["crates/ih-serde-regression"]
+# `third_party/gpui` es el vendor de M6 y tiene `[workspace]` propio.
+# No es miembro: el lock que manda es el de esta raíz, vía el `[patch]`.
+exclude = ["crates/ih-serde-regression", "third_party/gpui"]
 
 [workspace.package]
 edition = "2024"
@@ -27,10 +29,17 @@ repository = "https://github.com/jhosepqr/Iglesia-Hub"
 # (`libc.workspace = true`, `mio.workspace = true`) y el workflow lee
 # `Cargo.lock`. Estos dos se mueven juntos con el `rev` de GPUI, que
 # vive en `crates/ih-ui/Cargo.toml` y en `crates/ih-video-spike/Cargo.toml`.
+#
+# Parche M6, activo. Reemplaza el `gpui` de ese rev por `third_party/gpui`.
+# Lo usan `ih-ui` e `ih-video-spike`. No hay fork. Ver
+# `third_party/gpui/PATCHES.md`.
 
 [workspace.dependencies]
 libc = "=0.2.189"
 mio = "=1.2.4"
+
+[patch."https://github.com/zed-industries/zed"]
+gpui = { path = "third_party/gpui" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -47,6 +47,22 @@ pub fn run() {
     }
 }
 
+/// El `[patch]` tiene que ganar. `assert!` sobre la constante lo niega
+/// clippy (`assertions_on_constants`) con `-D warnings`.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "windows",
+    target_os = "macos"
+))]
+#[test]
+fn el_binario_usa_el_gpui_vendorizado() {
+    if !gpui::IH_M6_PATCHED {
+        panic!("ih-ui no está linkeando el gpui vendorizado");
+    }
+    let _ = gpui::display_probe::probe_monitor_info(false);
+}
+
 // BUGS.md M16: pisa el log con `fs::write` y no llama al hook anterior.
 fn remember_panics() {
     let path = std::env::temp_dir().join("ih-ui-panic.log");

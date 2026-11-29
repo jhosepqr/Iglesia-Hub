@@ -65,11 +65,12 @@ highlight = "all"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# GPUI 0.2.2 no está en crates.io. El rev es el del spike
+# GPUI 0.2.2 no está en crates.io. El rev es el de `ih-ui` e `ih-video-spike`
 # (`69e2130295c2649963eb639fc70b4f2ee8ea1624`). Las otras URLs son git
 # transitivos de ese mismo pin (cada una con su rev). No abre otros git.
 # La feature `screen-capture` queda apagada: el git de `scap` no entra
 # en el grafo. Si se prende, hay que sumar su URL con rev.
+# `unused-allowed-source` queda en el default: el workspace usa estos git.
 allow-git = [
     "https://github.com/zed-industries/zed?rev=69e2130295c2649963eb639fc70b4f2ee8ea1624",
     "https://github.com/zed-industries/async-tar?rev=a307f6bf3e4219c3a457bea0cab198b6d7c36e25",

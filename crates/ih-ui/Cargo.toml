@@ -27,5 +27,10 @@ gpui = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c264996
     "windows-manifest",
 ] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", default-features = false, features = [
+    "font-kit",
+] }
+
 [lints]
 workspace = true
