@@ -164,6 +164,64 @@ jobs:
         if: needs.changes.result == 'success' && needs.changes.outputs.rust != 'true'
         run: echo "El diff es solo docs o Markdown. El check queda en success."
 
+  # Barato a propósito: no corre fmt, clippy ni `cargo test --workspace`.
+  # `ih-gpui-display` es puro. El vendor se chequea aparte para que
+  # `mac/display.rs` pase por rustc. Después del rebase sobre el #8,
+  # el paso `gpui en macOS` pasa a ser `cargo check -p ih-ui` más el
+  # test del marcador `el_binario_usa_el_gpui_vendorizado` (llama a
+  # `gpui::display_probe`). Hoy `ih-ui` no está en el grafo.
+  macos:
+    name: macos-latest
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Toolchain
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
+        with:
+          toolchain: "1.100.1"
+
+      - name: El compilador es el de rust-toolchain.toml
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          active=$(rustc --version | awk '{print $2}')
+          if [ "$channel" != "$active" ]; then
+            echo "rust-toolchain.toml pide ${channel} y rustc es ${active}" >&2
+            exit 1
+          fi
+
+      - name: Cache
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            third_party/gpui
+
+      - name: ih-gpui-display
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        run: cargo test -p ih-gpui-display --locked
+
+      - name: gpui en macOS
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo check --manifest-path third_party/gpui/Cargo.toml --locked
+          cargo test --manifest-path third_party/gpui/Cargo.toml --locked --test ih_m6_patched
+
+      - name: Sin cambios de Rust
+        if: needs.changes.result == 'success' && needs.changes.outputs.rust != 'true'
+        run: echo "El diff es solo docs o Markdown. El check queda en success."
+
   cargo-deny:
     name: cargo deny check
     needs: changes

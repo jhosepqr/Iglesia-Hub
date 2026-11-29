@@ -51,7 +51,7 @@ Con la opción A de [UI.md](./UI.md) §8, consola y proyector comparten el hilo 
 
 Los números se releyeron en ese rev y coinciden. El parche está en `third_party/gpui` (Apache-2.0, `PATCHES.md`). Las decisiones puras están en `src/platform/display_probe.rs`. `ih-gpui-display` las incluye y `cargo test --workspace` las corre en `ubuntu-latest` y en `windows-latest`.
 
-M6 queda cerrado para Windows. En esta base el CI no compila el crate: el `[patch]` está sin uso en el grafo. Después del rebase, `windows-latest` lo compila vía `ih-ui`. `mac/display.rs` no lo compila ningún job: no hay `macos-latest`. La función pura de la línea 61 corre en Linux y en Windows, y el archivo en sí no pasó por rustc.
+M6 queda cerrado para Windows y, en el job `macos-latest`, el archivo `mac/display.rs` también pasa por rustc: ese job corre `cargo test -p ih-gpui-display` y `cargo check` más `cargo test --test ih_m6_patched` sobre `third_party/gpui`. No corre la suite del workspace. Después del rebase sobre el #8, ese chequeo del vendor pasa a ser `cargo check -p ih-ui` más el test del marcador. En esta base `ih-ui` no está, y el `[patch]` sigue sin uso en el grafo de `ubuntu-latest` y `windows-latest`.
 
 - `crates/gpui/src/platform/windows/display.rs:67`, `WindowsDisplay::new_with_handle`, `expect` si `GetMonitorInfo` falla. `handle_display_change_msg` la llama (`windows/events.rs:851`). La misma función hace `unwrap` en la línea 73 y otro `expect` en la 75; el parche los pasa junto con el `expect` de la 67. Test: `new_with_handle_sobrevive_si_get_monitor_info_falla` (el `BOOL` en falso, el índice ausente y el DPI que no llega). El mensaje de la ventana usa `display_change_from_os`: test `handle_display_change_sobrevive_con_monitor_invalido`. En `windows-latest`, `get_monitor_info_con_hmonitor_invalido_no_paniquea` llama a `GetMonitorInfoW` con un `HMONITOR` nulo y mete ese `BOOL` en la misma función. No llama al método `handle_display_change_msg` de GPUI: ese tipo no está en este workspace.
 - `crates/gpui/src/platform/windows/display.rs:253`, `get_scale_factor_for_monitor`, `assert_eq!(dpi_x, dpi_y)`. M31: el factor sale de `dpi_x`, el call site loguea el par y el monitor sigue en la lista. Test: `scale_factor_sobrevive_si_el_dpi_no_es_cuadrado`.
@@ -137,7 +137,7 @@ En el pin, `assert_eq!(dpi_x, dpi_y)` paniqueaba. La primera versión del parche
 
 ## M32. `MacDisplay::primary()` con cero pantallas
 
-`objectAtIndex(screens, 0)` sobre un array vacío (Mac dormida, clamshell sin monitor) tira `NSRangeException` y aborta. Es el mismo corte que M6. La devolución tiene que ser `Option`. No entra en este PR: `platform.rs:593` arma `Some(Rc::new(primary()))` y `window.rs:630` hace `unwrap_or_else(MacDisplay::primary)` y después usa `display.bounds()` (línea 657). Sin un job que compile `mac/display.rs`, ese cambio no se puede verificar. Queda abierto.
+`objectAtIndex(screens, 0)` sobre un array vacío (Mac dormida, clamshell sin monitor) tira `NSRangeException` y aborta. Es el mismo corte que M6. La devolución tiene que ser `Option`. No entra en este PR: `platform.rs:593` arma `Some(Rc::new(primary()))` y `window.rs:630` hace `unwrap_or_else(MacDisplay::primary)` y después usa `display.bounds()` (línea 657). El job `macos-latest` ahora compila el archivo, pero el cambio de firma toca esos dos callers. Queda abierto.
 
 ## M33. `ShowWindow(SW_SHOWNORMAL)` en el unplug
 
@@ -145,4 +145,4 @@ En `windows/events.rs`, al desconectarse una pantalla el pin llama `ShowWindow` 
 
 ## M34. Leak de `CFUUID` en `MacDisplay::uuid`
 
-`CGDisplayCreateUUIDFromDisplayID` sigue la regla Create y el `uuid()` de `mac/display.rs` no llama a `CFRelease`. Se llama en cada enumeración. Queda abierto: el archivo no lo compila ningún job, y un `CFRelease` mal tipeado no se ve hasta macOS.
+`CGDisplayCreateUUIDFromDisplayID` sigue la regla Create y el `uuid()` de `mac/display.rs` no llama a `CFRelease`. Se llama en cada enumeración. Queda abierto. El job `macos-latest` ahora compila el archivo, pero el `CFRelease` pide un cast que no se adivina: no se cambia el leak en este PR.

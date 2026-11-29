@@ -4,7 +4,10 @@ members = ["crates/*"]
 # `ih-serde-regression` pide `serde_json/arbitrary_precision`. Si es miembro,
 # Cargo unifica esa feature en `ih-model`. Queda afuera, con su Cargo.lock,
 # y el CI lo testea en un paso aparte.
-exclude = ["crates/ih-serde-regression"]
+# `third_party/gpui` es el vendor de M6, con workspace y lock propios.
+# Si entra al workspace, el test de todos los crates compila GPUI y el
+# lock raíz absorbe los git de Zed.
+exclude = ["crates/ih-serde-regression", "third_party/gpui"]
 
 [workspace.package]
 edition = "2024"

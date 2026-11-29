@@ -20,6 +20,12 @@ readme = "README.md"
 keywords = ["desktop", "gui", "immediate"]
 categories = ["gui"]
 
+# Workspace propio. El de Iglesia Hub lo excluye: si este crate fuera
+# miembro, `cargo test --workspace` compilaría GPUI y el lock raíz
+# absorbería los git de Zed. El job de macOS lo chequea con
+# `--manifest-path`.
+[workspace]
+resolver = "2"
 
 [lints.rust]
 unexpected_cfgs = { level = "allow" }

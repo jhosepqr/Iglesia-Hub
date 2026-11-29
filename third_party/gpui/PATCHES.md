@@ -52,7 +52,7 @@ fn el_binario_usa_el_gpui_vendorizado() {
 
 Si el `[patch]` se cae, ese nombre no existe y el build de `ih-ui` rompe.
 
-En esta base el CI no compila el crate. Después del rebase, `windows-latest` compila `windows/display.rs` y `events.rs` vía `ih-ui`. `mac/display.rs` no lo compila ningún job: no hay `macos-latest`. M6 queda cerrado para Windows. La función pura de la línea 61 corre en Linux y en Windows; el archivo no pasó por rustc.
+`third_party/gpui` es un workspace aparte (el raíz lo excluye) y tiene su `Cargo.lock`. El job `macos-latest` corre `cargo check --locked` y `cargo test --locked --test ih_m6_patched` sobre ese manifest, así `mac/display.rs` pasa por rustc. No corre la suite del workspace. Después del rebase sobre el #8 ese paso pasa a ser `cargo check -p ih-ui` más el test del marcador. Ese lock suelto resolvió `libc` 0.2.191 y `mio` 1.2.5. No es el pin de Iglesia Hub (`=0.2.189` / `=1.2.4`), que vive en el workspace y entra con el #8. Este PR no lo escribe ni lo cambia. El `Cargo.toml` del vendor sigue con `libc = "0.2"`.
 
 ## Cómo regenerar
 
@@ -74,7 +74,7 @@ Los números de línea de M6 son los del pin, antes del parche.
 - `src/platform.rs` declara `pub mod display_probe`. La raíz lo reexporta.
 - `src/platform/windows/display.rs`: `new_with_handle` y `new_with_handle_and_id` devuelven `anyhow::Result`. `GetMonitorInfo` en falso, el índice ausente y el DPI que no llega son `Err`. Si `dpi_x != dpi_y`, el factor sale de `dpi_x` y se loguea el par (M31); el monitor no se saca de la lista. `displays` hace `log_err` y sigue.
 - `src/platform/windows/events.rs`: `handle_move` y `handle_display_change_msg` usan `log_err`. La decisión del mensaje sale de `display_change_from_os`. El `bool` de `is_ok` se copia antes del `match` para que los brazos puedan mover el `Result`. `ShowWindow(SW_SHOWNORMAL)` queda como en el pin (M33).
-- `src/platform/mac/display.rs`: si `CGGetActiveDisplayList` no devuelve 0, `log_err` y la lista queda vacía. `set_len` usa `active_display_len`. `primary()` con cero pantallas queda abierto (M32). `uuid()` no llama a `CFRelease` (M34). Este archivo no lo compila el CI.
+- `src/platform/mac/display.rs`: si `CGGetActiveDisplayList` no devuelve 0, `log_err` y la lista queda vacía. `set_len` usa `active_display_len`. `primary()` con cero pantallas queda abierto (M32). `uuid()` no llama a `CFRelease` (M34). El job `macos-latest` lo compila con `cargo check`.
 - `src/gpui.rs`: la constante `IH_M6_PATCHED` y el reexport de `display_probe`.
 
 Los diffs de abajo son el parche contra el rev. M31 y el reexport están en los archivos; si un hunk de escala todavía muestra solo el `map_err`, el fuente manda: `log_uneven_dpi` y `scale.factor`.
