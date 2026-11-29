@@ -19,10 +19,10 @@ function Note([string]$Message) {
 
 # Add-Type reemplaza las referencias de base. Hay que pasar el runtime, las
 # colecciones y Drawing.Common (en PowerShell 7, Bitmap ya no está en System.Drawing).
+# List<> y el resto del runtime viven en System.Private.CoreLib. Las fachadas
+# (System.Collections, System.Runtime) solo reenvían y el compilador las rechaza.
 $refNames = @(
-    'System.Runtime',
-    'System.Collections',
-    'System.Runtime.InteropServices',
+    'System.Private.CoreLib',
     'System.Drawing.Primitives',
     'System.Drawing.Common'
 )
@@ -33,6 +33,7 @@ $refs = foreach ($name in $refNames) {
     }
     $loaded.Location
 }
+$refs | ForEach-Object { Write-Host "ref $_" }
 Add-Type -ReferencedAssemblies $refs -TypeDefinition @'
 using System;
 using System.Collections.Generic;
