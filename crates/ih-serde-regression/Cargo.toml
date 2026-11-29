@@ -2,16 +2,19 @@
 name = "ih-serde-regression"
 version = "0.1.0"
 description = "Regresión de serde_json/arbitrary_precision. No es un crate de producto."
-edition.workspace = true
-license.workspace = true
+edition = "2024"
+license = "GPL-3.0-only"
 publish = false
-rust-version.workspace = true
-repository.workspace = true
+rust-version = "1.100.1"
+repository = "https://github.com/jhosepqr/Iglesia-Hub"
 
 [dev-dependencies]
 ih-model = { path = "../ih-model" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["arbitrary_precision"] }
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "allow", priority = -1 }

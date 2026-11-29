@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# `ih-serde-regression` pide `serde_json/arbitrary_precision`. Si es miembro,
+# Cargo unifica esa feature en `ih-model`. Queda afuera, con su Cargo.lock,
+# y el CI lo testea en un paso aparte.
+exclude = ["crates/ih-serde-regression"]
 
 [workspace.package]
 edition = "2024"

@@ -225,8 +225,7 @@ fn number_token(token: &str) -> Value {
     serde_json::from_str(token).unwrap_or_else(|error| panic!("{token}: {error}"))
 }
 
-/// `1e309` no entra en `f64`. Sin `arbitrary_precision` el parse de un `Value`
-/// falla. `cargo test --workspace` prende la feature por `ih-serde-regression`.
+/// `1e309` no entra en `f64`. Si parsea, `arbitrary_precision` está prendida.
 fn arbitrary_precision_leaked() -> bool {
     serde_json::from_str::<Value>("1e309").is_ok()
 }
@@ -322,8 +321,7 @@ fn u64_tolerant_keeps_fraction_and_negative() {
         &Value::Number(Number::from(above)),
         &Value::Number(Number::from_f64(above as f64).unwrap())
     ));
-    // `-0` == `0` y `u64::MAX` == el f64 de 2^64 valen en el build de
-    // producto. Con `arbitrary_precision` unificada dejan de cumplirse.
+    // `-0` == `0` y `u64::MAX` == el f64 de 2^64 valen con la feature apagada.
     if !arbitrary_precision_leaked() {
         assert!(semantic_eq(&number_token("-0"), &number_token("0")));
         assert!(
@@ -342,12 +340,10 @@ fn u64_tolerant_keeps_fraction_and_negative() {
     assert!(!semantic_eq(&number_token("1e3"), &number_token("-0")));
 }
 
-/// En `cargo test -p ih-model` la feature no llega. En
-/// `cargo test --workspace` Cargo la unifica desde `ih-serde-regression`:
-/// `1e309` parsea, `-0` deja de ser `semantic_eq` con `0`, y `u64::MAX`
-/// deja de igualar el f64 `18446744073709551616`.
+/// El workspace de producto no unifica `arbitrary_precision`: el crate de
+/// regresión está excluido. `1e309` no parsea, `-0` sigue igual a `0` y
+/// `u64::MAX` iguala el f64 de 2^64.
 #[test]
-#[ignore = "BUG: cargo test --workspace prende serde_json/arbitrary_precision en ih-model vía ih-serde-regression; -0 ya no es semantic_eq con 0 y u64::MAX ya no iguala su f64"]
 fn workspace_build_keeps_arbitrary_precision_off() {
     assert!(
         !arbitrary_precision_leaked(),
@@ -382,8 +378,7 @@ fn raw_exponent_past_f64_roundtrips_bytes_but_not_value() {
     assert!(has_field_token(&text, "created", "34000e0040000"), "{text}");
     let again = show_of(&written);
     assert_eq!(timestamps_created(&again).raw_json(), Some("34000e0040000"));
-    // Sin `arbitrary_precision` el número no entra en `Value`. Con la
-    // feature unificada por el workspace, sí entra y `semantic_eq` corre.
+    // Sin `arbitrary_precision` el número no entra en `Value`.
     match serde_json::to_value(&file) {
         Err(error) => {
             assert!(
@@ -400,11 +395,11 @@ fn raw_exponent_past_f64_roundtrips_bytes_but_not_value() {
     }
 }
 
-/// El mismo token tendría que poder compararse. Hoy `to_value` falla y
-/// `semantic_eq` no corre. FreeShow no lo escribe: en JS es Infinity y
-/// `JSON.stringify` lo vuelve `null`.
+/// El arnés `to_value` no arma este token (`number out of range`) y
+/// `semantic_eq` no corre. `parse_show` + `write_show` no cambian los bytes
+/// del campo tipado, y en `extra` el archivo se rechaza. Ver BUGS.md M10.
 #[test]
-#[ignore = "BUG: un número que parse_show acepta como Raw (34000e0040000) hace fallar serde_json::to_value con number out of range, y semantic_eq no se puede calcular"]
+#[ignore = "BUG M10: to_value del arnés no arma 34000e0040000 (number out of range) y semantic_eq no corre. write_show deja el campo tipado igual; en extra parse_show rechaza el archivo y no reescribe bytes"]
 fn raw_exponent_past_f64_can_be_compared() {
     let bytes = br#"["id",{"timestamps":{"created":34000e0040000}}]"#;
     let file = show_of(bytes);
