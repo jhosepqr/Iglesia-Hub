@@ -1,0 +1,168 @@
+name: Rust
+
+on:
+  push:
+    branches:
+      - rust-migration
+      - "rust/**"
+  pull_request:
+    branches:
+      - rust-migration
+      - "rust/**"
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: cambios
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.detect.outputs.rust }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Detectar cambios Rust
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            files=$(git diff --name-only --no-renames "origin/${{ github.base_ref }}...HEAD")
+          else
+            before="${{ github.event.before }}"
+            if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ]; then
+              echo "rust=true" >> "$GITHUB_OUTPUT"
+              echo "Push sin commit anterior; se corre el CI completo."
+              exit 0
+            fi
+            if ! git cat-file -e "${before}^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin "$before" || {
+                echo "rust=true" >> "$GITHUB_OUTPUT"
+                echo "No se pudo leer ${before}; se corre el CI completo."
+                exit 0
+              }
+            fi
+            files=$(git diff --name-only --no-renames "$before" "${{ github.sha }}")
+          fi
+          # rust=false solo si cada path es docs/* o *.md. En case, `*`
+          # matchea `/`, así que docs/* cubre subcarpetas. crates/* corre
+          # el CI completo aunque el archivo sea .md. --no-renames lista el
+          # path viejo y el nuevo. Cualquier otro archivo corre el CI
+          # completo. Un diff vacío también: lado seguro.
+          rust=true
+          docs_only=true
+          saw=false
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            saw=true
+            case "$f" in
+              crates|crates/*)
+                docs_only=false
+                break
+                ;;
+              docs/*|*.md) ;;
+              *)
+                docs_only=false
+                break
+                ;;
+            esac
+          done <<< "$files"
+          if [ "$saw" = true ] && [ "$docs_only" = true ]; then
+            rust=false
+          fi
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          echo "rust=$rust"
+          printf '%s\n' "$files"
+
+  rust:
+    name: ${{ matrix.os }}
+    needs: changes
+    # Si `cambios` falla o se salta, result != success: el job igual corre
+    # (no está cancelado) y los pasos de toolchain, fmt, clippy y test
+    # entran. El eco de "sin cambios" solo corre con result == success.
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - name: Checkout
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Toolchain
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        # Pineada por SHA, esta action no lee rust-toolchain.toml: el canal
+        # entra por input y el paso siguiente comprueba que coincida.
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+
+      - name: El compilador es el de rust-toolchain.toml
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          active=$(rustc --version | awk '{print $2}')
+          if [ "$channel" != "$active" ]; then
+            echo "rust-toolchain.toml pide ${channel} y rustc es ${active}" >&2
+            exit 1
+          fi
+
+      - name: Cache
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: fmt
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        run: cargo fmt --all -- --check
+
+      - name: clippy
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: test
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        run: cargo test --workspace --locked
+
+      - name: Sin cambios de Rust
+        if: needs.changes.result == 'success' && needs.changes.outputs.rust != 'true'
+        run: echo "El diff es solo docs o Markdown. El check queda en success."
+
+  cargo-deny:
+    name: cargo deny check
+    needs: changes
+    # Misma regla que el job de fmt/clippy/test: un `cambios` fallido
+    # corre `cargo deny check`, no un success con el paso pesado salteado.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: cargo deny check
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          # `--locked` es flag global de cargo-deny 0.22: va antes de `check`.
+          # Esta action pone `arguments` delante de `command`, y el entrypoint
+          # parte el string, así que corre `cargo-deny --locked check`.
+          # En command-arguments quedaría después de `check` y 0.22 lo rechaza.
+          arguments: --locked
+          # El manifest pide rustc 1.100.1. La imagen de la action trae uno
+          # anterior; sin esto `cargo metadata` no arranca.
+          rust-version: "1.100.1"
+
+      - name: Sin cambios de Rust
+        if: needs.changes.result == 'success' && needs.changes.outputs.rust != 'true'
+        run: echo "El diff es solo docs o Markdown. El check queda en success."

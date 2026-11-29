@@ -1,2 +1,9 @@
 # Collapse the generated lockfile in diffs.
 package-lock.json linguist-generated=true
+
+# rustfmt checks LF. On windows-latest, autocrlf rewrites these files and fmt --check fails.
+*.rs text eol=lf
+Cargo.toml text eol=lf
+Cargo.lock text eol=lf linguist-generated=true
+deny.toml text eol=lf
+rust-toolchain.toml text eol=lf

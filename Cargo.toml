@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+rust-version = "1.100.1"
+repository = "https://github.com/jhosepqr/Iglesia-Hub"
+
+# Pins.
+#
+# Subir rustc es un PR propio. En ese PR se mueven juntos el `channel` de
+# `rust-toolchain.toml`, este `rust-version`, el input `toolchain` del job
+# de fmt/clippy/test y el `rust-version` del job cargo-deny. Clippy tiene
+# que quedar verde con `-D warnings`.
+#
+# libc y mio todavía no están en el grafo, así que acá no hay un pin.
+# Cuando GPUI entre, el mismo PR fija su `rev` de git y esas dos versiones.
+# El pin `=` de este archivo no basta solo: el crate de UI tiene que
+# declararlas como dependencia directa (`libc.workspace = true`,
+# `mio.workspace = true`) o el CI tiene que leer `Cargo.lock` y fallar
+# si no son exactamente esas versiones. Si no, `cargo update` mueve el
+# lock. Esos pins se mueven juntos con el rev de GPUI.
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Opcional: allow, no warn. CI pasa `-D warnings` y eso niega los warnings
+# por defecto; un lint de pedantic no debe tumbar el build. Prioridad
+# negativa para que un crate pueda subir un lint del grupo si lo quiere.
+# En local: cargo clippy --workspace --all-targets --locked -- -W clippy::pedantic
+pedantic = { level = "allow", priority = -1 }

@@ -23,3 +23,6 @@ test-results/
 *.ipr
 *.iws
 .serena
+
+# Rust workspace at the repo root. Not part of the Electron build.
+/target/
