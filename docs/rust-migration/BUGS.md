@@ -42,3 +42,14 @@ En el commit `392ce7fe`, QA abrió `ih-app` en esta VM sin un ICD de Vulkan usab
 Lo acordado para la Etapa 2 es otro. El rename sube la `version`. El pendiente sale `Superseded` sin reencaminar. El corte de versión va por `ShowId`, no por ruta. Si el corte queda por ruta, después del rename la ruta nueva arranca sin historial y un save viejo reintentado entra.
 
 `rust/2-core-shows` no implementa el reencaminado al pie de la letra. Cuando se corrija ARCHITECTURE, las frases de `UI.md` cambian en el mismo PR. Hasta entonces el texto de `UI.md` sigue a `11727d3` y esta nota es la que manda para la Etapa 2.
+
+## M6. Panic del pin de GPUI en el camino de los displays
+
+Sale de la review del PR #9. Con la opción A de [UI.md](./UI.md) §8, consola y proyector comparten el hilo de UI. Un panic ahí se lleva los dos. En el pin `69e2130295c2649963eb639fc70b4f2ee8ea1624` el camino de unplug y de `App::displays()` tiene panic:
+
+- `crates/gpui/src/platform/windows/display.rs:67`, `WindowsDisplay::new_with_handle`, `expect` si `GetMonitorInfo` falla. La misma función hace `unwrap` en la línea 73 y otro `expect` en la 75. `handle_display_change_msg` la llama (`windows/events.rs:851`).
+- `new_with_handle_and_id` repite el `expect` en las líneas 102 y 106. `WindowsDisplay::displays` entra por ahí, y es la lista que recorre la consola.
+- `get_scale_factor_for_monitor`, línea 253, `assert_eq!(dpi_x, dpi_y)`.
+- `crates/gpui/src/platform/mac/display.rs:61`, `MacDisplay::all`, `panic!` si `CGGetActiveDisplayList` no devuelve 0.
+
+El camino preferido, antes de la Etapa 3, es un fork de ese pin (o un `[patch]` con rev fijo) que los pase a `Result` y `log_err`. Hasta que el fork exista, este ítem es el riesgo aceptado: un proyector desenchufado, o un monitor que reporte dos DPI distintos, puede tumbar la consola. La checklist de Windows tiene que desenchufar la salida en vivo y ver que el proceso sigue. No se corrió.
