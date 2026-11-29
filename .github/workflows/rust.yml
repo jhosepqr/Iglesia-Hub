@@ -121,6 +121,37 @@ jobs:
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      # Un solo paso. Después del rebase sobre el #8 se fusiona con el de
+      # ese PR, que además lee el Cargo.lock del workspace
+      # (`check Cargo.lock libc 0.2.189` y `check Cargo.lock mio 1.2.4`).
+      # Cuando el job macOS pase a `cargo check -p ih-ui`, se borra
+      # `third_party/gpui/Cargo.lock` y este paso deja de leerlo.
+      - name: Pins de libc y mio
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          check() {
+            file="$1"
+            name="$2"
+            want="$3"
+            found=$(awk -v pkg="$name" '
+              $0 == "[[package]]" { inpkg = 1; pname = ""; ver = ""; next }
+              inpkg && $1 == "name" { gsub(/"/, "", $3); pname = $3 }
+              inpkg && $1 == "version" && pname == pkg && ver == "" {
+                gsub(/"/, "", $3); ver = $3; print ver; inpkg = 0
+              }
+            ' "$file" | sort -u)
+            if [ "$found" != "$want" ]; then
+              echo "${file} tiene que traer ${name} ${want}." >&2
+              echo "Encontrado:" >&2
+              printf '%s\n' "$found" >&2
+              exit 1
+            fi
+          }
+          check third_party/gpui/Cargo.lock libc 0.2.189
+          check third_party/gpui/Cargo.lock mio 1.2.4
+
       - name: fmt
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
         run: cargo fmt --all -- --check
@@ -167,9 +198,11 @@ jobs:
   # Barato a propósito: no corre fmt, clippy ni `cargo test --workspace`.
   # `ih-gpui-display` es puro. El vendor se chequea aparte para que
   # `mac/display.rs` pase por rustc. Después del rebase sobre el #8,
-  # el paso `gpui en macOS` pasa a ser `cargo check -p ih-ui` más el
-  # test del marcador `el_binario_usa_el_gpui_vendorizado` (llama a
-  # `gpui::display_probe`). Hoy `ih-ui` no está en el grafo.
+  # el paso `gpui en macOS` pasa a ser `cargo check -p ih-ui` con el
+  # lock del workspace, más el test del marcador
+  # `el_binario_usa_el_gpui_vendorizado` (llama a `gpui::display_probe`).
+  # En ese rebase se borra `third_party/gpui/Cargo.lock`. Hoy `ih-ui`
+  # no está en el grafo.
   macos:
     name: macos-latest
     needs: changes
@@ -217,6 +250,21 @@ jobs:
           set -euo pipefail
           cargo check --manifest-path third_party/gpui/Cargo.toml --locked
           cargo test --manifest-path third_party/gpui/Cargo.toml --locked --test ih_m6_patched
+          # `mod mac` está detrás de target_os = macos y `mod display` no
+          # tiene otra feature. El .d de rustc lista el archivo si entró
+          # en la unidad de compilación.
+          found=""
+          while IFS= read -r dep; do
+            if grep -q 'platform/mac/display.rs' "$dep"; then
+              found=$dep
+              break
+            fi
+          done < <(find third_party/gpui/target -name '*.d' -print)
+          if [ -z "$found" ]; then
+            echo "mac/display.rs no entró en la unidad de compilación de gpui" >&2
+            exit 1
+          fi
+          echo "mac/display.rs compilado en ${found}"
 
       - name: Sin cambios de Rust
         if: needs.changes.result == 'success' && needs.changes.outputs.rust != 'true'
@@ -246,6 +294,20 @@ jobs:
           arguments: --locked
           # El manifest pide rustc 1.100.1. La imagen de la action trae uno
           # anterior; sin esto `cargo metadata` no arranca.
+          rust-version: "1.100.1"
+
+      # El workspace excluye `third_party/gpui`, así que el check de arriba
+      # no ve su lock. Mientras ese lock exista, se escanea con la misma
+      # política. Después del rebase sobre el #8 el lock se borra, el job
+      # macOS pasa a `cargo check -p ih-ui` y este paso se va: el grafo
+      # queda en el deny del workspace.
+      - name: cargo deny check gpui
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          arguments: --locked
+          manifest-path: third_party/gpui/Cargo.toml
           rust-version: "1.100.1"
 
       - name: Sin cambios de Rust

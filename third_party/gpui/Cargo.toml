@@ -123,8 +123,8 @@ ctor = "0.4.0"
 derive_more = "0.99.17"
 etagere = "0.2"
 futures = "0.3"
-gpui_macros = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
-http_client = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
+gpui_macros = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", version = "0.1.0" }
+http_client = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", version = "0.1.0" }
 image = "0.25.1"
 inventory = "0.3.19"
 itertools = "0.14.0"
@@ -136,17 +136,17 @@ postage = { version = "0.5", features = ["futures-traits"] }
 profiling = "1"
 rand = { version = "0.9", optional = true }
 raw-window-handle = "0.6"
-refineable = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
+refineable = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", version = "0.1.0" }
 resvg = { version = "0.45.0", default-features = false, features = [
     "text",
     "system-fonts",
     "memmap-fonts",
 ] }
 usvg = { version = "0.45.0", default-features = false }
-util_macros = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
+util_macros = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", version = "0.1.0" }
 schemars = { version = "1.0", features = ["indexmap2"] }
 seahash = "4.1"
-semantic_version = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
+semantic_version = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", version = "0.1.0" }
 serde = { version = "1.0.221", features = ["derive", "rc"] }
 serde_json = { version = "1.0.144", features = ["preserve_order", "raw_value"] }
 slotmap = "1.0.6"
@@ -154,10 +154,10 @@ smallvec = { version = "1.6", features = ["union"] }
 smol = "2.0"
 stacksafe = "0.1"
 strum = { version = "0.27.2", features = ["derive"] }
-sum_tree = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
+sum_tree = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", version = "0.1.0" }
 taffy = "=0.9.0"
 thiserror = "2.0.12"
-util = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
+util = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", version = "0.1.0" }
 uuid = { version = "1.1.2", features = ["v4", "v5", "v7", "serde"] }
 waker-fn = "1.2.0"
 lyon = "1.0"
@@ -177,7 +177,7 @@ core-text = "21"
 font-kit = { git = "https://github.com/zed-industries/font-kit", rev = "110523127440aefb11ce0cf280ae7c5071337ec5", package = "zed-font-kit", version = "0.14.1-zed", optional = true }
 foreign-types = "0.5"
 log = { version = "0.4.16", features = ["kv_unstable_serde", "serde"] }
-media = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
+media = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", version = "0.1.0" }
 objc = "0.2"
 objc2 = { version = "0.6", optional = true }
 objc2-metal = { version = "0.3", optional = true }

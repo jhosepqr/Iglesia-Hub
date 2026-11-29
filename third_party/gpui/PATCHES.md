@@ -10,7 +10,7 @@ Apache-2.0. En el pin, `crates/gpui/LICENSE-APACHE` es un symlink a `../../LICEN
 
 Cada archivo de este árbol que cambia código de Zed lleva en la cabecera la fecha 2026-11-29 y esta referencia (Apache-2.0 §4(b)). El resto del árbol es el rev, sin tocar.
 
-`libc` en el `Cargo.toml` de este crate queda `"0.2"`, el valor del workspace de Zed en ese rev. No es `=0.2.189`. Ese pin, y `mio = "=1.2.4"`, viven en el workspace de Iglesia Hub cuando entra el #8. Este PR no los declara ni los mueve.
+`libc` en el `Cargo.toml` de este crate queda `"0.2"`, el valor del workspace de Zed en ese rev. No es `=0.2.189`. Ese pin, y `mio = "=1.2.4"`, viven en el workspace de Iglesia Hub cuando entra el #8. Este PR no los declara en el `Cargo.toml` raíz. El `Cargo.lock` de este directorio sí queda en `libc` 0.2.189 y `mio` 1.2.4, con `cargo update -p libc --precise 0.2.189` y `cargo update -p mio --precise 1.2.4`. `mio` 1.2.5 pedía `libc ^0.2.190`, así que primero baja `mio`.
 
 ## `Cargo.toml`
 
@@ -52,7 +52,11 @@ fn el_binario_usa_el_gpui_vendorizado() {
 
 Si el `[patch]` se cae, ese nombre no existe y el build de `ih-ui` rompe.
 
-`third_party/gpui` es un workspace aparte (el raíz lo excluye) y tiene su `Cargo.lock`. El job `macos-latest` corre `cargo check --locked` y `cargo test --locked --test ih_m6_patched` sobre ese manifest, así `mac/display.rs` pasa por rustc. No corre la suite del workspace. Después del rebase sobre el #8 ese paso pasa a ser `cargo check -p ih-ui` más el test del marcador. Ese lock suelto resolvió `libc` 0.2.191 y `mio` 1.2.5. No es el pin de Iglesia Hub (`=0.2.189` / `=1.2.4`), que vive en el workspace y entra con el #8. Este PR no lo escribe ni lo cambia. El `Cargo.toml` del vendor sigue con `libc = "0.2"`.
+`third_party/gpui` es un workspace aparte (el raíz lo excluye) y tiene su `Cargo.lock`. El job `macos-latest` corre `cargo check --locked` y `cargo test --locked --test ih_m6_patched` sobre ese manifest, así `mac/display.rs` pasa por rustc (`mod mac` solo en macOS, `mod display` sin otra feature). No corre la suite del workspace. Después del rebase sobre el #8 ese paso pasa a ser `cargo check -p ih-ui` con el lock del workspace, más el test del marcador, y `third_party/gpui/Cargo.lock` se borra.
+
+Ese lock está en `libc` 0.2.189 y `mio` 1.2.4. El `cargo update` también retipó el `windows-sys` que listan `errno`, `quinn-udp`, `rustix`, `tempfile`, `winapi-util` y `winreg`: es lo que arrastró el resolve, no un bump aparte. El `Cargo.toml` del vendor sigue con `libc = "0.2"`. El paso `Pins de libc y mio` lee este lock y falla si no son exactamente esas dos versiones. En el rebase se fusiona con el mismo paso del #8, que lee el `Cargo.lock` del workspace.
+
+`cargo deny check` del workspace no ve este árbol porque está en `exclude`. Mientras el lock exista, el job corre un segundo `cargo deny check` con `--manifest-path third_party/gpui/Cargo.toml` y el `deny.toml` de la raíz. `allow-git` son los cinco rev del #8 (sin `scap`: la feature sigue apagada). `libfuzzer-sys` trae NCSA por `image` y queda como exception, igual que en el #8. Los git internos llevan `version = "0.1.0"` para que el lint `wildcard` no los tome por `*` (el crate es `publish = true`). En el rebase ese segundo deny se va: el grafo pasa al check del workspace.
 
 ## Cómo regenerar
 
@@ -74,7 +78,7 @@ Los números de línea de M6 son los del pin, antes del parche.
 - `src/platform.rs` declara `pub mod display_probe`. La raíz lo reexporta.
 - `src/platform/windows/display.rs`: `new_with_handle` y `new_with_handle_and_id` devuelven `anyhow::Result`. `GetMonitorInfo` en falso, el índice ausente y el DPI que no llega son `Err`. Si `dpi_x != dpi_y`, el factor sale de `dpi_x` y se loguea el par (M31); el monitor no se saca de la lista. `displays` hace `log_err` y sigue.
 - `src/platform/windows/events.rs`: `handle_move` y `handle_display_change_msg` usan `log_err`. La decisión del mensaje sale de `display_change_from_os`. El `bool` de `is_ok` se copia antes del `match` para que los brazos puedan mover el `Result`. `ShowWindow(SW_SHOWNORMAL)` queda como en el pin (M33).
-- `src/platform/windows/window.rs`: `WindowsWindow::new` ya devolvía `Result`. `WindowsDisplay::new(display_id).unwrap()` y `primary_monitor().unwrap()` pasan por `display_for_new_window` y `.context("display no disponible")?`. En la misma función, `context.inner.take().unwrap()` y `get_module_handle().expect` también devuelven `Err`. M35 (el índice que sigue existiendo y nombra otra pantalla) no se cambia: el comentario está en `WindowsDisplay::new`.
+- `src/platform/windows/window.rs`: `WindowsWindow::new` ya devolvía `Result`. `WindowsDisplay::new(display_id).unwrap()` y `primary_monitor().unwrap()` pasan por `display_for_new_window` y `.context("display no disponible")?`. En la misma función, `context.inner.take().unwrap()` y `get_module_handle().expect` también devuelven `Err`. Ese `Err` sale de `WindowsWindow::new` con `?`, `WindowsPlatform::open_window` lo propaga con `?`, y `Window::new` también. `App::open_window` lo devuelve en el `Err` del `match`. En ese camino no hay otro `unwrap`. Si el índice ya no está, `nth` da `None` y es el mismo `Err`. Si el índice sigue y nombra otra pantalla, no hay `Err`: es M35, anotado, sin arreglo. El comentario está en `WindowsDisplay::new`.
 - `src/platform/windows/display.rs`: el comentario de M35 junto a `nth(display_id)`.
 - `src/platform/mac/display.rs`: si `CGGetActiveDisplayList` no devuelve 0, `log_err` y la lista queda vacía. `set_len` usa `active_display_len`. `primary()` con cero pantallas queda abierto (M32). `uuid()` no llama a `CFRelease` (M34). El job `macos-latest` lo compila con `cargo check`.
 - `src/gpui.rs`: la constante `IH_M6_PATCHED` y el reexport de `display_probe`.
