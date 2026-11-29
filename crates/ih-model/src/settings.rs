@@ -6,12 +6,12 @@
 //! en el archivo siguen estando.
 //!
 //! `outputs` es el dato de la salida ([`crate::Output`]), no la ventana.
-//! TODO(rust/1-model-show): los escalares [`crate::Open`] pasan al
-//! `Lenient<T>` de #6 al rebasear.
+//! TODO(rust/1-model-show): los escalares [`crate::Open`] usan el `Lenient`
+//! único de #6. La ruta de structs de `field.rs` se suma ahí, no se tira.
 
 use crate::field::{Lenient, Open, OpenAny, OpenMap, Presence};
 use crate::output::Output;
-use crate::read::{ParseError, read_json, write_json};
+use crate::read::{ParseError, Parsed, read_json, write_json};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -451,7 +451,7 @@ pub struct ThemeFont {
 }
 
 /// Lee `settings.json`.
-pub fn parse_settings(bytes: &[u8]) -> Result<Settings, ParseError> {
+pub fn parse_settings(bytes: &[u8]) -> Result<Parsed<Settings>, ParseError> {
     read_json(bytes)
 }
 
@@ -461,7 +461,7 @@ pub fn write_settings(settings: &Settings) -> Result<Vec<u8>, ParseError> {
 }
 
 /// Lee `settings_synced.json`.
-pub fn parse_synced_settings(bytes: &[u8]) -> Result<SyncedSettings, ParseError> {
+pub fn parse_synced_settings(bytes: &[u8]) -> Result<Parsed<SyncedSettings>, ParseError> {
     read_json(bytes)
 }
 
@@ -471,7 +471,7 @@ pub fn write_synced_settings(settings: &SyncedSettings) -> Result<Vec<u8>, Parse
 }
 
 /// Lee `themes.json`.
-pub fn parse_themes(bytes: &[u8]) -> Result<ThemeFile, ParseError> {
+pub fn parse_themes(bytes: &[u8]) -> Result<Parsed<ThemeFile>, ParseError> {
     read_json(bytes)
 }
 

@@ -3,7 +3,7 @@
 //! Texto inventado para el test. Sin letras publicadas ni biblias con copyright.
 
 use ih_model::{
-    BibleFile, Lenient, ParseError, Presence, parse_bible, parse_events, parse_overlays,
+    BibleFile, Lenient, ParseError, Parsed, Presence, parse_bible, parse_events, parse_overlays,
     parse_projects, parse_settings, parse_stage, parse_synced_settings, parse_templates,
     parse_themes, semantic_eq, write_bible, write_events, write_overlays, write_projects,
     write_settings, write_stage, write_synced_settings, write_templates, write_themes,
@@ -25,11 +25,16 @@ fn json_of(bytes: &[u8]) -> Value {
 
 fn round_trip<T, P, W>(bytes: &[u8], parse: P, write: W) -> (T, String)
 where
-    P: Fn(&[u8]) -> Result<T, ParseError>,
+    P: Fn(&[u8]) -> Result<Parsed<T>, ParseError>,
     W: Fn(&T) -> Result<Vec<u8>, ParseError>,
 {
     let parsed = parse(bytes).unwrap_or_else(|error| panic!("parse: {error}"));
-    let written = write(&parsed).unwrap_or_else(|error| panic!("write: {error}"));
+    assert!(
+        parsed.degraded.is_empty(),
+        "el golden no degrada: {:?}",
+        parsed.degraded
+    );
+    let written = write(&parsed.value).unwrap_or_else(|error| panic!("write: {error}"));
     assert!(
         !written.starts_with(&[0xEF, 0xBB, 0xBF]),
         "el writer no tiene que emitir BOM"
@@ -40,13 +45,21 @@ where
         "original vs escrito\n{text}"
     );
     let again = parse(&written).unwrap_or_else(|error| panic!("reparse: {error}"));
-    let again_written = write(&again).unwrap();
+    assert!(
+        again.degraded.is_empty(),
+        "reparse degrada: {:?}",
+        again.degraded
+    );
+    let again_written = write(&again.value).unwrap();
     assert!(
         semantic_eq(&json_of(&written), &json_of(&again_written)),
         "parse(serialize(parse)) no cierra"
     );
-    let _ = &again;
-    (parsed, text)
+    (parsed.value, text)
+}
+
+fn valor<T>(result: Result<Parsed<T>, ParseError>) -> T {
+    result.unwrap_or_else(|error| panic!("{error}")).value
 }
 
 fn assert_exact(text: &str, fragment: &str) {
@@ -175,9 +188,18 @@ fn biblia_clave_ausente_no_se_inventa() {
 
 #[test]
 fn biblia_numero_fraccionario_no_tira_el_archivo() {
-    let file =
+    let parsed =
         parse_bible(br#"{"name":"Prueba","books":[{"number":1.5,"name":"Uno","chapters":[]}]}"#)
             .unwrap_or_else(|error| panic!("{error}"));
+    assert!(
+        parsed
+            .degraded
+            .iter()
+            .any(|note| note.reason.contains("quedó en Raw")),
+        "{:?}",
+        parsed.degraded
+    );
+    let file = parsed.value;
     let bible = file.bible().as_typed().unwrap();
     assert_eq!(bible.name.typed().map(String::as_str), Some("Prueba"));
     let book = bible.books.typed().unwrap()[0].as_typed().unwrap();
@@ -188,7 +210,9 @@ fn biblia_numero_fraccionario_no_tira_el_archivo() {
     assert!(!text.contains("\"number\":1,"), "{text}");
     assert!(!text.contains("\"number\":1}"), "{text}");
 
-    let odd = parse_bible(br#"{"name":"Prueba","books":[{"number":1.50}]}"#).unwrap();
+    let odd = valor(parse_bible(
+        br#"{"name":"Prueba","books":[{"number":1.50}]}"#,
+    ));
     let number = odd.bible().as_typed().unwrap().books.typed().unwrap()[0]
         .as_typed()
         .unwrap()
@@ -201,7 +225,7 @@ fn biblia_numero_fraccionario_no_tira_el_archivo() {
 
 #[test]
 fn biblia_numero_negativo_no_tira_el_archivo() {
-    let file = parse_bible(br#"{"books":[{"number":-1,"name":"Uno"}]}"#).unwrap();
+    let file = valor(parse_bible(br#"{"books":[{"number":-1,"name":"Uno"}]}"#));
     let book = file.bible().as_typed().unwrap().books.typed().unwrap()[0]
         .as_typed()
         .unwrap();
@@ -213,7 +237,16 @@ fn biblia_numero_negativo_no_tira_el_archivo() {
 
 #[test]
 fn biblia_nombre_numerico_no_tira_el_archivo() {
-    let file = parse_bible(br#"{"name":1,"books":[]}"#).unwrap();
+    let parsed = parse_bible(br#"{"name":1,"books":[]}"#).unwrap();
+    assert!(
+        parsed
+            .degraded
+            .iter()
+            .any(|note| note.reason.contains("quedó en Raw")),
+        "{:?}",
+        parsed.degraded
+    );
+    let file = parsed.value;
     let bible = file.bible().as_typed().unwrap();
     assert_eq!(bible.name.raw_json(), Some("1"));
     assert_eq!(bible.books.typed().map(Vec::len), Some(0));
@@ -223,10 +256,19 @@ fn biblia_nombre_numerico_no_tira_el_archivo() {
 
 #[test]
 fn biblia_libro_suelto_no_tira_el_resto() {
-    let file = parse_bible(
+    let parsed = parse_bible(
         br#"{"name":"Prueba","books":[{"number":1,"name":"Uno","chapters":[]},"no-es-libro"]}"#,
     )
     .unwrap();
+    assert!(
+        parsed
+            .degraded
+            .iter()
+            .any(|note| note.reason.contains("quedó en Raw")),
+        "{:?}",
+        parsed.degraded
+    );
+    let file = parsed.value;
     let books = file.bible().as_typed().unwrap().books.typed().unwrap();
     assert_eq!(
         books[0]
@@ -297,10 +339,9 @@ fn golden_proyectos() {
 
 #[test]
 fn proyecto_created_fraccionario_no_tira_el_archivo() {
-    let file = parse_projects(
+    let file = valor(parse_projects(
         br#"{"projects":{"p":{"name":"Domingo","created":1.5,"parent":"","shows":[]}}}"#,
-    )
-    .unwrap();
+    ));
     let project = file.projects.typed().unwrap()["p"].as_typed().unwrap();
     assert_eq!(project.created.raw_json(), Some("1.5"));
     assert_eq!(project.name.typed().map(String::as_str), Some("Domingo"));
@@ -310,8 +351,9 @@ fn proyecto_created_fraccionario_no_tira_el_archivo() {
 
 #[test]
 fn proyecto_created_string_no_tira_el_archivo() {
-    let file =
-        parse_projects(br#"{"projects":{"p":{"created":"ayer","shows":[{"id":1}]}}}"#).unwrap();
+    let file = valor(parse_projects(
+        br#"{"projects":{"p":{"created":"ayer","shows":[{"id":1}]}}}"#,
+    ));
     let project = file.projects.typed().unwrap()["p"].as_typed().unwrap();
     assert_eq!(project.created.raw_json(), Some("\"ayer\""));
     let item = &project.shows.typed().unwrap()[0];
@@ -387,10 +429,9 @@ fn golden_settings_y_salidas() {
 
 #[test]
 fn salida_bounds_string_no_tira_el_archivo() {
-    let settings = parse_settings(
+    let settings = valor(parse_settings(
         br#"{"outputs":{"p":{"name":"Principal","enabled":true,"bounds":{"x":"-1920","y":0,"width":1920,"height":1080}}}}"#,
-    )
-    .unwrap();
+    ));
     let bounds = settings.outputs.typed().unwrap()["p"]
         .as_typed()
         .unwrap()
@@ -412,8 +453,9 @@ fn salida_bounds_string_no_tira_el_archivo() {
 
 #[test]
 fn salida_enabled_string_no_tira_el_archivo() {
-    let settings =
-        parse_settings(br#"{"outputs":{"p":{"enabled":"si","name":"Principal"}}}"#).unwrap();
+    let settings = valor(parse_settings(
+        br#"{"outputs":{"p":{"enabled":"si","name":"Principal"}}}"#,
+    ));
     let output = settings.outputs.typed().unwrap()["p"].as_typed().unwrap();
     assert_eq!(output.enabled.raw_json(), Some("\"si\""));
     assert_eq!(output.name.typed().map(String::as_str), Some("Principal"));
@@ -423,7 +465,9 @@ fn salida_enabled_string_no_tira_el_archivo() {
 
 #[test]
 fn settings_puerto_string_no_tira_el_archivo() {
-    let settings = parse_settings(br#"{"ports":{"remote":"5510","stage":5511}}"#).unwrap();
+    let settings = valor(parse_settings(
+        br#"{"ports":{"remote":"5510","stage":5511}}"#,
+    ));
     let ports = settings.ports.typed().unwrap();
     assert_eq!(ports.remote.raw_json(), Some("\"5510\""));
     assert_eq!(ports.stage.typed(), Some(&5511));
@@ -495,8 +539,9 @@ fn golden_escenario() {
 
 #[test]
 fn escenario_modified_fraccionario_no_tira_el_archivo() {
-    let file =
-        parse_stage(br#"{"escenario":{"name":"Escenario","modified":1.5,"items":{}}}"#).unwrap();
+    let file = valor(parse_stage(
+        br#"{"escenario":{"name":"Escenario","modified":1.5,"items":{}}}"#,
+    ));
     let layout = file.layouts["escenario"].as_typed().unwrap();
     assert_eq!(layout.modified.raw_json(), Some("1.5"));
     assert_eq!(layout.name.typed().map(String::as_str), Some("Escenario"));
@@ -532,10 +577,9 @@ fn golden_overlays() {
 
 #[test]
 fn overlay_nombre_numerico_no_tira_el_archivo() {
-    let file = parse_overlays(
+    let file = valor(parse_overlays(
         br#"{"ok":{"name":"Aviso","color":"fff","category":null,"items":[]},"roto":1}"#,
-    )
-    .unwrap();
+    ));
     assert_eq!(
         file.overlays["ok"]
             .as_typed()
@@ -584,8 +628,9 @@ fn golden_templates() {
 
 #[test]
 fn template_bool_string_no_tira_el_archivo() {
-    let file =
-        parse_templates(br#"{"s":{"name":"Sencilla","isDefault":"no","items":[]}}"#).unwrap();
+    let file = valor(parse_templates(
+        br#"{"s":{"name":"Sencilla","isDefault":"no","items":[]}}"#,
+    ));
     let template = file.templates["s"].as_typed().unwrap();
     assert_eq!(template.is_default.raw_json(), Some("\"no\""));
     assert_eq!(template.name.typed().map(String::as_str), Some("Sencilla"));
@@ -622,7 +667,9 @@ fn golden_temas() {
 
 #[test]
 fn tema_nombre_numerico_no_tira_el_archivo() {
-    let file = parse_themes(br#"{"t":{"name":1,"colors":{"primary":false}}}"#).unwrap();
+    let file = valor(parse_themes(
+        br#"{"t":{"name":1,"colors":{"primary":false}}}"#,
+    ));
     let theme = file.themes["t"].as_typed().unwrap();
     assert_eq!(theme.name.raw_json(), Some("1"));
     assert_eq!(
@@ -652,10 +699,9 @@ fn golden_eventos() {
 
 #[test]
 fn evento_repeat_string_no_tira_el_archivo() {
-    let file = parse_events(
+    let file = valor(parse_events(
         br#"{"culto":{"type":"event","name":"Culto","repeat":"no","from":"2026-11-29","to":"2026-11-29","time":true}}"#,
-    )
-    .unwrap();
+    ));
     let event = file.events["culto"].as_typed().unwrap();
     assert_eq!(event.repeat.raw_json(), Some("\"no\""));
     assert_eq!(event.name.typed().map(String::as_str), Some("Culto"));
@@ -681,7 +727,9 @@ fn tipos_de_archivo_sin_deny_unknown_fields() {
 
 #[test]
 fn f64_de_opacidad_redondea_bits() {
-    let settings = parse_settings(br#"{"outputs":{"p":{"blending":{"opacity":0.1}}}}"#).unwrap();
+    let settings = valor(parse_settings(
+        br#"{"outputs":{"p":{"blending":{"opacity":0.1}}}}"#,
+    ));
     let opacity = settings.outputs.typed().unwrap()["p"]
         .as_typed()
         .unwrap()
@@ -708,14 +756,16 @@ fn show_objeto_suelto_se_rechaza() {
     );
 }
 
-/// `JSON.parse` se queda con la última clave. serde, en un struct, hoy
-/// responde `duplicate field` y tira el archivo. El last-wins es el modo
-/// compat de #6: al rebasear, sacar el `ignore` y usar ese parser.
+/// La raíz de un `.fsb` objeto suelto todavía falla si `name` está dos
+/// veces: `visit_map` lee el `Bible` directo, no por `Lenient`. El dedupe
+/// de todo el documento es el modo compat de #6. Adentro de `books` ya no
+/// se esconde el libro: lo cubre `libro_con_clave_duplicada_sigue_tipado`.
 #[test]
-#[ignore = "last-wins de claves duplicadas entra con el modo compat de #6. Hoy serde responde `duplicate field` y tira el archivo."]
-fn clave_duplicada_se_queda_con_la_ultima() {
-    let file = parse_bible(br#"{"name":"primera","name":"segunda","books":[]}"#)
-        .expect("la clave repetida no debería tirar el archivo");
+#[ignore = "el last-wins de la raíz del archivo entra con el modo compat de #6. Hoy serde responde `duplicate field` y tira el .fsb."]
+fn clave_duplicada_en_la_raiz_se_queda_con_la_ultima() {
+    let file = valor(parse_bible(
+        br#"{"name":"primera","name":"segunda","books":[]}"#,
+    ));
     assert_eq!(
         file.bible()
             .as_typed()
@@ -725,4 +775,52 @@ fn clave_duplicada_se_queda_con_la_ultima() {
             .map(String::as_str),
         Some("segunda")
     );
+}
+
+/// El caso del review: `{"name":"A","name":"B"}` dentro de `books` no puede
+/// dejar el libro en `Raw`. FreeShow lo abre con el nombre `B`.
+#[test]
+fn libro_con_clave_duplicada_sigue_tipado() {
+    let parsed = parse_bible(
+        br#"{"name":"Prueba","books":[{"number":1,"name":"Uno","chapters":[]},{"number":2,"name":"A","name":"B","chapters":[{"number":1}]}]}"#,
+    )
+    .unwrap();
+    let books = parsed
+        .value
+        .bible()
+        .as_typed()
+        .unwrap()
+        .books
+        .typed()
+        .unwrap();
+    assert_eq!(
+        books[0]
+            .as_typed()
+            .unwrap()
+            .name
+            .typed()
+            .map(String::as_str),
+        Some("Uno")
+    );
+    let recovered = books[1].as_typed().expect("el libro repetido quedó en Raw");
+    assert_eq!(recovered.name.typed().map(String::as_str), Some("B"));
+    assert_eq!(recovered.number.typed(), Some(&2));
+    assert_eq!(
+        recovered.chapters.typed().unwrap()[0]
+            .as_typed()
+            .unwrap()
+            .number
+            .typed(),
+        Some(&1)
+    );
+    assert!(
+        parsed.degraded.iter().any(|note| {
+            note.path == "name" && note.reason == "clave duplicada, queda la última"
+        }),
+        "{:?}",
+        parsed.degraded
+    );
+    let text = String::from_utf8(write_bible(&parsed.value).unwrap()).unwrap();
+    assert!(text.contains("\"name\":\"B\""), "{text}");
+    assert!(!text.contains("\"name\":\"A\""), "{text}");
 }

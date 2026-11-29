@@ -1,11 +1,11 @@
 //! `overlays.json`: mapa `id → Overlay` (`src/types/Show.ts`).
 //!
 //! `items` es `Item[]` del show. Queda en `Value` para no copiar ese modelo.
-//! TODO(rust/1-model-show): al rebasear, `OpenList<Item>` con el `Item` de #6
-//! y el `Lenient<T>` de esa rama en los escalares de acá.
+//! TODO(rust/1-model-show): al rebasear, `OpenList<Item>` con el `Item` de #6.
+//! Los escalares usan el `Lenient` único de `field.rs`.
 
 use crate::field::{Lenient, Open, OpenAny, Presence};
-use crate::read::{ParseError, read_json, write_json};
+use crate::read::{ParseError, Parsed, read_json, write_json};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -47,7 +47,7 @@ pub struct Overlay {
 }
 
 /// Lee `overlays.json`.
-pub fn parse_overlays(bytes: &[u8]) -> Result<OverlayFile, ParseError> {
+pub fn parse_overlays(bytes: &[u8]) -> Result<Parsed<OverlayFile>, ParseError> {
     read_json(bytes)
 }
 

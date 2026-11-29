@@ -6,8 +6,8 @@
 //! haber leído el archivo.
 //!
 //! `show` y los `*Data` de NDI, OMT y DeckLink son `any`. Quedan en `Value`.
-//! TODO(rust/1-model-show): los escalares [`crate::Open`] pasan al
-//! `Lenient<T>` de #6 al rebasear.
+//! TODO(rust/1-model-show): los escalares [`crate::Open`] usan el `Lenient`
+//! único de #6, con la ruta de structs de `field.rs`.
 
 use crate::field::{Open, OpenAny, OpenList, Presence};
 use serde::{Deserialize, Serialize};

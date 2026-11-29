@@ -8,12 +8,11 @@
 //! `verse.value` es el texto de antes de 1.3.0. Sigue en el struct. Lo que
 //! este modelo no nombra vuelve en `extra`.
 //!
-//! Los escalares son [`crate::Open`]: un token de otro tipo no tira el
-//! archivo. TODO(rust/1-model-show): cambiar ese alias por el `Lenient<T>`
-//! de #6 al rebasear.
+//! Los escalares son [`crate::Open`]. Un libro con la clave repetida sigue
+//! tipado: gana el último valor y el parse lo anota en [`crate::Parsed`].
 
 use crate::field::{Lenient, Open, OpenList, OpenMap};
-use crate::read::{ParseError, read_json, write_json};
+use crate::read::{ParseError, Parsed, read_json, write_json};
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{SerializeSeq, Serializer};
 use serde::{Deserialize, Serialize};
@@ -115,7 +114,7 @@ pub struct Verse {
 }
 
 /// Lee un `.fsb`. Acepta objeto suelto o tupla `[id, bible, ...]`.
-pub fn parse_bible(bytes: &[u8]) -> Result<BibleFile, ParseError> {
+pub fn parse_bible(bytes: &[u8]) -> Result<Parsed<BibleFile>, ParseError> {
     read_json(bytes)
 }
 

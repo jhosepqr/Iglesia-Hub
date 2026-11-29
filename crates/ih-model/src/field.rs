@@ -1,16 +1,23 @@
-//! Presencia de una clave y escalar que no tira el archivo.
+//! Presencia de una clave y valor que no tira el archivo.
 //!
-//! `Presence<T>` separa clave ausente de `null`. `Lenient<T>` es el contrato
-//! que el usuario pidió para un campo cuyo JSON no cierra con `T`: se guarda
-//! el token y se reescribe igual, byte a byte.
+//! `Presence<T>` separa clave ausente de `null`. `Lenient<T>` guarda el
+//! token cuando no entra en `T` y lo reescribe byte a byte.
 //!
-//! TODO(rust/1-model-show): en `origin/rust/1-model-show` (punta revisada
-//! `5ef7341b`) no hay un `Lenient<T>` genérico. Está `U64Field`, que solo
-//! tolera números, y un string en un `u64` sigue siendo error de todo el
-//! documento. Este módulo no copia ese archivo. Cuando #6 publique
-//! `Lenient<T>` (y el last-wins de claves duplicadas), hay que borrar esta
-//! copia y usar la de allá. Los escalares de la biblioteca están envueltos
-//! en [`Open`], que es `Presence<Lenient<T>>`.
+//! Decisión de rebase (review del #7, punta de #6 `b8cc5e50`): hay **un**
+//! `Lenient`, y vive en #6. No se cambia un alias por el otro.
+//!
+//! - Escalares (`u64`, `f64`, `bool`, `String`): la ruta `LooseScalar` de
+//!   `lenient.rs` en #6. Ahí la variante se llama `Valid`. Un string en un
+//!   `u64` queda en `Raw`; un surrogate suelto sigue tirando el documento.
+//! - Structs y contenedores (`Lenient<Bible>`, `OpenList`, `OpenMap`): la
+//!   ruta de este archivo. `from_str` y, si el error es `duplicate field`,
+//!   un reintento por `Value` (gana la última clave, como `JSON.parse`).
+//!   Solo si ese reintento también falla, el subárbol queda en `Raw`.
+//!
+//! Hasta el rebase esta copia cubre las dos rutas con `from_str`, porque
+//! `LooseScalar` no acepta `Lenient<Bible>`. Al unir, se borra este
+//! `Lenient` y se deja el de #6 con las dos impl. El nombre de la variante
+//! tipada pasa a `Valid`. `Presence` se queda si #6 no trae uno igual.
 
 use indexmap::IndexMap;
 use serde::de::{self, Deserialize, DeserializeOwned, Deserializer};
@@ -177,19 +184,77 @@ where
         D: Deserializer<'de>,
     {
         let raw = Box::<RawValue>::deserialize(deserializer)?;
-        match serde_json::from_str::<T>(raw.get()) {
-            Ok(value) => Ok(Self::Typed(value)),
-            // Un surrogate suelto no es «otro tipo»: no entra en un `String`.
-            // Se propaga para que el archivo sea `ParseError::Encoding`.
-            Err(error) => {
-                let message = error.to_string();
-                if crate::read::is_lone_surrogate(&message) {
-                    Err(de::Error::custom(message))
-                } else {
-                    Ok(Self::Raw(raw))
-                }
-            }
+        interpret(raw).map_err(de::Error::custom)
+    }
+}
+
+/// `Ok` es tipado o `Raw`. `Err` es un surrogate (o un escape cortado): el
+/// documento entero falla, no se esconde en `Raw`.
+fn interpret<T: DeserializeOwned>(raw: Box<RawValue>) -> Result<Lenient<T>, String> {
+    match serde_json::from_str::<T>(raw.get()) {
+        Ok(value) => Ok(Lenient::Typed(value)),
+        Err(error) => interpret_error(raw, &error.to_string()),
+    }
+}
+
+fn interpret_error<T: DeserializeOwned>(
+    raw: Box<RawValue>,
+    message: &str,
+) -> Result<Lenient<T>, String> {
+    if crate::read::is_lone_surrogate(message) {
+        return Err(message.to_string());
+    }
+    if message.contains("duplicate field") {
+        return recover_duplicate(raw, message);
+    }
+    // `null` es un valor de FreeShow (`color: null`), no un dato perdido.
+    if raw.get() != "null" {
+        crate::read::note_degraded(String::new(), format!("quedó en Raw: {message}"));
+    }
+    Ok(Lenient::Raw(raw))
+}
+
+/// Una clave repetida en un struct. `Value` se queda con la última y se
+/// vuelve a leer el tipo. El resto del archivo no pasa por `Value`, así
+/// que un `1.50` de al lado conserva la grafía.
+fn recover_duplicate<T: DeserializeOwned>(
+    raw: Box<RawValue>,
+    message: &str,
+) -> Result<Lenient<T>, String> {
+    let path = duplicate_field_name(message);
+    match last_wins::<T>(raw.get()) {
+        Ok(value) => {
+            crate::read::note_degraded(path, "clave duplicada, queda la última".to_string());
+            Ok(Lenient::Typed(value))
         }
+        Err(error) => {
+            let retry = error.to_string();
+            if crate::read::is_lone_surrogate(&retry) {
+                return Err(retry);
+            }
+            crate::read::note_degraded(
+                path,
+                format!("clave duplicada y el subárbol no cierra: {retry}"),
+            );
+            Ok(Lenient::Raw(raw))
+        }
+    }
+}
+
+fn last_wins<T: DeserializeOwned>(token: &str) -> Result<T, serde_json::Error> {
+    let value: Value = serde_json::from_str(token)?;
+    serde_json::from_value(value)
+}
+
+fn duplicate_field_name(message: &str) -> String {
+    let marker = "duplicate field `";
+    let Some(start) = message.find(marker) else {
+        return String::new();
+    };
+    let rest = &message[start + marker.len()..];
+    match rest.find('`') {
+        Some(end) => rest[..end].to_string(),
+        None => String::new(),
     }
 }
 
@@ -198,9 +263,9 @@ where
 /// `Absent` no se escribe. `Null` sale como `null`. `Value::Typed` es el
 /// escalar. `Value::Raw` es un token de otro tipo, reescrito igual.
 ///
-/// TODO(rust/1-model-show): al rebasear sobre #6, este alias tiene que
-/// apuntar al `Lenient<T>` de esa rama (y a `Presence<T>` si el de allá
-/// reemplaza al de este archivo).
+/// TODO(rust/1-model-show): al rebasear, este alias apunta al `Lenient`
+/// único de #6 (escalares `LooseScalar` + esta ruta de structs). La
+/// variante tipada de allá se llama `Valid`.
 pub type Open<T> = Presence<Lenient<T>>;
 
 /// Lista que no tira el archivo si el JSON no es un array, ni si un

@@ -5,11 +5,11 @@
 //!
 //! `lines` es `Line[]` del show. Queda en `Value`.
 //! TODO(rust/1-model-show): al rebasear, usar `Line` e `Item` de #6 donde
-//! corresponda, y el `Lenient<T>` de esa rama.
+//! corresponda. El `Lenient` único está decidido en `field.rs`.
 
 use crate::field::{Lenient, Open, OpenAny, OpenList, OpenMap, Presence};
 use crate::output::Resolution;
-use crate::read::{ParseError, read_json, write_json};
+use crate::read::{ParseError, Parsed, read_json, write_json};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -145,7 +145,7 @@ pub struct StageChords {
 }
 
 /// Lee `stage.json`.
-pub fn parse_stage(bytes: &[u8]) -> Result<StageFile, ParseError> {
+pub fn parse_stage(bytes: &[u8]) -> Result<Parsed<StageFile>, ParseError> {
     read_json(bytes)
 }
 

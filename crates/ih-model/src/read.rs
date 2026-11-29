@@ -8,7 +8,43 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::error::Category;
 use serde_json::{Number, Value};
+use std::cell::RefCell;
 use thiserror::Error;
+
+/// Un parse que abrió el archivo, con lo que no se pudo tipar.
+///
+/// `degraded` no vacía el archivo. Es el aviso para la UI y para QA: una
+/// clave repetida que se quedó con la última, o un token que sigue en
+/// `Lenient::Raw`. Un `null` no entra: FreeShow lo usa como valor.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parsed<T> {
+    pub value: T,
+    pub degraded: Vec<Degraded>,
+}
+
+/// Algo que se leyó, pero no como el tipo del modelo.
+///
+/// `path` es el campo que nombró serde (`name`). Vacío si el mensaje no
+/// trae un campo: el deserializador derivado no tiene el JSON pointer
+/// desde la raíz. El pointer completo, si hace falta, entra con el
+/// `Lenient` único del #6.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Degraded {
+    pub path: String,
+    pub reason: String,
+}
+
+thread_local! {
+    static NOTES: RefCell<Option<Vec<Degraded>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn note_degraded(path: String, reason: String) {
+    NOTES.with(|slot| {
+        if let Some(notes) = slot.borrow_mut().as_mut() {
+            notes.push(Degraded { path, reason });
+        }
+    });
+}
 
 /// Fallo al leer un archivo de la biblioteca. El archivo en disco no se toca.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -123,9 +159,17 @@ fn numbers_eq(left: &Number, right: &Number) -> bool {
 }
 
 /// Parsea `bytes` como `T`. Quita el BOM UTF-8. No escribe.
-pub(crate) fn read_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, ParseError> {
+///
+/// Los avisos salen de este parse, no de uno anidado: cada llamada
+/// reemplaza la lista.
+pub(crate) fn read_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<Parsed<T>, ParseError> {
     let prepared = prepare(bytes)?;
-    serde_json::from_slice(prepared).map_err(map_json_error)
+    NOTES.with(|slot| {
+        *slot.borrow_mut() = Some(Vec::new());
+        let value = serde_json::from_slice(prepared).map_err(map_json_error);
+        let degraded = slot.borrow_mut().take().unwrap_or_default();
+        value.map(|value| Parsed { value, degraded })
+    })
 }
 
 /// JSON compacto, sin BOM y sin newline final. Misma familia que

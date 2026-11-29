@@ -1,10 +1,11 @@
 //! `events.json`: mapa `id → Event` (`src/types/Calendar.ts`).
 //!
 //! No es el undo. El historial (`history.json`) no es golden de esta etapa.
-//! TODO(rust/1-model-show): escalares en el `Lenient<T>` de #6 al rebasear.
+//! TODO(rust/1-model-show): escalares en el `Lenient` único de #6. Ver
+//! `field.rs`.
 
 use crate::field::{Lenient, Open, OpenAny, Presence};
-use crate::read::{ParseError, read_json, write_json};
+use crate::read::{ParseError, Parsed, read_json, write_json};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -85,7 +86,7 @@ pub struct RepeatData {
 }
 
 /// Lee `events.json`.
-pub fn parse_events(bytes: &[u8]) -> Result<EventFile, ParseError> {
+pub fn parse_events(bytes: &[u8]) -> Result<Parsed<EventFile>, ParseError> {
     read_json(bytes)
 }
 

@@ -3,11 +3,12 @@
 //! `items` es `Item[]` del show y queda en `Value`.
 //! `maxLinesPerSlide` y `breakLongLines` son `number | string`: van en `Value`
 //! para no elegir un tipo y ponerle `.0` a un entero.
-//! TODO(rust/1-model-show): `Item` y `Lenient<T>` de #6 al rebasear.
+//! TODO(rust/1-model-show): `Item` de #6 al rebasear. El `Lenient` único
+//! está decidido en `field.rs`.
 
 use crate::field::{Lenient, Open, OpenAny, OpenList, Presence};
 use crate::output::Resolution;
-use crate::read::{ParseError, read_json, write_json};
+use crate::read::{ParseError, Parsed, read_json, write_json};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -89,7 +90,7 @@ pub struct TemplateStyleOverride {
 }
 
 /// Lee `templates.json`.
-pub fn parse_templates(bytes: &[u8]) -> Result<TemplateFile, ParseError> {
+pub fn parse_templates(bytes: &[u8]) -> Result<Parsed<TemplateFile>, ParseError> {
     read_json(bytes)
 }
 

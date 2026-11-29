@@ -7,10 +7,11 @@
 //! `timeline` es el `Timeline` de un show. Queda en `Value` para no copiar
 //! el modelo de #6.
 //! TODO(rust/1-model-show): al rebasear, usar el `Timeline` de esa rama si
-//! el tipo ya está, y el `Lenient<T>` de allá en los escalares.
+//! el tipo ya está. Los escalares siguen el `Lenient` único descripto en
+//! `field.rs`.
 
 use crate::field::{Open, OpenAny, OpenList, OpenMap, Presence};
-use crate::read::{ParseError, read_json, write_json};
+use crate::read::{ParseError, Parsed, read_json, write_json};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -131,7 +132,7 @@ pub struct Folder {
 }
 
 /// Lee `projects.json`.
-pub fn parse_projects(bytes: &[u8]) -> Result<ProjectFile, ParseError> {
+pub fn parse_projects(bytes: &[u8]) -> Result<Parsed<ProjectFile>, ParseError> {
     read_json(bytes)
 }
 
