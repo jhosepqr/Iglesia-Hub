@@ -17,8 +17,13 @@ function Note([string]$Message) {
     }
 }
 
-Add-Type -AssemblyName System.Drawing
-Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+# En PowerShell 7, Bitmap vive en System.Drawing.Common. System.Drawing solo lo reenvía.
+Add-Type -AssemblyName System.Drawing.Common
+$drawing = ([System.Reflection.Assembly]::Load('System.Drawing.Common')).Location
+if (-not $drawing) {
+    throw 'No encontré System.Drawing.Common para armar el bitmap.'
+}
+Add-Type -ReferencedAssemblies $drawing -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Drawing;
