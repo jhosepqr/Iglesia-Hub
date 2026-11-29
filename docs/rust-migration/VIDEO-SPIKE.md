@@ -158,6 +158,27 @@ Pendiente de los últimos 60 s, 60 muestras con `t_s` ≥ 60: **+0,2018 MiB/s**.
 
 Se aplana. +0,2018 MiB/s queda por encima del ejemplo de 0,1, y +14,58 MiB queda por encima de 1 MiB, pero no es una subida pareja: el R² es 0,116. De los 60 a los 90 s el RSS oscila entre 112627712 y 121135104. A los 90,923 s salta a 154103808 y a los 95,965 s ya está en 108625920. De los 110 s al cierre se queda entre 119738368 y 128098304. A los 120 s el nivel es el de los 30 s. Una fuga de una página por frame serían unos 8 MiB por frame presentado, del orden de 6 MiB/s. Esta serie no es eso. La recomendación del atlas queda. No es una condición para que el video entre a la Etapa 3.
 
+El rebase sobre `2bed4a85` no cambió el spike. El job de Windows volvió a medir 120 s en `1cc3a0e4`. Los números se movieron. Las dos pendientes de los últimos 60 s quedan cerca de 0 y del lado negativo.
+
+| | push [46227642839](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46227642839) | pull_request [46227646373](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46227646373) |
+| --- | ---: | ---: |
+| duración | 120,061 s | 120,035 s |
+| presentados | 3485 | 3499 |
+| descartados | 117 de 3603 | 103 de 3602 |
+| fps | 29,027 | 29,150 |
+| upload p50 / p95 | 630 / 866 µs | 619 / 803 µs |
+| RSS 0 s | 95555584 | 95604736 |
+| RSS ~10 s | 129249280 | 120733696 |
+| RSS ~30 s | 112656384 | 129187840 |
+| RSS ~60 s | 115675136 | 121282560 |
+| RSS ~90 s | 121094144 | 129626112 |
+| RSS ~120 s | 118587392 | 109051904 |
+| pendiente, últimos 60 s | −0,0532 MiB/s, R² 0,0585 | −0,0836 MiB/s, R² 0,0927 |
+| RSS(120) − RSS(60) | +2912256 bytes (+2,78 MiB) | −12230656 bytes (−11,66 MiB) |
+| RSS(120) − RSS(30) | +5931008 bytes (+5,66 MiB) | −20135936 bytes (−19,20 MiB) |
+
+Los `t_s` son, en el push, 0,000 / 10,097 / 30,348 / 59,603 / 89,920 / 120,061, y en el pull_request, 0,000 / 10,072 / 30,304 / 59,582 / 89,843 / 120,035. Cada serie tiene 120 puntos con `t_s` ≥ 60. Factor 1, errores de subida 0, prepare 0/1 µs. El primer drop bajó 8290304 bytes en las dos (112173056 → 103882752 y 103927808 → 95637504). JSON: [15297360010](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46227642839/artifacts/15297360010), [15297535675](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46227646373/artifacts/15297535675). Sigue sin ser la recta de unos 6 MiB/s.
+
 ## Licencias
 
 No se usa FFmpeg.
@@ -180,6 +201,6 @@ Eso bloquea la Etapa 3. No se acepta como riesgo. `openh264` compilado desde fue
 
 En 60 s, WARP y 1080p entero, el p95 de `paint_image` fue 938, 985, 949 y 2197 µs, a 28,1–28,4 fps. Para una previa alcanza. Para el proyector no: sigue en el hilo de la consola, y el parche es `draw_surfaces` en el fork.
 
-La RSS se aplana. En la corrida de 120 s el nivel a los 120 s es el de los 30 s (−1,14 MiB). La pendiente de los últimos 60 s es +0,2018 MiB/s con R² 0,116: la empuja un salto de unos segundos alrededor de t = 90 que después vuelve. No es una fuga pareja y no condiciona la Etapa 3. El detalle está en [Pendiente de la RSS](#pendiente-de-la-rss).
+La RSS se aplana. En la corrida de 120 s de `2680de9d` el nivel a los 120 s es el de los 30 s (−1,14 MiB) y la pendiente de los últimos 60 s es +0,2018 MiB/s con R² 0,116. El rebase la volvió a medir en `1cc3a0e4`: −0,0532 y −0,0836 MiB/s. No es una fuga pareja y no condiciona la Etapa 3. El detalle está en [Pendiente de la RSS](#pendiente-de-la-rss).
 
 El H.264 compilado desde fuente bloquea la Etapa 3. El camino de producto es Media Foundation, VideoToolbox, o el binario oficial de Cisco en runtime.
