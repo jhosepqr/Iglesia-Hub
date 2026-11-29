@@ -7,7 +7,11 @@
 use std::sync::{Arc, Mutex};
 
 /// Frame BGRA. `generation` lo pone el productor y no se recicla.
-#[derive(Clone, Debug)]
+///
+/// No implementa `Clone`. El buffer es uno solo: el buzón lo comparte
+/// como `Arc<VideoFrame>`, y [`Self::take_bytes`] lo vacía para todos
+/// los que tengan ese `Arc`.
+#[derive(Debug)]
 pub struct VideoFrame {
     pub generation: u64,
     /// Tiempo de presentación, en microsegundos desde el inicio del clip.
