@@ -133,4 +133,10 @@ No se toca en este PR. La propuesta del Revisor: comparar por `GetFileInformatio
 
 `open_root` corta en el primer `name` de la raíz. Un `.show` truncado después de ese nombre entra al índice sin error y `load_show` falla recién ahí. Lo mismo si el resto del JSON es inválido, o si el `name` tenía un surrogate suelto: el índice conserva el id (y en ese caso usa el tallo, con `NameFallback`) y el parser completo rechaza el archivo.
 
-Es el costo de no armar el árbol al abrir. La UI tiene que mostrar el error de `load_show` y no asumir que listado es cargable. Quedó en el doc de `list_shows`, `load_show` y `open_root`.
+Es el costo de no armar el árbol al abrir. La UI tiene que mostrar el error de `load_show` y no asumir que listado es cargable. Quedó en el doc de `list_shows`, `load_show` y `open_root`. Que FreeShow sí abra ese surrogate suelto es M29.
+
+### M29. Un surrogate suelto que FreeShow acepta
+
+FreeShow escribe con `JSON.stringify`. Desde ES2019 ese llamado deja un surrogate suelto como `\ud800` y `JSON.parse` lo vuelve a leer. Pasa, por ejemplo, con un título cortado por `substring` en medio de un emoji. serde_json, y con él `ih-model`, rechaza ese archivo: el show carga en FreeShow y acá `load_show` devuelve `ShowLoad`.
+
+No viene de este delta. Es el parser de #6/#7. No se toca en este PR. La opción más directa: reemplazar el surrogate por U+FFFD en un preproceso de compat, con un Diagnostic.
