@@ -68,7 +68,7 @@ impl<T> Document<T> {
     }
 }
 
-/// Un `.show` del índice. `parsed` y `error` no están los dos puestos.
+/// Un `.show` del índice. No trae el árbol: eso lo arma [`crate::DataRoot::load_show`].
 ///
 /// `same_id` son todos los paths con ese id, este incluido. Vacío si el id
 /// es único o si el archivo no tiene id.
@@ -79,15 +79,26 @@ pub struct ShowRecord {
     pub name: Option<String>,
     pub file_name: String,
     pub path: Utf8PathBuf,
-    pub parsed: Option<ShowFile>,
     pub diagnostics: Vec<Diagnostic>,
-    /// Rescate de `parse_show_compat`. `None` si el JSON estricto alcanzó.
-    pub compat: Option<CompatWarning>,
     pub error: Option<FileFailure>,
     pub same_id: Vec<Utf8PathBuf>,
 }
 
-/// Un `.fsb` del índice. Misma idea que [`ShowRecord`].
+/// El `.show` completo, parseado al pedirlo.
+#[derive(Debug)]
+pub struct LoadedShow {
+    pub file: ShowFile,
+    /// Rescate de `parse_show_compat`. `None` si el JSON estricto alcanzó.
+    pub compat: Option<CompatWarning>,
+}
+
+/// Un `.fsb` del índice. Misma idea que [`ShowRecord`]. El árbol lo arma
+/// [`crate::DataRoot::load_bible`].
+///
+/// Si la extensión no es `.fsb` en minúsculas y abrir `<tallo>.fsb` no es
+/// este archivo, no hay id y hay un
+/// [`ih_model::DiagnosticKind::ScriptureCase`]. El archivo igual está en
+/// la lista. `load_bible` no lo abre: `loadScripture` tampoco.
 #[derive(Debug)]
 pub struct BibleRecord {
     /// Id de la tupla. Un objeto suelto no trae id de archivo.
@@ -95,10 +106,16 @@ pub struct BibleRecord {
     pub name: Option<String>,
     pub file_name: String,
     pub path: Utf8PathBuf,
-    pub parsed: Option<BibleFile>,
     pub diagnostics: Vec<Diagnostic>,
     pub error: Option<FileFailure>,
     pub same_id: Vec<Utf8PathBuf>,
+}
+
+/// El `.fsb` completo, parseado al pedirlo.
+#[derive(Debug)]
+pub struct LoadedBible {
+    pub file: BibleFile,
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 /// `config.json`: flags de arranque. Los secretos de ChurchApps no se copian.

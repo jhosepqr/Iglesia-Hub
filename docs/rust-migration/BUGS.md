@@ -110,3 +110,15 @@ QA pidió un target para el parseo de `.fsb` y de la biblioteca (proyectos, ajus
 - `crates/ih-model/tests/library_bytes.rs` corre en `cargo test`. Son 64 casos de bytes arbitrarios (0 a 2048) por parser, más los fixtures de `tests/fixtures/`. `ParseError` es una entrada inválida. Si el parse es `Ok`, escribir y volver a leer no paniquea, y `semantic_eq` cierra cuando los dos `to_value` cierran. Los dos `Err` de `to_value` también cierran (M10). Un solo lado `Err` falla el caso.
 - `parse_fsb` entra en ese test y en `fuzz/fuzz_targets/parse_fsb.rs`. No se pide igualdad al reparsear el body: `importFSB` hace `bible[1] || bible`, así que `[[1,2],[3,4]]` deja el body en `[3,4]` y un segundo parse devolvería `4`. El test `un_array_anidado_no_se_reparsea_como_fsb` afirma ese corte.
 - `fuzz/fuzz_targets/parse_library.rs` hace el mismo round-trip con libFuzzer. `fuzz/` es un workspace aparte: pide nightly y no entra en los cuatro jobs ni en `cargo deny` del producto. En CI corre el proptest.
+
+### M25. La sigma final no entra en la clave de colisión
+
+`collision_key` hace NFC y después `to_lowercase` del nombre entero. `to_lowercase` aplica la sigma final según el contexto: `ΟΔΟΣ.show` baja a `οδοσ.show` (después sigue `.show`, así que la sigma no es final) y `οδος.show` se queda con `ς`. No colisionan. En NTFS la comparación es en mayúsculas y sí serían el mismo archivo. `shows_named("οδος")` cae en el mismo caso.
+
+No se toca en este PR. La propuesta del Revisor: un case fold simple por carácter (`c.to_lowercase()` de a uno, o mapear `ς` → `σ` después de bajar), o armar la clave del tallo y de la extensión por separado.
+
+### M26. `windows_extended_path` no entiende `\\.\`
+
+Un root `\\.\C:\...` entra por la rama UNC y sale `\\?\UNC\.\C:\...`, que no existe. Nadie lo va a tipear, pero `dunce` puede devolver ese prefijo.
+
+No se toca en este PR. La propuesta del Revisor: tratar `\\.\` como `\\?\`, o devolver `None` y usar el path tal cual.

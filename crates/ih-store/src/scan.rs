@@ -122,9 +122,18 @@ fn keep_candidate(path: &Utf8Path) -> bool {
     }
 }
 
-/// El mismo corte que `loadShows`: `toLowerCase().endsWith(".show")` y el
-/// tallo (`slice(0, -5)`) no está vacío. `readFolder` es `readdir` y no
-/// saltea ocultos, así que `.oculto.show` y `~$Canto.show` entran.
+/// Shows: `name.toLowerCase().endsWith(".show")` en
+/// `src/electron/utils/files.ts:1081`, `:1211` y `:1271` (`main`), y el
+/// tallo (`slice(0, -5)`) no está vacío. El id sale del JSON, así que se
+/// lee el archivo que devolvió `readdir`, aunque la extensión no sea
+/// `.show` en minúsculas.
+///
+/// Biblias: el mismo corte con `.fsb`, que es el sufijo que
+/// `readBiblesFolder` (`responsesMain.ts:338-345`) le saca al nombre con
+/// `/\.fsb$/i`. Un nombre sin ese sufijo no entra: es la divergencia
+/// deliberada con esa función, que lista todo lo de `readFolder`.
+/// `readFolder` es `readdir` y no saltea ocultos, así que `.oculto.show`
+/// y `~$Canto.show` entran.
 pub(crate) fn is_candidate(name: &str, extension: &str) -> bool {
     let Some((stem, ext)) = name.rsplit_once('.') else {
         return false;
@@ -132,7 +141,46 @@ pub(crate) fn is_candidate(name: &str, extension: &str) -> bool {
     !stem.is_empty() && ext.eq_ignore_ascii_case(extension)
 }
 
-/// Clave de colisión: NFC y después `to_lowercase`. No es el id y no se escribe.
+/// Nombre que abre `loadScripture`: `<tallo>.fsb` con la extensión literal
+/// en minúsculas (`responsesMain.ts:313`).
+#[must_use]
+pub(crate) fn scripture_load_name(file_name: &str) -> Option<String> {
+    file_stem(file_name).map(|stem| format!("{stem}.fsb"))
+}
+
+/// Verdadero si abrir [`scripture_load_name`] en este sistema de archivos
+/// es este archivo. `Libro.fsb` siempre. `Libro.FSB` solo donde el FS
+/// no distingue mayúsculas.
+pub(crate) fn is_scripture_load_target(candidate: &Candidate) -> bool {
+    let Some(exact) = scripture_load_name(&candidate.file_name) else {
+        return false;
+    };
+    if candidate.file_name == exact {
+        return true;
+    }
+    let Some(parent) = candidate.path.parent() else {
+        return false;
+    };
+    lowercase_open_is_this_file(candidate, &parent.join(exact))
+}
+
+#[cfg(unix)]
+fn lowercase_open_is_this_file(candidate: &Candidate, load_path: &Utf8Path) -> bool {
+    paths::same_file(&candidate.path, load_path)
+}
+
+/// NTFS no distingue mayúsculas. `file_index` no está en stable, y `readdir`
+/// devuelve un solo nombre: si solo cambia el caso, `<tallo>.fsb` es este
+/// archivo (`loadScripture`, `responsesMain.ts:313`).
+#[cfg(windows)]
+fn lowercase_open_is_this_file(candidate: &Candidate, load_path: &Utf8Path) -> bool {
+    load_path
+        .file_name()
+        .is_some_and(|name| candidate.file_name.eq_ignore_ascii_case(name))
+}
+
+/// Clave de nuestro aviso de colisión: NFC y después `to_lowercase`.
+/// FreeShow no usa esta clave al cargar shows. No es el id y no se escribe.
 #[must_use]
 pub(crate) fn collision_key(file_name: &str) -> String {
     let nfc: String = file_name.nfc().collect();
@@ -173,6 +221,9 @@ mod tests {
         assert!(is_candidate("Canto.show", "show"));
         assert!(is_candidate("Canto.SHOW", "show"));
         assert!(is_candidate("Ñandú.fsb", "fsb"));
+        assert!(is_candidate("Libro.FSB", "fsb"));
+        assert!(is_candidate("Libro.Fsb", "fsb"));
+        assert!(!is_candidate("notas.txt", "fsb"));
         assert!(is_candidate("CON.show", "show"));
         assert!(is_candidate(".oculto.show", "show"));
         assert!(is_candidate("~$Canto.show", "show"));

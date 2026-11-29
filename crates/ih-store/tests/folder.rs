@@ -155,8 +155,11 @@ fn lee_shows_biblias_proyectos_y_no_escribe() {
     assert_eq!(welcome.name.as_deref(), Some("Welcome"));
     assert_eq!(welcome.file_name, "Welcome.show");
     assert!(welcome.diagnostics.is_empty());
-    assert!(welcome.compat.is_none());
     assert!(welcome.error.is_none());
+    let cargado = data
+        .load_show(&ShowId::new("default").expect("id"))
+        .expect("árbol");
+    assert!(cargado.compat.is_none());
     assert!(welcome.same_id.is_empty());
 
     let unicode = data
@@ -266,17 +269,20 @@ fn un_archivo_roto_no_tira_la_carpeta() {
     let data = open_root(&root).expect("la carpeta abre igual");
     let cortado = data
         .read_show(&ShowId::new("trunc-1").expect("id"))
-        .expect("rescate");
-    assert_eq!(cortado.compat, Some(CompatWarning::Truncated));
+        .expect("índice");
     assert!(cortado.error.is_none());
     assert_eq!(cortado.name.as_deref(), Some("cortado"));
+    let cargado = data
+        .load_show(&ShowId::new("trunc-1").expect("id"))
+        .expect("rescate");
+    assert_eq!(cargado.compat, Some(CompatWarning::Truncated));
 
     let roto = data
         .list_shows()
         .iter()
         .find(|show| show.file_name == "roto.show")
         .expect("roto está en la lista");
-    assert!(roto.parsed.is_none());
+    assert!(roto.id.is_none());
     assert!(matches!(roto.error, Some(FileFailure::Parse(_))));
     assert!(data.read_show(&ShowId::new("default").expect("id")).is_ok());
     assert!(data.read_project("domingo").is_ok());
@@ -436,4 +442,26 @@ fn un_symlink_roto_queda_en_la_lista() {
         .read_show(&ShowId::new("real").expect("id"))
         .expect_err("el alias y el archivo tienen el mismo id");
     assert!(matches!(error, StoreError::DuplicateShowId { .. }));
+}
+
+/// Carpeta real de FreeShow. `IH_FREESHOW_DATA` es el data path, sin pasos
+/// extra: `Shows/`, `Bibles/` (la clave `scriptures` de `dataFolderNames`,
+/// `src/electron/utils/files.ts:359` en `main`) y `Config/` con
+/// `projects.json`. `settings.json` y `config.json` se leen si están en
+/// esa raíz.
+///
+/// ```text
+/// IH_FREESHOW_DATA=/ruta/al/data/path cargo test -p ih-store --test folder -- --ignored abre_una_carpeta_real_de_freeshow
+/// ```
+#[test]
+#[ignore = "necesita IH_FREESHOW_DATA con una carpeta real de FreeShow"]
+fn abre_una_carpeta_real_de_freeshow() {
+    let raw = std::env::var("IH_FREESHOW_DATA")
+        .unwrap_or_else(|_| panic!("IH_FREESHOW_DATA tiene que apuntar al data path de FreeShow"));
+    let data = open_root(Utf8Path::new(&raw))
+        .unwrap_or_else(|error| panic!("open_root sobre {raw} falló: {error}"));
+    let _ = data.list_shows();
+    let _ = data.list_bibles();
+    let _ = data.list_projects();
+    let _ = data.config();
 }

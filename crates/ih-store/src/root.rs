@@ -1,18 +1,18 @@
 //! Abre la carpeta y arma el índice. Toda la lectura pasa por `read_shared`.
 
 use crate::document::{
-    BIBLES_FOLDER, BibleRecord, CONFIG_FOLDER, ConfigFiles, Document, ProjectRef, SHOWS_FOLDER,
-    ShowRecord, StartupConfig,
+    BIBLES_FOLDER, BibleRecord, CONFIG_FOLDER, ConfigFiles, Document, LoadedBible, LoadedShow,
+    ProjectRef, SHOWS_FOLDER, ShowRecord, StartupConfig,
 };
 use crate::error::{DocumentKind, EntryKind, FileFailure, ShowId, StoreError};
+use crate::header::{self, DocKind};
 use crate::paths::{self, read_shared};
 use crate::scan::{self, Candidate};
 use camino::{Utf8Path, Utf8PathBuf};
 use ih_model::{
-    BibleFile, CompatShow, CompatWarning, Diagnostic, DiagnosticKind, ParseError, Parsed, Project,
-    ProjectFile, Settings, parse_bible, parse_events, parse_overlays, parse_projects,
-    parse_settings, parse_show_compat, parse_stage, parse_synced_settings, parse_templates,
-    parse_themes,
+    CompatShow, Diagnostic, DiagnosticKind, ParseError, Parsed, Project, ProjectFile, Settings,
+    parse_bible, parse_events, parse_overlays, parse_projects, parse_settings, parse_show_compat,
+    parse_stage, parse_synced_settings, parse_templates, parse_themes,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -45,7 +45,8 @@ impl DataRoot {
         &self.shows
     }
 
-    /// Por id de la tupla. Un id repetido es [`StoreError::DuplicateShowId`].
+    /// Por id de la tupla. No parsea el árbol: es el registro del índice.
+    /// Un id repetido es [`StoreError::DuplicateShowId`].
     pub fn read_show(&self, id: &ShowId) -> Result<&ShowRecord, StoreError> {
         let Some(indexes) = self.shows_by_id.get(id.as_str()) else {
             return Err(StoreError::ShowNotFound { id: id.clone() });
@@ -70,13 +71,39 @@ impl DataRoot {
         )
     }
 
-    /// Biblias, incluidas las que no parsearon. Ordenadas por path.
+    /// Parsea el `.show` completo. Respeta [`crate::MAX_DOCUMENT_BYTES`].
+    /// Un id repetido es [`StoreError::DuplicateShowId`], sin leer el archivo.
+    pub fn load_show(&self, id: &ShowId) -> Result<LoadedShow, StoreError> {
+        let record = self.read_show(id)?;
+        match read_shared(&record.path) {
+            Ok(bytes) => match parse_show_compat(&bytes) {
+                Ok(CompatShow::Exact(file)) => Ok(LoadedShow { file, compat: None }),
+                Ok(CompatShow::Recovered { file, warning }) => Ok(LoadedShow {
+                    file,
+                    compat: Some(warning),
+                }),
+                Err(error) => Err(StoreError::ShowLoad {
+                    id: id.clone(),
+                    failure: FileFailure::Parse(error),
+                }),
+            },
+            Err(failure) => Err(StoreError::ShowLoad {
+                id: id.clone(),
+                failure,
+            }),
+        }
+    }
+
+    /// Biblias, incluidas las que no se pudieron indexar. Ordenadas por path.
     #[must_use]
     pub fn list_bibles(&self) -> &[BibleRecord] {
         &self.bibles
     }
 
-    /// Por id de la tupla. Un objeto suelto no tiene ese id.
+    /// Por id de la tupla. No parsea el árbol. Un objeto suelto no tiene ese id.
+    ///
+    /// Una entrada `*.FSB` que en este sistema de archivos no es `<tallo>.fsb`
+    /// no tiene id: `loadScripture` abre la extensión en minúsculas.
     pub fn read_bible(&self, id: &str) -> Result<&BibleRecord, StoreError> {
         let Some(indexes) = self.bibles_by_id.get(id) else {
             return Err(StoreError::BibleNotFound { id: id.to_owned() });
@@ -88,6 +115,29 @@ impl DataRoot {
             });
         }
         Ok(&self.bibles[indexes[0]])
+    }
+
+    /// Parsea el `.fsb` completo. Respeta [`crate::MAX_DOCUMENT_BYTES`] y
+    /// [`StoreError::DuplicateBibleId`]. El path es el del registro, que ya
+    /// pasó el criterio de `<tallo>.fsb`.
+    pub fn load_bible(&self, id: &str) -> Result<LoadedBible, StoreError> {
+        let record = self.read_bible(id)?;
+        match read_shared(&record.path) {
+            Ok(bytes) => match parse_bible(&bytes) {
+                Ok(parsed) => Ok(LoadedBible {
+                    file: parsed.value,
+                    diagnostics: parsed.diagnostics,
+                }),
+                Err(error) => Err(StoreError::BibleLoad {
+                    id: id.to_owned(),
+                    failure: FileFailure::Parse(error),
+                }),
+            },
+            Err(failure) => Err(StoreError::BibleLoad {
+                id: id.to_owned(),
+                failure,
+            }),
+        }
     }
 
     /// Por `name` del JSON o por el tallo del archivo. Misma regla que
@@ -346,110 +396,73 @@ fn load_bibles(
 
 fn read_show_file(candidate: Candidate) -> ShowRecord {
     let stem = scan::stem_of(&candidate.file_name);
-    let bytes = read_candidate_bytes(&candidate.path);
     let mut record = ShowRecord {
         id: None,
         name: stem.clone(),
         file_name: candidate.file_name,
         path: candidate.path,
-        parsed: None,
         diagnostics: Vec::new(),
-        compat: None,
         error: None,
         same_id: Vec::new(),
     };
-    let bytes = match bytes {
-        Ok(bytes) => bytes,
+    match header::read_header(&record.path, DocKind::Show) {
+        Ok(header) => {
+            record.id = header.id.as_deref().and_then(ShowId::new);
+            record.name = header.name.or(stem);
+            record
+        }
         Err(failure) => {
             record.error = Some(failure);
-            return record;
-        }
-    };
-    match parse_show_compat(&bytes) {
-        Ok(CompatShow::Exact(file)) => finish_show(record, file, None, stem),
-        Ok(CompatShow::Recovered { file, warning }) => {
-            finish_show(record, file, Some(warning), stem)
-        }
-        Err(error) => {
-            record.error = Some(FileFailure::Parse(error));
             record
         }
     }
 }
 
-fn finish_show(
-    mut record: ShowRecord,
-    file: ih_model::ShowFile,
-    compat: Option<CompatWarning>,
-    stem: Option<String>,
-) -> ShowRecord {
-    record.diagnostics = file.diagnostics();
-    record.id = ShowId::new(&file.id);
-    record.name = text_of(&file.show.name).or(stem);
-    record.compat = compat;
-    record.parsed = Some(file);
-    debug_assert!(record.error.is_none());
-    record
-}
-
 fn read_bible_file(candidate: Candidate) -> BibleRecord {
     let stem = scan::stem_of(&candidate.file_name);
+    if !scan::is_scripture_load_target(&candidate) {
+        let file_name = candidate.file_name;
+        return BibleRecord {
+            id: None,
+            name: stem,
+            path: candidate.path,
+            diagnostics: vec![scripture_case(&file_name)],
+            error: None,
+            same_id: Vec::new(),
+            file_name,
+        };
+    }
     let mut record = BibleRecord {
         id: None,
         name: stem.clone(),
         file_name: candidate.file_name,
         path: candidate.path,
-        parsed: None,
         diagnostics: Vec::new(),
         error: None,
         same_id: Vec::new(),
     };
-    let bytes = match read_candidate_bytes(&record.path) {
-        Ok(bytes) => bytes,
+    match header::read_header(&record.path, DocKind::Bible) {
+        Ok(header) => {
+            record.id = header.id.filter(|id| !id.is_empty());
+            record.name = header.name.or(stem);
+            record
+        }
         Err(failure) => {
             record.error = Some(failure);
-            return record;
-        }
-    };
-    match parse_bible(&bytes) {
-        Ok(parsed) => {
-            record.id = bible_id(&parsed.value);
-            record.name = bible_name(&parsed.value).or(stem);
-            record.diagnostics = parsed.diagnostics;
-            record.parsed = Some(parsed.value);
-            record
-        }
-        Err(error) => {
-            record.error = Some(FileFailure::Parse(error));
             record
         }
     }
 }
 
-fn read_candidate_bytes(path: &Utf8Path) -> Result<Vec<u8>, FileFailure> {
-    read_shared(path).map_err(|error| FileFailure::io(&error))
-}
-
-fn text_of(value: &ih_model::Presence<ih_model::Lenient<String>>) -> Option<String> {
-    let text = value.typed()?;
-    if text.is_empty() {
-        None
-    } else {
-        Some(text.clone())
+fn scripture_case(file_name: &str) -> Diagnostic {
+    let exact = scan::scripture_load_name(file_name).unwrap_or_else(|| file_name.to_owned());
+    Diagnostic {
+        path: file_name.to_owned(),
+        kind: DiagnosticKind::ScriptureCase,
+        message: format!(
+            "loadScripture abre `{exact}` con la extensión en minúsculas; este archivo es `{file_name}` y en este sistema de archivos no es el mismo"
+        ),
     }
-}
-
-fn bible_id(file: &BibleFile) -> Option<String> {
-    let id = file.id()?.as_str()?;
-    if id.is_empty() {
-        None
-    } else {
-        Some(id.to_owned())
-    }
-}
-
-fn bible_name(file: &BibleFile) -> Option<String> {
-    text_of(&file.bible().as_valid()?.name)
 }
 
 fn load_config(dir: &Utf8Path) -> Result<ConfigFiles, StoreError> {
@@ -499,9 +512,9 @@ fn load_model<T>(
                     failure: FileFailure::Parse(error),
                 },
             },
-            Err(error) => Document::Failed {
+            Err(failure) => Document::Failed {
                 path: path.to_path_buf(),
-                failure: FileFailure::io(&error),
+                failure,
             },
         },
         Err(failure) => Document::Failed {
@@ -536,9 +549,9 @@ fn load_startup(path: &Utf8Path) -> Document<StartupConfig> {
             failure: FileFailure::Io(failure),
         },
         Ok(FileState::File) => match read_shared(path) {
-            Err(error) => Document::Failed {
+            Err(failure) => Document::Failed {
                 path: path.to_path_buf(),
-                failure: FileFailure::io(&error),
+                failure,
             },
             Ok(bytes) => parse_startup(path, &bytes),
         },
@@ -733,7 +746,9 @@ fn note_name_collisions<T>(
             .map(|path| path.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        let message = format!("el nombre colisiona (NFC + minúsculas): {listed}");
+        let message = format!(
+            "aviso de Iglesia Hub (FreeShow no lo marca al cargar): el nombre colisiona en NFC + minúsculas; los dos se leen por id: {listed}"
+        );
         for path in paths {
             note_for.insert(
                 path.clone(),
@@ -755,7 +770,7 @@ fn note_name_collisions<T>(
 #[cfg(test)]
 mod tests {
     use super::open_root;
-    use crate::error::{EntryKind, ShowId, StoreError};
+    use crate::error::{EntryKind, FileFailure, ShowId, StoreError};
     use crate::paths::{self, open_shared};
     use crate::{BIBLES_FOLDER, SHOWS_FOLDER};
     use camino::{Utf8Path, Utf8PathBuf};
@@ -994,8 +1009,183 @@ mod tests {
             assert!(names.contains(&"a.show"));
         }
         assert_eq!(data.shows_named("Primero").expect("único").len(), 1);
-        assert!(data.read_show(&ShowId::new("A").expect("id")).is_ok());
-        assert!(data.read_show(&ShowId::new("a").expect("id")).is_ok());
+        // FreeShow no marca esta colisión: `normalizeFileNameForMatch`
+        // (`files.ts:822`) solo se usa en `fileNamesMatch` (`files.ts:819`),
+        // y eso solo al buscar un medio perdido (`files.ts:923`). Los dos
+        // shows se leen por id. `AmbiguousName` es solo la búsqueda por nombre.
+        for id in ["A", "a"] {
+            let show_id = ShowId::new(id).expect("id");
+            let accesible = {
+                let show = data.read_show(&show_id).expect(id);
+                assert!(show.error.is_none(), "{id} queda accesible por id");
+                show.diagnostics
+                    .iter()
+                    .any(|note| note.kind == DiagnosticKind::NameCollision)
+            };
+            assert!(accesible, "{id} avisa la colisión");
+            assert!(data.load_show(&show_id).is_ok(), "{id} se carga entero");
+        }
+    }
+
+    /// `files.ts:1081`, `:1211` y `:1271` aceptan `.SHOW`. El id sale del JSON
+    /// (`files.ts:1235`), así que se lee el archivo que devolvió `readdir`.
+    #[test]
+    fn un_show_con_extension_en_mayusculas_se_lee_por_id() {
+        let (_dir, root) = temp_root("show-mayus");
+        write_bytes(
+            &root.join(SHOWS_FOLDER).join("Canto.SHOW"),
+            br#"["mayus",{"name":"Canto"}]"#,
+        );
+        let data = open_root(&root).expect("abrir");
+        let show = data
+            .read_show(&ShowId::new("mayus").expect("id"))
+            .expect("por id");
+        assert_eq!(show.file_name, "Canto.SHOW");
+        assert!(show.error.is_none());
+        assert!(data.load_show(&ShowId::new("mayus").expect("id")).is_ok());
+    }
+
+    #[test]
+    fn un_archivo_mas_grande_que_el_tope_no_tira_la_carpeta() {
+        let (_dir, root) = temp_root("grande");
+        let shows = root.join(SHOWS_FOLDER);
+        let grande = shows.join("grande.show");
+        write_bytes(&grande, b"");
+        let archivo = std::fs::OpenOptions::new()
+            .write(true)
+            .open(paths::path_for_os(&grande))
+            .expect("abrir");
+        archivo
+            .set_len(crate::MAX_DOCUMENT_BYTES + 1)
+            .expect("sparse");
+        drop(archivo);
+        write_bytes(&shows.join("chico.show"), br#"["chico",{"name":"Chico"}]"#);
+        let data = open_root(&root).expect("el tope no tira la carpeta");
+        let registro = data
+            .list_shows()
+            .iter()
+            .find(|show| show.file_name == "grande.show")
+            .expect("listado");
+        let Some(FileFailure::TooLarge { len, limit }) = &registro.error else {
+            panic!("se esperaba TooLarge, llegó {:?}", registro.error);
+        };
+        assert!(*len > *limit);
+        assert_eq!(*limit, crate::MAX_DOCUMENT_BYTES);
+        assert!(registro.id.is_none());
+        assert!(data.load_show(&ShowId::new("chico").expect("id")).is_ok());
+    }
+
+    /// `readBiblesFolder` (`responsesMain.ts:338-345`) lista `notas.txt`.
+    /// `loadScripture` nunca lo abre. Acá no es una biblia.
+    #[test]
+    fn un_archivo_sin_fsb_no_es_biblia() {
+        let (_dir, root) = temp_root("no-fsb");
+        let bibles = root.join(BIBLES_FOLDER);
+        write_bytes(&bibles.join("notas.txt"), b"no es fsb");
+        write_bytes(
+            &bibles.join("Libro.fsb"),
+            br#"["ok",{"name":"Ok","books":[]}]"#,
+        );
+        let data = open_root(&root).expect("abrir");
+        assert_eq!(data.list_bibles().len(), 1);
+        assert_eq!(data.list_bibles()[0].file_name, "Libro.fsb");
+        assert!(data.read_bible("ok").expect("índice").error.is_none());
+        assert!(
+            data.load_bible("ok")
+                .expect("árbol")
+                .file
+                .bible()
+                .as_valid()
+                .is_some()
+        );
+    }
+
+    /// `Libro.FSB` entra en `readBiblesFolder` (`responsesMain.ts:340-343`).
+    /// `loadScripture` abre `Libro.fsb` (`responsesMain.ts:313`). En ext4
+    /// no es el mismo archivo: se lista y no es legible.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn fsb_en_mayusculas_se_lista_y_no_es_legible() {
+        let (_dir, root) = temp_root("fsb-mayus");
+        let bibles = root.join(BIBLES_FOLDER);
+        write_bytes(
+            &bibles.join("Libro.FSB"),
+            br#"["mayus",{"name":"Mayus","books":[]}]"#,
+        );
+        write_bytes(
+            &bibles.join("Otra.Fsb"),
+            br#"["mixta",{"name":"Mixta","books":[]}]"#,
+        );
+        write_bytes(
+            &bibles.join("bien.fsb"),
+            br#"["bien",{"name":"Bien","books":[]}]"#,
+        );
+        let data = open_root(&root).expect("la mayúscula no tira la carpeta");
+        for nombre in ["Libro.FSB", "Otra.Fsb"] {
+            let biblia = data
+                .list_bibles()
+                .iter()
+                .find(|bible| bible.file_name == nombre)
+                .unwrap_or_else(|| panic!("falta {nombre}"));
+            assert!(biblia.error.is_none(), "{nombre} no es un error de lectura");
+            assert!(biblia.id.is_none());
+            assert!(
+                biblia
+                    .diagnostics
+                    .iter()
+                    .any(|note| note.kind == DiagnosticKind::ScriptureCase),
+                "{nombre}: {:?}",
+                biblia.diagnostics
+            );
+        }
+        assert!(matches!(
+            data.read_bible("mayus"),
+            Err(StoreError::BibleNotFound { .. })
+        ));
+        assert!(matches!(
+            data.read_bible("mixta"),
+            Err(StoreError::BibleNotFound { .. })
+        ));
+        let bien = data.read_bible("bien").expect("minúsculas");
+        assert!(bien.error.is_none());
+        assert!(data.load_bible("bien").is_ok());
+        assert_eq!(data.list_bibles().len(), 3);
+    }
+
+    /// En Windows y en macOS abrir `<tallo>.fsb` es el mismo archivo que
+    /// `Libro.FSB`. `loadScripture` (`responsesMain.ts:313`) lo carga.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn fsb_en_mayusculas_es_legible() {
+        let (_dir, root) = temp_root("fsb-mayus");
+        let bibles = root.join(BIBLES_FOLDER);
+        write_bytes(
+            &bibles.join("Libro.FSB"),
+            br#"["mayus",{"name":"Mayus","books":[]}]"#,
+        );
+        write_bytes(
+            &bibles.join("Otra.Fsb"),
+            br#"["mixta",{"name":"Mixta","books":[]}]"#,
+        );
+        let data = open_root(&root).expect("abrir");
+        for (nombre, id) in [("Libro.FSB", "mayus"), ("Otra.Fsb", "mixta")] {
+            let biblia = data
+                .list_bibles()
+                .iter()
+                .find(|bible| bible.file_name.eq_ignore_ascii_case(nombre))
+                .unwrap_or_else(|| panic!("falta {nombre}"));
+            assert!(
+                biblia
+                    .diagnostics
+                    .iter()
+                    .all(|note| note.kind != DiagnosticKind::ScriptureCase),
+                "{nombre}: {:?}",
+                biblia.diagnostics
+            );
+            let leida = data.read_bible(id).expect(nombre);
+            assert!(leida.error.is_none());
+            assert!(data.load_bible(id).is_ok());
+        }
     }
 
     #[test]

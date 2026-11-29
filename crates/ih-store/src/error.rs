@@ -126,6 +126,10 @@ pub enum FileFailure {
     Parse(ParseError),
     #[error(transparent)]
     Io(IoFailure),
+    /// `metadata().len()` o la lectura pasaron [`crate::MAX_DOCUMENT_BYTES`].
+    /// FreeShow no tiene este tope.
+    #[error("el archivo pesa {len} bytes y el tope es {limit}")]
+    TooLarge { len: u64, limit: u64 },
 }
 
 impl FileFailure {
@@ -160,8 +164,10 @@ pub enum StoreError {
     },
 
     /// La búsqueda por nombre cayó en más de un archivo con la misma clave
-    /// NFC + minúsculas. La carpeta igual abrió: los archivos están en la lista,
-    /// cada uno con un [`ih_model::DiagnosticKind::NameCollision`].
+    /// NFC + minúsculas. Solo aplica a `shows_named` y `bibles_named`.
+    /// `read_show` y `read_bible` siguen por id: la UI usa el id, nunca el
+    /// nombre. La carpeta igual abrió y los archivos están en la lista, cada
+    /// uno con un [`ih_model::DiagnosticKind::NameCollision`].
     #[error("el nombre {name} es ambiguo en {kind}")]
     AmbiguousName {
         kind: EntryKind,
@@ -176,11 +182,27 @@ pub enum StoreError {
     #[error("hay más de un show con el id {id}")]
     DuplicateShowId { id: ShowId, paths: Vec<Utf8PathBuf> },
 
+    /// `load_show` no pudo parsear el archivo. El índice igual lo lista.
+    #[error("no se pudo cargar el show {id}")]
+    ShowLoad {
+        id: ShowId,
+        #[source]
+        failure: FileFailure,
+    },
+
     #[error("no está la biblia {id}")]
     BibleNotFound { id: String },
 
     #[error("hay más de una biblia con el id {id}")]
     DuplicateBibleId { id: String, paths: Vec<Utf8PathBuf> },
+
+    /// `load_bible` no pudo parsear el archivo. El índice igual lo lista.
+    #[error("no se pudo cargar la biblia {id}")]
+    BibleLoad {
+        id: String,
+        #[source]
+        failure: FileFailure,
+    },
 
     #[error("no está el proyecto {id}")]
     ProjectNotFound { id: String },

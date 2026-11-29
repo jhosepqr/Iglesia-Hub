@@ -35,8 +35,24 @@ pub enum DiagnosticKind {
     /// FreeShow lo leería como Infinity y al guardar escribiría `null`.
     NumberOutOfRange,
     /// Dos archivos de la carpeta comparten la clave NFC + minúsculas.
+    ///
+    /// Es un aviso de Iglesia Hub. FreeShow no lo tiene: `normalizeFileNameForMatch`
+    /// (`src/electron/utils/files.ts:822`, `main`) solo se usa en `fileNamesMatch`
+    /// (`files.ts:819`), y eso solo en la búsqueda de medios perdidos
+    /// (`files.ts:923`), no al cargar shows. En Linux `A.show` y `a.show` son
+    /// dos shows válidos: los dos se listan, `read_show` los encuentra por id
+    /// y `load_show` parsea cada uno. La UI usa el id, nunca el nombre, así
+    /// que ninguno queda
+    /// inaccesible. `AmbiguousName` solo aplica a la búsqueda por nombre.
     /// Lo escribe `ih-store` sobre el registro. El parser de un JSON no lo emite.
     NameCollision,
+    /// El archivo está en la lista de biblias, pero `loadScripture`
+    /// (`src/electron/IPC/responsesMain.ts:311-319`, `main`) abre
+    /// `<tallo>.fsb` con la extensión en minúsculas. En este sistema de
+    /// archivos ese path no es este archivo. `readBiblesFolder`
+    /// (`responsesMain.ts:338-345`) igual lo lista. Lo escribe `ih-store`.
+    /// El parser de un JSON no lo emite.
+    ScriptureCase,
 }
 
 /// Resultado de leer: el valor y los avisos, en ese orden de recorrido.
@@ -86,6 +102,9 @@ fn raw_message(kind: DiagnosticKind) -> &'static str {
         DiagnosticKind::DuplicateKey => "clave duplicada; queda la última",
         DiagnosticKind::NumberOutOfRange => "el número no entra en f64; se conserva el token",
         DiagnosticKind::NameCollision => "el nombre del archivo colisiona con otro",
+        DiagnosticKind::ScriptureCase => {
+            "loadScripture abre <tallo>.fsb en minúsculas y este archivo no es ese path"
+        }
     }
 }
 

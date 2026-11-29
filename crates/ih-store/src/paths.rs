@@ -10,8 +10,11 @@
 use crate::error::StoreError;
 use camino::{Utf8Path, Utf8PathBuf};
 use std::fs::OpenOptions;
+use std::io::Read;
 use std::path::PathBuf;
 
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 
@@ -140,15 +143,60 @@ pub(crate) fn open_shared(path: &Utf8Path) -> std::io::Result<std::fs::File> {
     options.open(path_for_os(path))
 }
 
-pub(crate) fn read_shared(path: &Utf8Path) -> std::io::Result<Vec<u8>> {
-    let mut file = open_shared(path)?;
+/// Tope de un `.show`, un `.fsb` o un JSON de `Config`. FreeShow no lo tiene.
+pub const MAX_DOCUMENT_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Lee el archivo entero, con tope.
+///
+/// Primero mira `metadata().len()`. Si pasa el tope, no lee. Igual usa
+/// `take(tope + 1)`: si el archivo crece entre el stat y la lectura, no se
+/// carga más que el tope.
+pub(crate) fn read_shared(path: &Utf8Path) -> Result<Vec<u8>, crate::FileFailure> {
+    if let Ok(meta) = metadata(path) {
+        let len = meta.len();
+        if len > MAX_DOCUMENT_BYTES {
+            return Err(crate::FileFailure::TooLarge {
+                len,
+                limit: MAX_DOCUMENT_BYTES,
+            });
+        }
+    }
+    let file = open_shared(path).map_err(|error| crate::FileFailure::io(&error))?;
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut file, &mut bytes)?;
+    std::io::Read::take(file, MAX_DOCUMENT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| crate::FileFailure::io(&error))?;
+    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+        let len = metadata(path)
+            .map(|meta| meta.len())
+            .unwrap_or(bytes.len() as u64);
+        return Err(crate::FileFailure::TooLarge {
+            len,
+            limit: MAX_DOCUMENT_BYTES,
+        });
+    }
     Ok(bytes)
 }
 
 pub(crate) fn metadata(path: &Utf8Path) -> std::io::Result<std::fs::Metadata> {
     std::fs::metadata(path_for_os(path))
+}
+
+/// El mismo archivo, por dispositivo e inodo. En APFS insensible,
+/// `Libro.fsb` y `Libro.FSB` coinciden. En ext4, no.
+///
+/// En Windows `file_index` es API de nightly (`windows_by_handle`). Ahí la
+/// decisión está en [`crate::scan::is_scripture_load_target`]: el nombre
+/// solo difiere en mayúsculas.
+#[cfg(unix)]
+pub(crate) fn same_file(left: &Utf8Path, right: &Utf8Path) -> bool {
+    let Ok(left_meta) = metadata(left) else {
+        return false;
+    };
+    let Ok(right_meta) = metadata(right) else {
+        return false;
+    };
+    (left_meta.dev(), left_meta.ino()) == (right_meta.dev(), right_meta.ino())
 }
 
 pub(crate) fn read_dir(path: &Utf8Path) -> std::io::Result<std::fs::ReadDir> {

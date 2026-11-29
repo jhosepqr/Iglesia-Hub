@@ -33,24 +33,39 @@
 //!
 //! # Qué archivos entran
 //!
-//! `loadShows` y `loadShowsAsync` en `src/electron/utils/files.ts` listan con
+//! Shows. `name.toLowerCase().endsWith(".show")` está en
+//! `src/electron/utils/files.ts:1081`, `:1211` y `:1271` (`main`):
+//! `bundleMediaFiles`, `loadShows` y `loadShowsAsync`. Listan con
 //! `readFolder` (`fs.readdirSync` / `fs.readdir`: no saltea ocultos ni el
-//! atributo hidden) y se quedan con
-//! `name.toLowerCase().endsWith(".show")` y un tallo no vacío
-//! (`name.slice(0, -5)`). Entra `.oculto.show` y `~$Canto.show`. No entra un
-//! nombre que no termina en `.show`: `notas.txt`, `Thumbs.db`,
-//! `desktop.ini`, `.DS_Store`, `Canto.show.tmp-<id>`, `Canto.show~`,
-//! `Canto.tmp`. El archivo que se llama exactamente `.show` tampoco: el
-//! tallo queda vacío.
+//! atributo hidden) y descartan el tallo vacío (`slice(0, -5)`). Entra
+//! `.oculto.show` y `~$Canto.show`. No entra un nombre que no termina en
+//! `.show`: `notas.txt`, `Thumbs.db`, `desktop.ini`, `.DS_Store`,
+//! `Canto.show.tmp-<id>`, `Canto.show~`, `Canto.tmp`. El archivo que se
+//! llama exactamente `.show` tampoco. El id sale del JSON de la tupla
+//! (`loadShows`, `files.ts:1235`), así que se lee el archivo que devolvió
+//! `readdir` aunque la extensión sea `.SHOW`.
 //!
 //! Un directorio cuyo nombre termina en `.show` no es un show. `readFile` en
 //! el mismo archivo devuelve `""` cuando `lstat` dice que es un directorio,
 //! y `loadShows` no lo agrega.
 //!
-//! `readBiblesFolder` en `src/electron/IPC/responsesMain.ts` usa el mismo
-//! `readFolder` y le saca el sufijo `.fsb`. Acá se indexa el archivo cuyo
-//! nombre termina en `.fsb` (mayúsculas o minúsculas), que es el que después
-//! se abre como biblia (`name + ".fsb"`).
+//! Biblias. `readBiblesFolder` (`src/electron/IPC/responsesMain.ts:338-345`,
+//! `main`) lista todo lo que devuelve `readFolder` y solo le saca
+//! `/\.fsb$/i` al nombre. `loadScripture` (`responsesMain.ts:311-319`) abre
+//! `path.join(bibleFolder, msg.name + ".fsb")`: la extensión es `.fsb` en
+//! minúsculas, literal. En un sistema de archivos sensible a mayúsculas,
+//! `Libro.FSB` aparece en la lista y no carga. En Windows y en macOS, abrir
+//! `<tallo>.fsb` es el mismo archivo y sí carga.
+//!
+//! Acá una biblia entra al índice si el nombre termina en `.fsb` sin importar
+//! mayúsculas y el tallo no está vacío. Es legible si abrir `<tallo>.fsb`
+//! es ese archivo en este sistema de archivos. `Libro.FSB` y `Libro.Fsb`
+//! que no abren así quedan listados, con
+//! [`ih_model::DiagnosticKind::ScriptureCase`], sin parsear y sin id: no se
+//! ocultan y no tiran la carpeta. Un archivo sin sufijo `.fsb` (`notas.txt`)
+//! no se indexa. `readBiblesFolder` sí lo devolvería; es una divergencia
+//! deliberada con `responsesMain.ts:338-345`, porque `loadScripture` nunca
+//! lo abre.
 //!
 //! Un symlink a un archivo se sigue. Un symlink roto con la extensión
 //! correcta queda en la lista, con error de I/O, y la carpeta sigue.
@@ -60,40 +75,65 @@
 //!
 //! # Ids y nombres
 //!
+//! `open_root` no arma el árbol. De cada show y cada biblia lee hasta el
+//! `id` y el primer `name` string del objeto de arriba (bloques de 8 KiB,
+//! y corta ahí). Si el objeto trae dos `name`, el índice se queda con el
+//! primero; el parseo completo, en `load_show` / `load_bible`, es last-wins.
+//! El costo es lineal en esos bytes: si `name` está antes de
+//! `slides` o de `books`, el resto del archivo no se lee. Si `name` viene
+//! después, esos bytes se saltean sin construir el modelo. La memoria extra
+//! del índice es el id y el nombre. [`DataRoot::load_show`] y
+//! [`DataRoot::load_bible`] parsean el archivo completo cuando se piden.
+//!
 //! `read_show` busca por el id de la tupla, no por el nombre del archivo.
 //! Un id vacío no entra al índice (FreeShow lo reescribiría; acá no).
-//! Dos archivos con el mismo id se listan los dos y `read_show` devuelve
-//! [`StoreError::DuplicateShowId`]. El disco no se toca.
+//! Dos archivos con el mismo id se listan los dos y `read_show` /
+//! `load_show` devuelven [`StoreError::DuplicateShowId`]. El disco no se toca.
 //!
-//! La colisión de *nombres de archivo* no corta `open_root`. La clave es NFC
-//! y después `to_lowercase` (el `normalize("NFC").toLowerCase()` de
-//! `normalizeFileNameForMatch` en `files.ts`). `A.show` / `a.show` y
-//! `Canción.show` en NFC y en NFD caen en la misma clave. Los dos quedan
-//! listados, cada uno con un [`ih_model::DiagnosticKind::NameCollision`].
-//! [`DataRoot::shows_named`] y [`DataRoot::bibles_named`] devuelven
-//! [`StoreError::AmbiguousName`] con los paths. No se elige un archivo ni se
-//! funden los ids. La clave no se escribe. Dos archivos con tallos distintos
-//! y el mismo `name` de JSON no son esta colisión: la búsqueda los devuelve
-//! a los dos.
+//! La colisión de *nombres de archivo* no corta `open_root` y no es una regla
+//! de FreeShow. `normalizeFileNameForMatch` (`files.ts:822`) solo se usa en
+//! `fileNamesMatch` (`files.ts:819`), y eso solo al buscar un medio perdido
+//! (`files.ts:923`). Al cargar, `A.show` y `a.show` en Linux son dos shows
+//! válidos. Acá los dos se listan, [`DataRoot::read_show`] los encuentra por
+//! id y [`DataRoot::load_show`] parsea cada uno. El
+//! [`ih_model::DiagnosticKind::NameCollision`] es
+//! solo un aviso nuestro: la UI usa el id, nunca el nombre, así que ninguno
+//! queda inaccesible. [`DataRoot::shows_named`] y [`DataRoot::bibles_named`]
+//! devuelven [`StoreError::AmbiguousName`] cuando la búsqueda es por ese
+//! nombre. La clave (NFC y después `to_lowercase`; `ß` no pasa a `ss`) no se
+//! escribe. Dos archivos con tallos distintos y el mismo `name` de JSON no
+//! son esta colisión: la búsqueda los devuelve a los dos.
 //!
 //! Un `.show` que FreeShow rescataría (`parseJSON`: clave repetida o el
-//! corte en el primer `}}]`) se carga con [`ih_model::parse_show_compat`].
-//! El aviso queda en el registro. El archivo original sigue igual.
+//! corte en el primer `}}]`) se carga en [`DataRoot::load_show`] con
+//! [`ih_model::parse_show_compat`]. El aviso queda en [`crate::LoadedShow`].
+//! El índice no rescata: si el `id` y el `name` están antes del corte, el
+//! registro igual los tiene. El archivo original sigue igual.
 //!
-//! Un archivo que no parsea (show, biblia o JSON de Config) deja su
-//! [`FileFailure`] en ese registro. El resto de la carpeta carga.
+//! # Tope de tamaño
+//!
+//! [`MAX_DOCUMENT_BYTES`] es 256 MiB, el mismo para `.show`, `.fsb` y los
+//! JSON de Config. FreeShow no tiene tope: es una divergencia deliberada.
+//! Antes de leer se mira `metadata().len()`. Si pasa el tope, el registro
+//! queda con [`FileFailure::TooLarge`] y `open_root` sigue. La lectura usa
+//! `take(tope + 1)` por si el archivo crece entre el stat y el `read`.
+//!
+//! Un archivo que no se puede indexar (show, biblia o JSON de Config) deja
+//! su [`FileFailure`] en ese registro. El resto de la carpeta carga.
 
 #![forbid(unsafe_code)]
 
 mod document;
 mod error;
+mod header;
 mod paths;
 mod root;
 mod scan;
 
 pub use document::{
-    BIBLES_FOLDER, BibleRecord, CONFIG_FOLDER, ConfigFiles, Document, ProjectRef, SHOWS_FOLDER,
-    ShowRecord, StartupConfig,
+    BIBLES_FOLDER, BibleRecord, CONFIG_FOLDER, ConfigFiles, Document, LoadedBible, LoadedShow,
+    ProjectRef, SHOWS_FOLDER, ShowRecord, StartupConfig,
 };
 pub use error::{DocumentKind, EntryKind, FileFailure, IoFailure, ShowId, StoreError};
+pub use paths::MAX_DOCUMENT_BYTES;
 pub use root::{DataRoot, open_root};
