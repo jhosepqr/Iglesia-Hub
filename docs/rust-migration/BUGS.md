@@ -45,9 +45,9 @@ Lo acordado para la Etapa 2 es otro. El rename sube la `version`. El pendiente s
 
 ## M6. Panic del pin de GPUI en el camino de los displays
 
-Sale de la review del PR #9. El Juez lo dejó como condición bloqueante abierta de la Etapa 3. Bloquea el primer PR de la Etapa 3 que abra la ventana de salida. Se destraba con los parches en el fork de GPUI más un test por cada panic.
+Sale de la review del PR #9. El Juez lo dejó como condición bloqueante abierta de la Etapa 3. Bloquea el primer PR de la Etapa 3 que abra la ventana de salida. Se destraba con el crate `gpui` vendorizado y un test por cada panic.
 
-Con la opción A de [UI.md](./UI.md) §8, consola y proyector comparten el hilo de UI. Un panic ahí se lleva los dos. En el pin `69e2130295c2649963eb639fc70b4f2ee8ea1624` estos puntos pasan a `Result` y `log_err` en el fork (o en un `[patch]` con rev fijo). Cada test simula el unplug y verifica que la consola sigue viva.
+Con la opción A de [UI.md](./UI.md) §8, consola y proyector comparten el hilo de UI. Un panic ahí se lleva los dos. En el pin `69e2130295c2649963eb639fc70b4f2ee8ea1624` estos puntos pasan a `Result` y `log_err`. El `[patch."https://github.com/zed-industries/zed"]` apunta por `path` a `third_party/gpui` y está activo. Cada test simula el unplug y verifica que la consola sigue viva.
 
 Los números se releyeron en ese rev y coinciden. El parche está en `third_party/gpui` (Apache-2.0, `PATCHES.md`). Las decisiones puras están en `src/platform/display_probe.rs`. `ih-gpui-display` las incluye y `cargo test --workspace` las corre en `ubuntu-latest` y en `windows-latest`. No hay job de macOS: el punto de `CGGetActiveDisplayList` corre igual, porque la función no llama al sistema.
 
@@ -56,7 +56,18 @@ Los números se releyeron en ese rev y coinciden. El parche está en `third_part
 - `crates/gpui/src/platform/mac/display.rs:61`, `MacDisplay::all`, `panic!` si `CGGetActiveDisplayList` no devuelve 0. Test: `mac_all_sobrevive_si_cg_get_active_display_list_falla`.
 - Los `expect` de `App::displays()`, que entra por `new_with_handle_and_id`: línea 102 y línea 106. Un test por cada `expect`: `displays_sobrevive_si_get_monitor_info_falla` y `displays_sobrevive_si_el_scale_factor_falla`.
 
-El `[patch."https://github.com/zed-industries/zed"]` queda comentado en el `Cargo.toml` raíz. `gpui` entra con el #8 y el #10. El fork `jhosepqr/zed` existe; la rama `ih-m6` sobre este rev no se pudo pushear desde este entorno. El detalle está en `third_party/gpui/PATCHES.md`. `libc = "=0.2.189"` y `mio = "=1.2.4"` no se mueven.
+No hay fork. `third_party/gpui` es el crate completo de ese rev, con el `Cargo.toml` normalizado (sin `workspace = true`) y estos parches. Las deps internas de Zed (`collections`, `gpui_macros`, `http_client`, `refineable`, `semantic_version`, `sum_tree`, `util`, `util_macros`, `media`, `reqwest_client`) quedan como git del mismo rev; no se vendorizan. `gpui_macros` y `reqwest_client` dependen de `gpui` solo como dev-dependency, así que `cargo build` no se cicla. El detalle y cómo regenerar el árbol están en `third_party/gpui/PATCHES.md`. `libc = "=0.2.189"` y `mio = "=1.2.4"` no se mueven. En el vendor, `libc` queda en `"0.2"`, el valor de Zed.
+
+`gpui::IH_M6_PATCHED` la exporta solo este vendor. El test que la lee desde un crate que depende de `gpui` (para probar que el `[patch]` ganó) queda pendiente en esta base: `ih-ui` entra con el #8. En ese rebase, `crates/ih-ui` suma:
+
+```rust
+#[test]
+fn el_binario_usa_el_gpui_vendorizado() {
+    assert!(gpui::IH_M6_PATCHED);
+}
+```
+
+`third_party/gpui/tests/ih_m6_patched.rs` afirma la misma constante dentro del crate. Corre cuando se testea `gpui`, no en `cargo test --workspace` de esta base.
 
 ## Menores del review de `5ef7341` (`ih-model`)
 

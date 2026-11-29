@@ -1,66 +1,346 @@
 # Parches de Iglesia Hub sobre GPUI `69e2130295c2649963eb639fc70b4f2ee8ea1624`
 
-Rev de upstream: `69e2130295c2649963eb639fc70b4f2ee8ea1624` (tag liviano `gpui-v0.2.2`). No se movió.
+Rev de origen: `69e2130295c2649963eb639fc70b4f2ee8ea1624` (tag liviano `gpui-v0.2.2`). El crate `gpui` de ese rev está vendorizado entero en este directorio. No hay fork de Zed y no se pushea a `jhosepqr/zed`.
 
-Licencia del crate: Apache-2.0. `crates/gpui/LICENSE-APACHE` en ese rev es un symlink a `../../LICENSE-APACHE` (Copyright 2022–2025 Zed Industries, Inc.). Acá el texto está copiado en `third_party/gpui/LICENSE-APACHE`. Un symlink relativo desde esta carpeta caería en el `LICENSE` GPL-3.0 de Iglesia Hub. En el fork de Zed hay que dejar el symlink, o reemplazarlo por este mismo texto. No se reescribe el aviso de copyright de Zed.
+El `[patch."https://github.com/zed-industries/zed"]` del workspace apunta por `path` a este directorio y está activo. Cuando `crates/ih-ui` dependa de ese git (entra con el #8), Cargo reemplaza el paquete `gpui` por este árbol. En esta base el paquete no está en el grafo: el lock anota `[[patch.unused]]` y Cargo avisa. No se fuerza otro enganche.
 
-Cada archivo de este árbol que cambia código de Zed lleva en la cabecera la fecha 2026-11-29 y esta referencia, como pide la Apache-2.0 §4(b).
+## Licencia
 
-## Por qué no está el crate entero
+Apache-2.0. En el pin, `crates/gpui/LICENSE-APACHE` es un symlink a `../../LICENSE-APACHE` (Copyright 2022–2025 Zed Industries, Inc.). Acá es el archivo de verdad: un symlink relativo caería en el `LICENSE` GPL-3.0 de Iglesia Hub. No se reescribe el aviso de Zed.
 
-`gpui` no compila solo. Su `Cargo.toml` hereda `edition`, lints y dependencias del workspace de Zed. En ese rev el workspace declara 197 crates por `path`. Los que `gpui` nombra con `workspace = true` y son de ese árbol, no de crates.io, incluyen `collections`, `gpui_macros`, `http_client`, `refineable`, `semantic_version`, `sum_tree`, `util`, `util_macros`, `media` (macOS) y `reqwest_client` (dev). Esos a su vez heredan el workspace. Vendorear el cierre y reescribir cada `Cargo.toml` arrastra el workspace. No se hizo.
+Cada archivo de este árbol que cambia código de Zed lleva en la cabecera la fecha 2026-11-29 y esta referencia (Apache-2.0 §4(b)). El resto del árbol es el rev, sin tocar.
 
-El fork `https://github.com/jhosepqr/zed` existe (creado en esta corrida, padre `zed-industries/zed`). La rama `ih-m6` sobre el rev pin no se pudo pushear desde este entorno: la credencial de git del agente tiene `push: false` en ese repo, y la API disponible para crear ramas solo resuelve `refs/heads/<nombre>`, no un SHA. Queda para Antony, que es el dueño de la cuenta:
+`libc` en el `Cargo.toml` de este crate queda `"0.2"`, el valor del workspace de Zed en ese rev. No es `=0.2.189`. Ese pin, y `mio = "=1.2.4"`, viven en el workspace de Iglesia Hub cuando entra el #8. Este PR no los declara ni los mueve.
+
+## `Cargo.toml`
+
+Se sacó todo `workspace = true`.
+
+- `edition` pasa a `"2024"`.
+- `[lints]` copia `workspace.lints` de Zed en ese rev (`unexpected_cfgs` allow, y los deny/allow de clippy de Zed). No hereda los lints de Iglesia Hub: `unsafe_code = "forbid"` no compila este crate.
+- Cada dependencia de crates.io queda con la versión y las features del `workspace.dependencies` de Zed. `windows` queda en `0.61` con las 46 features de esa tabla.
+- Los crates internos de Zed no se vendorizan. Se declaran `git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624"`:
+
+  - `collections` (también `version = "0.1.0"`)
+  - `gpui_macros`
+  - `http_client`
+  - `refineable` (adentro del git depende de `derive_refineable`; no hace falta listarlo acá)
+  - `semantic_version`
+  - `sum_tree`
+  - `util` (adentro del git depende de `collections` y, con la feature, de `util_macros`)
+  - `util_macros` (adentro del git depende de `perf`)
+  - `media` (solo macOS)
+  - `reqwest_client` (dev-dependency)
+
+`gpui_macros` y `reqwest_client` dependen de `gpui` solo como dev-dependency. `cargo build` no arma un ciclo. El `[patch]` redirige ese `gpui` de vuelta a este path si alguien testea esos crates. Ninguna dependencia normal de este crate depende de `gpui`. No hizo falta vendorizar otro crate.
+
+`scap` sigue opcional, con el git que ya tenía Zed. La feature `screen-capture` queda apagada, igual que en el #8, y esa URL no entra al grafo.
+
+## Marca del vendor
+
+`src/gpui.rs` exporta `pub const IH_M6_PATCHED: bool = true`. El pin no la tiene. `tests/ih_m6_patched.rs` la lee como crate externo. Corre con `cargo test -p gpui --test ih_m6_patched`, no con `cargo test --workspace` de esta base.
+
+El test que pide el Juez, en un crate que depende de `gpui` por el git y por lo tanto pasa por el `[patch]`, queda pendiente hasta el rebase sobre el #8. Ahí `crates/ih-ui` suma:
+
+```rust
+#[test]
+fn el_binario_usa_el_gpui_vendorizado() {
+    assert!(gpui::IH_M6_PATCHED);
+}
+```
+
+## Cómo regenerar
+
+Sobre un checkout de `zed-industries/zed` en el rev:
 
 ```bash
-git clone https://github.com/jhosepqr/zed
-cd zed
-git checkout -b ih-m6 69e2130295c2649963eb639fc70b4f2ee8ea1624
-# desde el checkout de Iglesia Hub:
-cp third_party/gpui/src/platform.rs crates/gpui/src/platform.rs
-cp third_party/gpui/src/platform/display_probe.rs crates/gpui/src/platform/display_probe.rs
-cp third_party/gpui/src/platform/windows/display.rs crates/gpui/src/platform/windows/display.rs
-cp third_party/gpui/src/platform/windows/events.rs crates/gpui/src/platform/windows/events.rs
-cp third_party/gpui/src/platform/mac/display.rs crates/gpui/src/platform/mac/display.rs
-cp third_party/gpui/PATCHES.md crates/gpui/PATCHES.md
-git add crates/gpui
-git commit -m "gpui: M6, displays sin panic"
-git push -u origin ih-m6
+git archive 69e2130295c2649963eb639fc70b4f2ee8ea1624 crates/gpui | tar -x -C /tmp/gpui-src --strip-components=2
+# LICENSE-APACHE del pin es un symlink. Copiar el texto Apache del repo, no el symlink.
+cp /tmp/zed/LICENSE-APACHE third_party/gpui/LICENSE-APACHE
 ```
 
-No hace falta otro fork. No se reemplaza `crates/gpui/LICENSE-APACHE` si sigue siendo el symlink al Apache-2.0 de Zed.
+Después, volver a aplicar los diffs de abajo (o copiar los archivos ya parcheados de este árbol) y reexpandir el `Cargo.toml` con los valores de `[workspace.dependencies]` y `[workspace.lints]` de ese mismo `Cargo.toml` raíz. Los crates con `path` pasan al git de arriba. El resto de los archivos del crate no se edita.
 
-`libc` en el `Cargo.toml` de Zed, en este rev, es `libc = "0.2"`, no `=0.2.189`. Este parche no lo toca. En Iglesia Hub los pins `libc = "=0.2.189"` y `mio = "=1.2.4"` entran con el #8 y este PR no los declara ni los mueve. El lock de este PR no cambia la versión de `libc` ni agrega `mio`.
+## Qué cambia cada parche de código
 
-## Cómo se engancha después del rebase
+Los números de línea de M6 son los del pin, antes del parche.
 
-`gpui` todavía no está en el workspace de `rust-migration`. El bloque comentado del `Cargo.toml` raíz es el `[patch]`. Cuando el #8 y el #10 estén debajo, `crates/ih-ui` depende de `https://github.com/zed-industries/zed` en este rev. Ahí se descomenta, con el rev del commit de `ih-m6` (no el pin pelado: el pin no tiene el parche):
-
-```toml
-[patch."https://github.com/zed-industries/zed"]
-gpui = { git = "https://github.com/jhosepqr/zed", rev = "<commit de ih-m6>" }
-```
-
-`deny.toml` en el #8 ya permite el git de `zed-industries/zed` con este rev. Hay que sumar la URL del fork, con el rev de `ih-m6`, al `allow-git`. `required-git-spec = "rev"` sigue igual. Este PR no abre ese `allow-git`: en la base está vacío y `gpui` no está en el grafo.
-
-## Archivo nuevo
-
-`src/platform/display_probe.rs` no existe en el pin. Lo compila `mod display_probe` en `platform.rs` (en todos los targets; en Linux el módulo lleva `#[allow(dead_code)]` porque windows y mac están detrás de `cfg`). `ih-gpui-display` lo incluye y lo testea, así que `cargo test --workspace` corre las mismas funciones en `ubuntu-latest` y `windows-latest` sin compilar GPUI.
-
-Funciones:
-
-- `probe_monitor_info` — `BOOL` de `GetMonitorInfo`
-- `probe_display_index` — índice de `EnumDisplayMonitors`, o `None`
-- `probe_scale_factor` — par `dpi_x`/`dpi_y`, o el fallo de `GetDpiForMonitor`
-- `new_with_handle_from_os` — líneas 67, 73 y 75
-- `new_with_handle_and_id_from_os` — líneas 102 y 106
-- `mac_active_display_list` — código de `CGGetActiveDisplayList`
-- `active_display_len` — no hace `set_len` por encima de la capacidad
-- `display_change_from_os` — decisión de `handle_display_change_msg`
+- `src/platform/display_probe.rs` es nuevo. Funciones puras: `probe_monitor_info`, `probe_display_index`, `probe_scale_factor`, `new_with_handle_from_os` (líneas 67, 73 y 75), `new_with_handle_and_id_from_os` (líneas 102 y 106), `mac_active_display_list` (línea 61), `active_display_len` (no hace `set_len` por encima de la capacidad si Core Graphics reporta más de 32) y `display_change_from_os`. `ih-gpui-display` las incluye y las testea en Linux y Windows.
+- `src/platform.rs` declara `mod display_probe` en todos los targets, con `#[allow(dead_code)]` porque en Linux los call sites de Windows y macOS no están.
+- `src/platform/windows/display.rs`: `new_with_handle` y `new_with_handle_and_id` devuelven `anyhow::Result`. `GetMonitorInfo` en falso, el índice ausente y el DPI que no llega son `Err`. `get_scale_factor_for_monitor` devuelve `Err` si el DPI no es cuadrado, en vez de `assert_eq!`. `displays` hace `log_err` y sigue.
+- `src/platform/windows/events.rs`: `handle_move` y `handle_display_change_msg` usan `log_err`. La decisión del mensaje sale de `display_change_from_os`. El `bool` de `is_ok` se toma antes del `match` porque en edition 2024 un borrow en el scrutinee vive todo el match, y los brazos mueven el `Result`.
+- `src/platform/mac/display.rs`: si `CGGetActiveDisplayList` no devuelve 0, `log_err` y la lista queda vacía. `set_len` usa `active_display_len`.
+- `src/gpui.rs`: la constante `IH_M6_PATCHED`.
 
 ## Diffs contra el rev
 
-Los paths son los del árbol de Zed. El texto nuevo es el de este directorio, con el mismo path relativo bajo `src/`.
+### `crates/gpui/Cargo.toml`
+
+```diff
+--- a/crates/gpui/Cargo.toml
++++ b/crates/gpui/Cargo.toml
+@@ -1,7 +1,15 @@
++# Modified by Iglesia Hub on 2026-11-29.
++# See PATCHES.md.
++# `edition` y los `[lints]` salen del workspace de Zed en el rev
++# 69e2130295c2649963eb639fc70b4f2ee8ea1624. Cada `workspace = true`
++# quedó en el valor concreto de ese workspace. Los crates internos
++# de Zed no se vendorizan: son git de ese mismo rev. `libc` queda
++# en `"0.2"`, el valor de Zed. El pin `libc = "=0.2.189"` de Iglesia
++# Hub no se escribe acá.
+ [package]
+ name = "gpui"
+ version = "0.2.2"
+-edition.workspace = true
++edition = "2024"
+ authors = ["Nathan Sobo <nathan@zed.dev>"]
+ description = "Zed's GPU-accelerated UI framework"
+ repository = "https://github.com/zed-industries/zed"
+@@ -13,8 +21,22 @@
+ categories = ["gui"]
+ 
+ 
+-[lints]
+-workspace = true
++[lints.rust]
++unexpected_cfgs = { level = "allow" }
++
++[lints.clippy]
++dbg_macro = "deny"
++todo = "deny"
++declare_interior_mutable_const = "deny"
++redundant_clone = "deny"
++disallowed_methods = "deny"
++style = { level = "allow", priority = -1 }
++type_complexity = "allow"
++let_underscore_future = "allow"
++single_range_in_vec_init = "allow"
++too_many_arguments = "allow"
++large_enum_variant = "allow"
++nonminimal_bool = "allow"
+ 
+ [features]
+ default = ["font-kit", "wayland", "x11", "windows-manifest"]
+@@ -83,84 +105,84 @@
+ doctest = false
+ 
+ [dependencies]
+-anyhow.workspace = true
++anyhow = "1.0.86"
+ async-task = "4.7"
+ backtrace = { version = "0.3", optional = true }
+-blade-graphics = { workspace = true, optional = true }
+-blade-macros = { workspace = true, optional = true }
+-blade-util = { workspace = true, optional = true }
++blade-graphics = { version = "0.7.0", optional = true }
++blade-macros = { version = "0.3.0", optional = true }
++blade-util = { version = "0.3.0", optional = true }
+ bytemuck = { version = "1", optional = true }
+-collections.workspace = true
+-ctor.workspace = true
+-derive_more.workspace = true
++collections = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", version = "0.1.0" }
++ctor = "0.4.0"
++derive_more = "0.99.17"
+ etagere = "0.2"
+-futures.workspace = true
+-gpui_macros.workspace = true
+-http_client.workspace = true
+-image.workspace = true
+-inventory.workspace = true
+-itertools.workspace = true
+-log.workspace = true
++futures = "0.3"
++gpui_macros = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
++http_client = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
++image = "0.25.1"
++inventory = "0.3.19"
++itertools = "0.14.0"
++log = { version = "0.4.16", features = ["kv_unstable_serde", "serde"] }
+ num_cpus = "1.13"
+ parking = "2.0.0"
+-parking_lot.workspace = true
+-postage.workspace = true
+-profiling.workspace = true
+-rand = { optional = true, workspace = true }
++parking_lot = "0.12.1"
++postage = { version = "0.5", features = ["futures-traits"] }
++profiling = "1"
++rand = { version = "0.9", optional = true }
+ raw-window-handle = "0.6"
+-refineable.workspace = true
++refineable = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
+ resvg = { version = "0.45.0", default-features = false, features = [
+     "text",
+     "system-fonts",
+     "memmap-fonts",
+ ] }
+ usvg = { version = "0.45.0", default-features = false }
+-util_macros.workspace = true
+-schemars.workspace = true
++util_macros = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
++schemars = { version = "1.0", features = ["indexmap2"] }
+ seahash = "4.1"
+-semantic_version.workspace = true
+-serde.workspace = true
+-serde_json.workspace = true
+-slotmap.workspace = true
+-smallvec.workspace = true
+-smol.workspace = true
+-stacksafe.workspace = true
+-strum.workspace = true
+-sum_tree.workspace = true
++semantic_version = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
++serde = { version = "1.0.221", features = ["derive", "rc"] }
++serde_json = { version = "1.0.144", features = ["preserve_order", "raw_value"] }
++slotmap = "1.0.6"
++smallvec = { version = "1.6", features = ["union"] }
++smol = "2.0"
++stacksafe = "0.1"
++strum = { version = "0.27.2", features = ["derive"] }
++sum_tree = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
+ taffy = "=0.9.0"
+-thiserror.workspace = true
+-util.workspace = true
+-uuid.workspace = true
++thiserror = "2.0.12"
++util = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
++uuid = { version = "1.1.2", features = ["v4", "v5", "v7", "serde"] }
+ waker-fn = "1.2.0"
+ lyon = "1.0"
+-libc.workspace = true
++libc = "0.2"
+ pin-project = "1.1.10"
+ 
+ [target.'cfg(target_os = "macos")'.dependencies]
+ block = "0.1"
+-cocoa.workspace = true
+-cocoa-foundation.workspace = true
+-core-foundation.workspace = true
+-core-foundation-sys.workspace = true
++cocoa = "=0.26.0"
++cocoa-foundation = "=0.2.0"
++core-foundation = "=0.10.0"
++core-foundation-sys = "0.8.6"
+ core-graphics = "0.24"
+-core-video.workspace = true
++core-video = { version = "0.4.3", features = ["metal"] }
+ core-text = "21"
+ # WARNING: If you change this, you must also publish a new version of zed-font-kit to crates.io
+ font-kit = { git = "https://github.com/zed-industries/font-kit", rev = "110523127440aefb11ce0cf280ae7c5071337ec5", package = "zed-font-kit", version = "0.14.1-zed", optional = true }
+ foreign-types = "0.5"
+-log.workspace = true
+-media.workspace = true
+-objc.workspace = true
++log = { version = "0.4.16", features = ["kv_unstable_serde", "serde"] }
++media = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624" }
++objc = "0.2"
+ objc2 = { version = "0.6", optional = true }
+ objc2-metal = { version = "0.3", optional = true }
+ #TODO: replace with "objc2"
+-metal.workspace = true
++metal = "0.29"
+ 
+ [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))'.dependencies]
+ pathfinder_geometry = "0.5"
+ 
+ [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))'.dependencies]
+-scap = { workspace = true, optional = true }
++scap = { git = "https://github.com/zed-industries/scap", rev = "4afea48c3b002197176fb19cd0f9b180dd36eaac", default-features = false, package = "zed-scap", version = "0.0.8-zed", optional = true }
+ 
+ [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+ # Always used
+@@ -171,10 +193,10 @@
+ ] }
+ 
+ # Used in both windowing options
+-ashpd = { workspace = true, optional = true }
+-blade-graphics = { workspace = true, optional = true }
+-blade-macros = { workspace = true, optional = true }
+-blade-util = { workspace = true, optional = true }
++ashpd = { version = "0.11", default-features = false, features = ["async-std"], optional = true }
++blade-graphics = { version = "0.7.0", optional = true }
++blade-macros = { version = "0.3.0", optional = true }
++blade-util = { version = "0.3.0", optional = true }
+ bytemuck = { version = "1", optional = true }
+ cosmic-text = { version = "0.14.0", optional = true }
+ # WARNING: If you change this, you must also publish a new version of zed-font-kit to crates.io
+@@ -227,23 +249,23 @@
+ 
+ [target.'cfg(target_os = "windows")'.dependencies]
+ flume = "0.11"
+-rand.workspace = true
+-windows.workspace = true
+-windows-core.workspace = true
++rand = "0.9"
++windows = { version = "0.61", features = ["Foundation_Numerics", "Storage_Search", "Storage_Streams", "System_Threading", "UI_ViewManagement", "Wdk_System_SystemServices", "Win32_Globalization", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_DirectComposition", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Graphics_Hlsl", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_WinRT", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
++windows-core = "0.61"
+ windows-numerics = "0.2"
+ windows-registry = "0.5"
+ 
+ [dev-dependencies]
+ backtrace = "0.3"
+-collections = { workspace = true, features = ["test-support"] }
+-env_logger.workspace = true
+-http_client = { workspace = true, features = ["test-support"] }
++collections = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", version = "0.1.0", features = ["test-support"] }
++env_logger = "0.11"
++http_client = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", features = ["test-support"] }
+ lyon = { version = "1.0", features = ["extra"] }
+-pretty_assertions.workspace = true
+-rand.workspace = true
+-reqwest_client = { workspace = true, features = ["test-support"] }
+-unicode-segmentation.workspace = true
+-util = { workspace = true, features = ["test-support"] }
++pretty_assertions = { version = "1.3.0", features = ["unstable"] }
++rand = "0.9"
++reqwest_client = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", features = ["test-support"] }
++unicode-segmentation = "1.10"
++util = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", features = ["test-support"] }
+ 
+ [target.'cfg(target_os = "windows")'.build-dependencies]
+ embed-resource = "3.0"
+@@ -251,10 +273,10 @@
+ [target.'cfg(target_os = "macos")'.build-dependencies]
+ bindgen = "0.71"
+ cbindgen = { version = "0.28.0", default-features = false }
+-naga.workspace = true
++naga = { version = "25.0", features = ["wgsl-in"] }
+ 
+ [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.build-dependencies]
+-naga.workspace = true
++naga = { version = "25.0", features = ["wgsl-in"] }
+ 
+ 
+ [[example]]
+```
+
+### `crates/gpui/src/gpui.rs`
+
+```diff
+--- a/crates/gpui/src/gpui.rs
++++ b/crates/gpui/src/gpui.rs
+@@ -1,3 +1,6 @@
++// Modified by Iglesia Hub on 2026-11-29.
++// See PATCHES.md.
++
+ #![doc = include_str!("../README.md")]
+ #![deny(missing_docs)]
+ #![allow(clippy::type_complexity)] // Not useful, GPUI makes heavy use of callbacks
+@@ -6,6 +9,12 @@
+ 
+ extern crate self as gpui;
+ 
++/// Marca de Iglesia Hub. El pin de Zed no exporta esta constante.
++/// Un crate que depende de gpui la lee para comprobar que el patch
++/// de Cargo resolvió a este árbol y no al git.
++pub const IH_M6_PATCHED: bool = true;
++
++
+ #[macro_use]
+ mod action;
+ mod app;
+```
 
 ### `crates/gpui/src/platform.rs`
 

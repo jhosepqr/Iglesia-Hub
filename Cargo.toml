@@ -28,18 +28,15 @@ repository = "https://github.com/jhosepqr/Iglesia-Hub"
 # si no son exactamente esas versiones. Si no, `cargo update` mueve el
 # lock. Esos pins se mueven juntos con el rev de GPUI.
 #
-# Parche M6, preparado para el rebase sobre #8 y #10. `gpui` todavía no
-# está en este workspace: el pin vive en `crates/ih-ui/Cargo.toml` de
-# esas ramas. Cuando estén debajo, descomentar y poner el rev de
-# `ih-m6`. Hasta entonces Cargo no lo resuelve. La rama sale del rev
-# `69e2130295c2649963eb639fc70b4f2ee8ea1624` con los archivos de
-# `third_party/gpui`. Ver `third_party/gpui/PATCHES.md`.
+# Parche M6, activo. `gpui` todavía no está en el grafo de esta base:
+# el pin entra con el #8 (`crates/ih-ui`). Hasta entonces Cargo avisa
+# que el patch no se usa. El crate vendorizado es el de
+# `69e2130295c2649963eb639fc70b4f2ee8ea1624` más el parche, en
+# `third_party/gpui`. No hay fork. Ver `third_party/gpui/PATCHES.md`.
 # `libc = "=0.2.189"` y `mio = "=1.2.4"` no se tocan en este PR: entran
-# con el #8, en el mismo cambio que el rev de GPUI, y este archivo no
-# los declara.
-#
-# [patch."https://github.com/zed-industries/zed"]
-# gpui = { git = "https://github.com/jhosepqr/zed", rev = "<commit de ih-m6>" }
+# con el #8, y este archivo no los declara.
+[patch."https://github.com/zed-industries/zed"]
+gpui = { path = "third_party/gpui" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
