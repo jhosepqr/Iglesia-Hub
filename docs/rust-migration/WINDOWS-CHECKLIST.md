@@ -132,6 +132,10 @@ N/A: la ventana abre y el renderer sigue siendo el de hardware. GPUI dice `D3D11
 
 No pasa: un texto de panic, la ventana se cierra sin ningún aviso, o el proceso se cuelga y hay que matarlo.
 
+## Pendiente. Medidor en la Iris Xe (M21)
+
+`METER_HZ` del prototipo `crates/ih-ui` está en 1 Hz solo para el gate de CI. En `windows-latest` WARP rasteriza en CPU y una ventana vacía a 30 Hz ya costaba 51,6 % de un núcleo. Antes de cerrar la Etapa 3, en esta notebook, el medidor vuelve a por lo menos 15 a 20 Hz (ideal 30). Se mide la misma tabla: (a) ventana vacía, (b) consola muteada, (c) medidor vivo y (d) ventana vacía con notify a esa misma frecuencia. (c) puede quedar como mucho 10 puntos arriba de (d). Si ahí también sale caro, se ataca con redibujo parcial o entendiendo el costo por cuadro de GPUI. No se baja la frecuencia para entrar en el margen.
+
 ## Planilla
 
 Completá PASA o NO PASA. En C3 también puede ser N/A. En C1 el número en MB. En C2 los segundos. En A1 y A2, la escala que muestra la ventana. En «Ref del run», el commit compilado, que es `17a969c8`. La fuente es el resumen del run: el paso que escribe `git rev-parse HEAD`. El mismo hash está en el log del paso de checkout (`HEAD is now at 17a969c`). No es el hash de la página del run: en un dispatch o en un tag esa página muestra el head de la rama (`bd7b8ddd`/`639b949`).

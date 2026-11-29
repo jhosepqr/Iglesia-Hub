@@ -1,0 +1,1066 @@
+//! Ventana de la consola. Pinta [`crate::state::ConsoleState`] y nada más.
+//! No hay motor, ni cola, ni frames del actor. El fundido pide un cuadro
+//! mientras dura. El medidor es otra vista y se avisa solo, a `METER_HZ`, si hay
+//! señal. GPUI marca sucios a los ancestros de esa vista, así que la raíz es
+//! un contenedor fino: el header, el escenario y los faders quedan cacheados
+//! y no contienen al medidor.
+
+use std::io::Write;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, AnyView, App, Application, Bounds, Context, Entity, FocusHandle, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyleRefinement,
+    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, canvas, div, prelude::*, px,
+    rgb, size,
+};
+
+use crate::size::{WindowMode, WindowSize};
+use crate::state::{
+    ConsoleState, Layer, METER_BAR_PX, METER_TICK, Mixer, Monitor, Picture, drag_follows,
+    format_db, grab_after, meter_bar_px, meter_bars_moved, meter_is_live, meter_levels,
+};
+
+const CANVAS: u32 = 0x12141a;
+const PANEL: u32 = 0x1c1f27;
+const CARD: u32 = 0x262a33;
+const LINE: u32 = 0x3a3f4a;
+const TEXT: u32 = 0xf2f3f5;
+const MUTED: u32 = 0xa8aeb8;
+const PREVIEW: u32 = 0xd4a24c;
+const PROGRAM: u32 = 0xc4453c;
+const INK: u32 = 0x12141a;
+
+const TRACK: f32 = METER_BAR_PX;
+
+/// Alto de los tres faders: dos líneas de 18, tres separaciones de 8, la
+/// pista y el botón de 44. El cache usa este alto fijo: en un acierto GPUI
+/// no vuelve a medir el contenido.
+const FADER_COL_H: f32 = 18.0 + 8.0 + 18.0 + 8.0 + TRACK + 8.0 + 44.0;
+
+pub struct Console {
+    state: ConsoleState,
+    focus: FocusHandle,
+    armed: bool,
+    started: Instant,
+    grab: Option<usize>,
+    header: Entity<Header>,
+    board: Entity<Board>,
+    faders: Entity<Faders>,
+    meter: Entity<Vu>,
+}
+
+struct Header;
+
+struct Board {
+    console: WeakEntity<Console>,
+}
+
+struct Faders {
+    console: WeakEntity<Console>,
+}
+
+struct Vu {
+    started: Instant,
+    gain: f32,
+    ticking: bool,
+    shown: [i32; 2],
+}
+
+pub fn run(window_size: WindowSize, mode: WindowMode) {
+    Application::new().run(move |cx: &mut App| {
+        let options = window_options(window_size, cx);
+        match mode {
+            WindowMode::Empty => {
+                cx.open_window(options, |_, cx| cx.new(|_cx| Empty))
+                    .expect("abrir la ventana vacía");
+            }
+            WindowMode::Pulse => {
+                cx.open_window(options, |_, cx| cx.new(Pulse::new))
+                    .expect("abrir la ventana de pulso");
+            }
+            WindowMode::Console | WindowMode::Muted => {
+                let muted = mode == WindowMode::Muted;
+                cx.open_window(options, move |_, cx| {
+                    cx.new(move |cx| Console::new(cx, muted))
+                })
+                .expect("abrir la ventana de la consola");
+            }
+        }
+        cx.activate(true);
+    });
+}
+
+fn window_options(window_size: WindowSize, cx: &mut App) -> WindowOptions {
+    let bounds = Bounds::centered(
+        None,
+        size(px(window_size.width as f32), px(window_size.height as f32)),
+        cx,
+    );
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Iglesia Hub".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+struct Empty;
+
+fn frame_trace_enabled(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+fn frame_trace() -> bool {
+    static TRACE: OnceLock<bool> = OnceLock::new();
+    *TRACE.get_or_init(|| frame_trace_enabled(std::env::var("IH_FRAME_TRACE").ok().as_deref()))
+}
+
+fn write_frame(enabled: bool, tag: u8, out: &mut impl Write) {
+    if !enabled {
+        return;
+    }
+    let _ = out.write_all(&[tag, b'\n']);
+    let _ = out.flush();
+}
+
+fn note_frame(tag: u8) {
+    if !frame_trace() {
+        return;
+    }
+    let mut out = std::io::stdout().lock();
+    write_frame(true, tag, &mut out);
+}
+
+impl Render for Empty {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        note_frame(b'F');
+        div().size_full().bg(rgb(CANVAS))
+    }
+}
+
+struct Pulse;
+
+impl Pulse {
+    fn new(cx: &mut Context<Self>) -> Self {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(METER_TICK).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Self
+    }
+}
+
+impl Render for Pulse {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        note_frame(b'F');
+        div().size_full().bg(rgb(CANVAS))
+    }
+}
+
+impl Console {
+    fn new(cx: &mut Context<Self>, muted: bool) -> Self {
+        let console = cx.weak_entity();
+        let header = cx.new(|_| Header);
+        let board = cx.new(|_| Board {
+            console: console.clone(),
+        });
+        let faders = cx.new(|_| Faders { console });
+        let meter = cx.new(|_| Vu::new());
+        let mut state = ConsoleState::demo();
+        if muted {
+            state.mute_all();
+        }
+        Self {
+            state,
+            focus: cx.focus_handle(),
+            armed: false,
+            started: Instant::now(),
+            grab: None,
+            header,
+            board,
+            faders,
+            meter,
+        }
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    fn drag_fader(&mut self, index: usize, bounds: &Bounds<Pixels>, at: Point<Pixels>) {
+        let height = bounds.size.height;
+        let ratio = if height == px(0.) {
+            0.0
+        } else {
+            (at.y - bounds.origin.y) / height
+        };
+        self.state.set_fader(index, Mixer::level_from_track(ratio));
+    }
+
+    fn arm(&mut self, window: &mut Window) {
+        if self.armed {
+            return;
+        }
+        self.armed = true;
+        let focus = self.focus.clone();
+        window.on_next_frame(move |window, _| {
+            focus.focus(window);
+        });
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let moved = match event.keystroke.key.as_str() {
+            "left" => self.state.preview_prev(),
+            "right" => self.state.preview_next(),
+            _ => false,
+        };
+        if moved {
+            self.focus.focus(window);
+            self.wake_stage(cx);
+            cx.notify();
+        }
+    }
+
+    fn on_card(
+        &mut self,
+        index: usize,
+        clicks: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if clicks >= 2 {
+            self.state.send_at(index, self.elapsed());
+        } else {
+            self.state.select(index);
+        }
+        self.focus.focus(window);
+        self.wake_stage(cx);
+        cx.notify();
+    }
+
+    fn on_take(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.take_at(self.elapsed());
+        self.focus.focus(window);
+        self.wake_stage(cx);
+        cx.notify();
+    }
+
+    fn on_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.clear_at(self.elapsed());
+        self.focus.focus(window);
+        self.wake_stage(cx);
+        cx.notify();
+    }
+
+    fn wake_stage(&self, cx: &mut Context<Self>) {
+        self.board.update(cx, |_, cx| cx.notify());
+    }
+
+    fn wake_faders(&self, cx: &mut Context<Self>) {
+        self.faders.update(cx, |_, cx| cx.notify());
+    }
+}
+
+impl Render for Console {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        note_frame(b'F');
+        self.arm(window);
+        if self.state.picture(self.elapsed()).progress.is_some() {
+            window.request_animation_frame();
+            let board = self.board.clone();
+            window.on_next_frame(move |_, cx| {
+                board.update(cx, |_, cx| cx.notify());
+            });
+        }
+        let gain = self.state.mixer().meter_gain();
+        self.meter.update(cx, |vu, cx| vu.set_gain(gain, cx));
+        let header = AnyView::from(self.header.clone()).cached(header_cache_style());
+        let stage = AnyView::from(self.board.clone()).cached(stage_cache_style());
+        let audio = self.audio_column();
+        div()
+            .id("consola")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|console, event: &KeyDownEvent, window, cx| {
+                console.on_key(event, window, cx);
+            }))
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(rgb(CANVAS))
+            .text_color(rgb(TEXT))
+            .text_size(px(18.))
+            .child(header)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .gap(px(24.))
+                    .p(px(24.))
+                    .child(stage)
+                    .child(audio),
+            )
+    }
+}
+
+impl Render for Header {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        note_frame(b'H');
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .h(px(72.))
+            .px(px(24.))
+            .gap(px(16.))
+            .bg(rgb(PANEL))
+            .border_b_1()
+            .border_color(rgb(LINE))
+            .child(
+                div()
+                    .text_size(px(30.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child("Iglesia Hub"),
+            )
+            .child(
+                div()
+                    .text_size(px(22.))
+                    .text_color(rgb(MUTED))
+                    .child("Culto del domingo"),
+            )
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .text_color(rgb(MUTED))
+                    .child("prototipo · sin motor"),
+            )
+    }
+}
+
+impl Console {
+    fn stage(&self, now: Duration, cx: &mut Context<Self>) -> AnyElement {
+        let preview = monitor("PREVIEW", PREVIEW, &self.state.preview_monitor());
+        let program = program_monitor(&self.state.picture(now));
+        let cards = self.cards(cx);
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .gap(px(24.))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(24.))
+                    .child(preview)
+                    .child(program),
+            )
+            .child(self.actions(cx))
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .text_color(rgb(MUTED))
+                    .child("← y → cambian la diapositiva de la previa"),
+            )
+            .child(cards)
+            .into_any_element()
+    }
+
+    fn actions(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(16.))
+            .child(action_button(
+                "mandar",
+                "Mandar a programa",
+                PREVIEW,
+                INK,
+                cx.listener(|console, _: &MouseDownEvent, window, cx| {
+                    console.on_take(window, cx);
+                }),
+            ))
+            .child(action_button(
+                "negro",
+                "Negro/Limpiar",
+                CARD,
+                PROGRAM,
+                cx.listener(|console, _: &MouseDownEvent, window, cx| {
+                    console.on_clear(window, cx);
+                }),
+            ))
+            .into_any_element()
+    }
+
+    fn cards(&self, cx: &mut Context<Self>) -> AnyElement {
+        let selected = self.state.preview_slot().map(|slot| slot.show);
+        let on_air = self.state.program_slot().map(|slot| slot.show);
+        let cards: Vec<_> = self
+            .state
+            .shows()
+            .iter()
+            .enumerate()
+            .map(|(index, show)| {
+                (
+                    index,
+                    show.title().to_string(),
+                    show.playback().len(),
+                    selected == Some(index),
+                    on_air == Some(index),
+                )
+            })
+            .collect();
+        let cards = cards
+            .into_iter()
+            .map(|(index, title, count, selected, on_air)| {
+                self.card(index, title, count, selected, on_air, cx)
+            });
+        div()
+            .id("fuentes")
+            .flex_1()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(px(16.))
+                    .children(cards),
+            )
+            .into_any_element()
+    }
+
+    fn card(
+        &self,
+        index: usize,
+        title: String,
+        count: usize,
+        selected: bool,
+        on_air: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let border = if selected { PREVIEW } else { LINE };
+        let mut card = div()
+            .id(("fuente", index))
+            .w(px(300.))
+            .min_h(px(132.))
+            .flex_shrink_0()
+            .p(px(16.))
+            .gap(px(8.))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .rounded_md()
+            .cursor_pointer()
+            .bg(rgb(CARD))
+            .border_2()
+            .border_color(rgb(border))
+            .child(
+                div()
+                    .text_size(px(28.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .text_color(rgb(MUTED))
+                    .child(cuenta(count)),
+            );
+        if on_air {
+            card = card.child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(PROGRAM))
+                    .child("AL AIRE"),
+            );
+        }
+        card.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |console, event: &MouseDownEvent, window, cx| {
+                console.on_card(index, event.click_count, window, cx);
+            }),
+        )
+        .into_any_element()
+    }
+}
+
+fn action_button(
+    id: &'static str,
+    label: &'static str,
+    background: u32,
+    foreground: u32,
+    on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .id(id)
+        .min_h(px(56.))
+        .px(px(24.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .cursor_pointer()
+        .bg(rgb(background))
+        .border_2()
+        .border_color(rgb(if background == CARD {
+            PROGRAM
+        } else {
+            background
+        }))
+        .text_size(px(22.))
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(rgb(foreground))
+        .child(label)
+        .on_mouse_down(MouseButton::Left, on_click)
+        .into_any_element()
+}
+
+fn monitor(label: &'static str, accent: u32, content: &Monitor) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .gap(px(12.))
+        .child(
+            div()
+                .text_size(px(28.))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(accent))
+                .child(label),
+        )
+        .child(widescreen(frame(accent, content)))
+        .into_any_element()
+}
+
+fn program_monitor(picture: &Picture) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .gap(px(12.))
+        .child(
+            div()
+                .text_size(px(28.))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(PROGRAM))
+                .child("PROGRAMA"),
+        )
+        .child(widescreen(program_frame(picture)))
+        .into_any_element()
+}
+
+fn program_frame(picture: &Picture) -> gpui::Div {
+    let mut frame = div()
+        .relative()
+        .w_full()
+        .bg(rgb(CANVAS))
+        .border_2()
+        .border_color(rgb(PROGRAM))
+        .rounded_md()
+        .overflow_hidden();
+    for layer in &picture.layers {
+        frame = frame.child(program_layer(layer));
+    }
+    frame
+}
+
+fn program_layer(layer: &Layer) -> AnyElement {
+    let fill = match &layer.monitor {
+        Monitor::Black => CANVAS,
+        Monitor::Empty | Monitor::Slide { .. } => PANEL,
+    };
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .opacity(layer.opacity)
+        .bg(rgb(fill))
+        .p(px(24.))
+        .child(frame_body(&layer.monitor))
+        .into_any_element()
+}
+
+fn widescreen(mut frame: gpui::Div) -> gpui::Div {
+    // El alto mínimo tiene que poder achicarse: en un escritorio de 1024 px
+    // dos cuadros 16:9 más la columna de audio no entran si el piso es 220.
+    frame.style().aspect_ratio = Some(16.0 / 9.0);
+    frame.w_full().min_h(px(128.))
+}
+
+fn frame(accent: u32, content: &Monitor) -> gpui::Div {
+    let fill = match content {
+        Monitor::Black => CANVAS,
+        Monitor::Empty | Monitor::Slide { .. } => PANEL,
+    };
+    div()
+        .w_full()
+        .bg(rgb(fill))
+        .border_2()
+        .border_color(rgb(accent))
+        .rounded_md()
+        .overflow_hidden()
+        .p(px(24.))
+        .child(frame_body(content))
+}
+
+fn frame_body(content: &Monitor) -> AnyElement {
+    match content {
+        Monitor::Empty => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .text_size(px(28.))
+                    .text_color(rgb(MUTED))
+                    .child("Elegí una fuente"),
+            )
+            .into_any_element(),
+        Monitor::Black => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .text_size(px(32.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(PROGRAM))
+                    .child("NEGRO"),
+            )
+            .into_any_element(),
+        Monitor::Slide {
+            title,
+            group,
+            lines,
+            index,
+            count,
+        } => {
+            let mut text = div().flex().flex_col().gap(px(8.)).child(
+                div()
+                    .text_size(px(30.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(title.clone()),
+            );
+            if !group.is_empty() {
+                text = text.child(
+                    div()
+                        .text_size(px(18.))
+                        .text_color(rgb(MUTED))
+                        .child(group.clone()),
+                );
+            }
+            for line in lines {
+                text = text.child(div().text_size(px(26.)).child(line.clone()));
+            }
+            let position = if *count == 0 {
+                String::new()
+            } else {
+                format!("{} / {}", index + 1, count)
+            };
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .justify_between()
+                .gap(px(12.))
+                .child(text)
+                .child(
+                    div()
+                        .text_size(px(18.))
+                        .text_color(rgb(MUTED))
+                        .child(position),
+                )
+                .into_any_element()
+        }
+    }
+}
+
+impl Console {
+    fn fader_row(&self, view: Entity<Console>, cx: &mut Context<Self>) -> AnyElement {
+        let channels: Vec<_> = self
+            .state
+            .mixer()
+            .channels()
+            .iter()
+            .enumerate()
+            .map(|(index, channel)| {
+                (
+                    index,
+                    channel.name(),
+                    channel.level(),
+                    channel.is_muted(),
+                    format_db(channel.level()),
+                )
+            })
+            .collect();
+        let faders = channels.into_iter().map(|(index, name, level, muted, db)| {
+            fader(index, name, level, muted, db, view.clone(), cx)
+        });
+        div()
+            .flex()
+            .flex_row()
+            .items_end()
+            .gap(px(12.))
+            .size_full()
+            .children(faders)
+            .into_any_element()
+    }
+
+    fn audio_column(&self) -> AnyElement {
+        let faders = AnyView::from(self.faders.clone()).cached(fader_cache_style());
+        div()
+            .id("audio")
+            .w(px(420.))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(24.))
+            .p(px(24.))
+            .bg(rgb(PANEL))
+            .border_2()
+            .border_color(rgb(LINE))
+            .rounded_md()
+            .child(
+                div()
+                    .text_size(px(28.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child("Audio"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_end()
+                    .gap(px(12.))
+                    .w_full()
+                    .child(faders)
+                    .child(self.meter.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .text_color(rgb(MUTED))
+                    .child("Señal de mentira"),
+            )
+            .into_any_element()
+    }
+}
+
+fn fader(
+    index: usize,
+    name: &'static str,
+    level: f32,
+    muted: bool,
+    db: String,
+    view: Entity<Console>,
+    cx: &mut Context<Console>,
+) -> AnyElement {
+    let color = if muted { MUTED } else { PREVIEW };
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(8.))
+        .flex_1()
+        .child(div().text_size(px(18.)).line_height(px(18.)).child(name))
+        .child(
+            div()
+                .text_size(px(18.))
+                .line_height(px(18.))
+                .font_weight(gpui::FontWeight::BOLD)
+                .child(db),
+        )
+        .child(fader_track(index, level, color, view))
+        .child(mute_button(index, muted, cx))
+        .into_any_element()
+}
+
+fn fader_track(index: usize, level: f32, color: u32, view: Entity<Console>) -> AnyElement {
+    let clamped = level.clamp(0.0, 1.0);
+    div()
+        .relative()
+        .w(px(44.))
+        .h(px(TRACK))
+        .child(
+            div()
+                .size_full()
+                .bg(rgb(CANVAS))
+                .rounded_md()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .child(div().w_full().h(px(TRACK * clamped)).bg(rgb(color))),
+        )
+        .child(
+            // on_mouse_event solo vale en paint. En prepaint GPUI aborta.
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    watch_fader(index, bounds, view, window);
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+fn watch_fader(index: usize, bounds: Bounds<Pixels>, view: Entity<Console>, window: &mut Window) {
+    let down_bounds = bounds;
+    let down_view = view.clone();
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+        if event.button != MouseButton::Left {
+            return;
+        }
+        if phase.capture() {
+            // El mouse-up afuera de la ventana no llega. El próximo click,
+            // en fase capture y antes de que alguien vuelva a agarrar, suelta.
+            down_view.update(cx, |console, _| {
+                console.grab = grab_after(console.grab, None);
+            });
+            return;
+        }
+        if phase.bubble() && down_bounds.contains(&event.position) {
+            down_view.update(cx, |console, cx| {
+                console.grab = grab_after(console.grab, Some(index));
+                console.drag_fader(index, &down_bounds, event.position);
+                console.wake_faders(cx);
+                cx.notify();
+            });
+        }
+    });
+    let move_bounds = bounds;
+    let move_view = view.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        let left_held = event.pressed_button == Some(MouseButton::Left);
+        if phase.bubble() && left_held {
+            move_view.update(cx, |console, cx| {
+                if drag_follows(console.grab, index, left_held) {
+                    console.drag_fader(index, &move_bounds, event.position);
+                    console.wake_faders(cx);
+                    cx.notify();
+                }
+            });
+        }
+    });
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase.bubble() && event.button == MouseButton::Left {
+            view.update(cx, |console, cx| {
+                if console.grab == Some(index) {
+                    console.grab = None;
+                    cx.notify();
+                }
+            });
+        }
+    });
+}
+
+fn mute_button(index: usize, muted: bool, cx: &mut Context<Console>) -> AnyElement {
+    let label = if muted { "MUTE" } else { "Mute" };
+    let color = if muted { PROGRAM } else { TEXT };
+    div()
+        .id(("mute", index))
+        .min_h(px(44.))
+        .w_full()
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .cursor_pointer()
+        .bg(rgb(CARD))
+        .border_1()
+        .border_color(rgb(color))
+        .text_size(px(18.))
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(rgb(color))
+        .child(label)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |console, _: &MouseDownEvent, window, cx| {
+                console.state.toggle_mute(index);
+                console.focus.focus(window);
+                console.wake_faders(cx);
+                cx.notify();
+            }),
+        )
+        .into_any_element()
+}
+
+fn meter(bars_px: [i32; 2]) -> AnyElement {
+    let hot = (TRACK * 0.75).round() as i32;
+    let bars = bars_px.into_iter().map(|height| {
+        let color = if height > hot { PROGRAM } else { PREVIEW };
+        div()
+            .w(px(12.))
+            .h(px(TRACK))
+            .bg(rgb(CANVAS))
+            .rounded_md()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .child(div().w_full().h(px(height.max(0) as f32)).bg(rgb(color)))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(8.))
+        .child(
+            div()
+                .text_size(px(18.))
+                .text_color(rgb(MUTED))
+                .child("medidor"),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_end()
+                .gap(px(4.))
+                .children(bars),
+        )
+        .into_any_element()
+}
+
+fn header_cache_style() -> StyleRefinement {
+    StyleRefinement::default().h(px(72.)).flex_shrink_0()
+}
+
+fn stage_cache_style() -> StyleRefinement {
+    StyleRefinement::default().flex_1()
+}
+
+fn fader_cache_style() -> StyleRefinement {
+    StyleRefinement::default().flex_1().h(px(FADER_COL_H))
+}
+
+impl Vu {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            gain: 0.0,
+            ticking: false,
+            shown: [0, 0],
+        }
+    }
+
+    fn set_gain(&mut self, gain: f32, cx: &mut Context<Self>) {
+        let changed = (self.gain - gain).abs() > f32::EPSILON;
+        if changed {
+            self.gain = gain;
+            self.paint_if_moved(cx);
+        }
+        if meter_is_live(self.gain) {
+            self.ensure_tick(cx);
+        }
+    }
+
+    fn paint_if_moved(&mut self, cx: &mut Context<Self>) {
+        let levels = meter_levels(self.gain, self.started.elapsed());
+        let next = [meter_bar_px(levels[0]), meter_bar_px(levels[1])];
+        if meter_bars_moved(self.shown, next) {
+            self.shown = next;
+            cx.notify();
+        }
+    }
+
+    fn ensure_tick(&mut self, cx: &mut Context<Self>) {
+        if self.ticking {
+            return;
+        }
+        self.ticking = true;
+        cx.spawn(async move |vu, cx| {
+            loop {
+                cx.background_executor().timer(METER_TICK).await;
+                let keep = vu
+                    .update(cx, |vu, cx| {
+                        if !meter_is_live(vu.gain) {
+                            vu.ticking = false;
+                        }
+                        vu.paint_if_moved(cx);
+                        vu.ticking
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+impl Render for Faders {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        note_frame(b'A');
+        let Some(view) = self.console.upgrade() else {
+            return div().into_any_element();
+        };
+        let handle = view.clone();
+        view.update(cx, |console, cx| console.fader_row(handle, cx))
+    }
+}
+
+impl Render for Board {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        note_frame(b'B');
+        self.console
+            .update(cx, |console, cx| console.stage(console.elapsed(), cx))
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
+impl Render for Vu {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        meter(self.shown)
+    }
+}
+
+fn cuenta(count: usize) -> String {
+    if count == 1 {
+        "1 diapositiva".to_string()
+    } else {
+        format!("{count} diapositivas")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{frame_trace_enabled, write_frame};
+
+    #[test]
+    fn sin_la_variable_no_se_escribe_nada() {
+        let mut buf = Vec::new();
+        write_frame(frame_trace_enabled(None), b'F', &mut buf);
+        write_frame(frame_trace_enabled(Some("")), b'F', &mut buf);
+        write_frame(frame_trace_enabled(Some("0")), b'F', &mut buf);
+        write_frame(frame_trace_enabled(Some("true")), b'F', &mut buf);
+        assert!(buf.is_empty(), "sin IH_FRAME_TRACE=1 no se escribe");
+        write_frame(frame_trace_enabled(Some("1")), b'F', &mut buf);
+        assert_eq!(buf, b"F\n");
+    }
+}

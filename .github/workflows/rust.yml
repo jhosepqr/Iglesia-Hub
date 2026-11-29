@@ -121,6 +121,49 @@ jobs:
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      - name: Bibliotecas para GPUI
+        if: ${{ runner.os == 'Linux' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true') }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            g++ \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libvulkan-dev \
+            libfontconfig1-dev \
+            libasound2-dev \
+            libx11-xcb-dev \
+            libxcb-xkb-dev \
+            libssl-dev \
+            libzstd-dev
+
+      - name: Pins de libc y mio
+        if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          check() {
+            name="$1"
+            want="$2"
+            found=$(awk -v pkg="$name" '
+              $0 == "[[package]]" { inpkg = 1; pname = ""; ver = ""; next }
+              inpkg && $1 == "name" { gsub(/"/, "", $3); pname = $3 }
+              inpkg && $1 == "version" && pname == pkg && ver == "" {
+                gsub(/"/, "", $3); ver = $3; print ver; inpkg = 0
+              }
+            ' Cargo.lock | sort -u)
+            if [ "$found" != "$want" ]; then
+              echo "Cargo.lock tiene que traer ${name} ${want}." >&2
+              echo "Encontrado:" >&2
+              printf '%s\n' "$found" >&2
+              exit 1
+            fi
+          }
+          check libc 0.2.189
+          check mio 1.2.4
+
       - name: fmt
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
         run: cargo fmt --all -- --check
@@ -159,6 +202,51 @@ jobs:
             echo "arbitrary_precision aparece en el grafo del workspace" >&2
             exit 1
           fi
+
+      # El binario de debug ya lo dejó el test. Este paso lo confirma y
+      # deja target/debug/ih-ui.exe para la captura. Solo Windows: ahí
+      # GPUI usa DirectX. EnumAdapters toma el primer device D3D11; no
+      # elige el adaptador WARP a mano. Sin GPU, ese device es el raster
+      # de software del runner.
+      - name: Build ih-ui
+        if: runner.os == 'Windows' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true')
+        run: cargo build -p ih-ui --locked
+
+      # Mide el escritorio y abre la ventana en 0,0, más chica que la
+      # pantalla y por encima de la barra de tareas. En el mismo paso mide
+      # el CPU idle (3 s, ventana ya pintada, sin input) de --empty, de
+      # --muted, de --pulse (ventana vacía a la frecuencia del medidor) y
+      # de la consola con el medidor. Anota el % de un núcleo y los cuadros
+      # de la raíz. Si la imagen sale de un
+      # solo color o con una franja negra, este paso falla y el resumen lo
+      # dice. continue-on-error: fmt, clippy, test y el job siguen.
+      - name: Captura de la consola
+        id: captura
+        if: runner.os == 'Windows' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true')
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          & .\.github\scripts\capture-ih-ui.ps1
+
+      - name: Subir captura
+        if: always() && runner.os == 'Windows' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ih-ui-screenshot
+          path: target/ih-ui-screenshot.png
+          retention-days: 90
+          if-no-files-found: warn
+
+      - name: Resultado de la captura
+        if: always() && runner.os == 'Windows' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true')
+        shell: pwsh
+        run: |
+          $outcome = '${{ steps.captura.outcome }}'
+          $line = "Captura de ih-ui: $outcome"
+          Write-Host $line
+          if ($env:GITHUB_STEP_SUMMARY) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $line
+          }
 
       - name: Sin cambios de Rust
         if: needs.changes.result == 'success' && needs.changes.outputs.rust != 'true'
