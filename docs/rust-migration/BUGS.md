@@ -141,13 +141,11 @@ QA pidió un target para el parseo de `.fsb` y de la biblioteca (proyectos, ajus
 - `parse_fsb` entra en ese test y en `fuzz/fuzz_targets/parse_fsb.rs`. No se pide igualdad al reparsear el body: `importFSB` hace `bible[1] || bible`, así que `[[1,2],[3,4]]` deja el body en `[3,4]` y un segundo parse devolvería `4`. El test `un_array_anidado_no_se_reparsea_como_fsb` afirma ese corte.
 - `fuzz/fuzz_targets/parse_library.rs` hace el mismo round-trip con libFuzzer. `fuzz/` es un workspace aparte: pide nightly y no entra en los cuatro jobs ni en `cargo deny` del producto. En CI corre el proptest.
 
-### M24. Dos `name` no vacíos: el índice se queda con el primero
+### M24. Dos `name` no vacíos: gana el último
 
-`parseJSON` (`src/electron/utils/files.ts:1373-1390`, `main`) hace `JSON.parse` en `files.ts:1377`. Una clave repetida se queda con el último valor: si la raíz trae `"name": "Primero"` y después `"name": "Segundo"`, FreeShow muestra `Segundo`. El índice de `ih-store` corta en el primer `name` string no vacío y se queda con `Primero`. `load_show` / `load_bible` sí usan el parser completo, que es last-wins.
+Cerrado. `parseJSON` (`src/electron/utils/files.ts:1373-1390`, `main`) hace `JSON.parse` en `files.ts:1377`. Una clave repetida se queda con el último valor. El índice de un `.show` recorre las claves de la raíz y se queda con ese `name`. Un `name` anidado (`slides`, un objeto adentro de otro) no cuenta. Un `name` `""` no es nombre: si es el último, el índice usa el tallo. Un `name` que no es string también pisa al anterior. `load_show` sigue el parser completo, que es last-wins.
 
-Un `name` `""` no entra en este caso: no corta, y se sigue hasta un `name` con texto. Si el único `name` está vacío, el índice usa el tallo del archivo.
-
-No se cambia el corte del primer `name` no vacío en este PR.
+Un `.fsb` no lee el valor de `books` si ya hay un `name` en la raíz. En esta máquina (Linux 6.12.113+, Xeon bajo KVM, 16 GiB) el escaneo completo de las 5 biblias del bench (5 426 815 bytes cada una) pasó `open_root` de 14,8 ms de mediana y 15,0 ms de p95 (código de `8efe90d3`) a 49,3 ms y 52,9 ms. El RSS pico siguió en 5 680 KiB: los bytes ya consumidos se sueltan. Ese tiempo no entra en el listado de FreeShow: `readBiblesFolder` (`src/electron/IPC/responsesMain.ts:338-345`, `main`) devuelve el nombre del archivo (`name.replace(/\.fsb$/i, "")` en la línea 343) y no parsea. El JSON se abre cuando `loadScripture` (`responsesMain.ts:311-319`) llama a `loadFile` (`files.ts:447-459`), que usa el mismo `parseJSON`. Con el corte, la misma corrida queda en 13,1 ms de mediana, 13,9 ms de p95 y 5 688 KiB: la bajada contra `8efe90d3` es la apertura única (antes el BOM abría el archivo otra vez). `load_bible` sigue siendo last-wins. Un `name` que esté después de `books` no entra al índice; si todavía no había `name`, `books` sí se saltea. Los números están en `crates/ih-store/BENCH.md`.
 
 ### M25. La sigma final no entra en la clave de colisión
 
@@ -169,7 +167,7 @@ No se toca en este PR. La propuesta del Revisor: comparar por `GetFileInformatio
 
 ### M28. Un show listado puede fallar al cargar
 
-`open_root` corta en el primer `name` no vacío de la raíz. Un `.show` truncado después de ese nombre entra al índice sin error y `load_show` falla recién ahí. Lo mismo si el resto del JSON es inválido, o si el `name` tenía un surrogate suelto: el índice conserva el id (y en ese caso usa el tallo, con `NameFallback`) y el parser completo rechaza el archivo.
+`open_root` no arma el árbol: recorre las claves de la raíz. Un `.show` truncado después de un valor, o con un JSON que el parser completo rechaza más adelante, entra al índice sin error (con el último `name` que alcanzó a leer) y `load_show` falla o rescata recién ahí. Lo mismo si el `name` tenía un surrogate suelto: el índice conserva el id, usa el tallo, con `NameFallback`, y el parser completo rechaza el archivo.
 
 Es el costo de no armar el árbol al abrir. La UI tiene que mostrar el error de `load_show` y no asumir que listado es cargable. Quedó en el doc de `list_shows`, `load_show` y `open_root`. Que FreeShow sí abra ese surrogate suelto es M29.
 
