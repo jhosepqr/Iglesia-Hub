@@ -8,10 +8,19 @@ Los shows de `src/mock.rs` imitan la forma de `Show`, `Slide`, `Layout` y `Meta`
 cargo run -p ih-ui
 ```
 
-Click en una tarjeta: previa. «Mandar a programa» o doble click: copia la previa al programa. Flechas izquierda y derecha: diapositiva de la previa, sin pasar los bordes. «Negro/Limpiar»: el programa queda en negro.
+Click en una tarjeta: previa. «Mandar a programa» o doble click: copia la previa al programa, con un fundido de 300 ms (`FADE_MS` en `src/state.rs`). Flechas izquierda y derecha: diapositiva de la previa, sin pasar los bordes. «Negro/Limpiar»: el programa queda en negro, también con fundido. La previa no se funde.
+
+Los faders se arrastran (0 silencio, 1 es 0 dB). Mute por canal. El medidor sigue una señal de mentira proporcional a los niveles que no están muteados.
+
+```bash
+IH_UI_SIZE=1600x900 cargo run -p ih-ui
+cargo run -p ih-ui -- --size 1600x900
+```
 
 ```bash
 cargo test -p ih-ui
 ```
 
-Ese test no abre ventana. El pin de GPUI es `69e2130295c2649963eb639fc70b4f2ee8ea1624`.
+Ese test no abre ventana. Cubre la selección, el fundido, los faders y el tamaño de ventana. El pin de GPUI es `69e2130295c2649963eb639fc70b4f2ee8ea1624`.
+
+En Windows el binario no abre consola. Si se cae, el panic queda en `%TEMP%\ih-ui-panic.log`. El CI saca una captura a 1600×900 y la sube como `ih-ui-screenshot`. Si el PNG es de un solo color, ese paso falla y el resto del job sigue.
