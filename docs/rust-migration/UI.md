@@ -551,7 +551,74 @@ No se agregó un ejemplo de dos ventanas. Compilarlo en el CI de `rust-migration
 
 ### 8.6 Postura de Backend
 
-La completa Iglesia Backend.
+De acuerdo con A. La UI es dueña del loop y de las ventanas. `ih-core` no depende de GPUI ni de otro toolkit, y no renderiza. Ese crate llega en `rust/2-core-actor`; en `/crates` hoy solo está `ih-model`. NDI, DeckLink y OMT siguen en `ih-output`, sin ventana. El actor corre en su propio hilo.
+
+La consola detecta el unplug contra `App::displays()`, no la ventana de salida (§8.4). Si la clave no está, manda `Command::OutputDisplaced { output_id, displaced: true }` con `try_send` (§3.1). Al volver la misma clave manda `displaced: false` y abre la ventana. El actor es el único que hace `store`: aplica ese `bool`, emite `Event::OutputDisplaced { version, id, displaced }` (§3.2) y publica el `OutputState` entero, con el slide que ya tenía. La UI hace `load_full`. No llama `store` ni `rcu`. Si `try_send` vuelve `Busy`, el comando queda pendiente y no fabrica un `store` (§8.3). Con la lista vacía, cada salida sale con `displaced: true` y el actor sigue.
+
+`generation` es el `u64` monótono del slot, distinto de la `version` del documento. El `watch` del slide no la sube (ARCHITECTURE §1.4) y el fundido no la toca por cuadro. La ventana redibuja el contenido si `generation` cambió. Con el fundido abierto pide cuadros, y corta cuando `t` llega a 1 ([BUGS.md](./BUGS.md) M1).
+
+El fundido publica el inicio y la duración, no cada paso. `started_ms` sale de `monotonic_ms()`: milisegundos de un `Instant` tomado al arrancar el proceso, el mismo origen en las dos ventanas (§8.3). La ventana arma `t` con su reloj de cuadro. Un atraso del motor no frena la animación. Cambiar la hora no mueve `t`.
+
+La ventana hace el layout de `body`. El motor publica `FrameContent::Slide { title, body }` con los saltos que el texto ya trae, y no lo parte al ancho. Hebreo y árabe se resuelven en ese layout (§8.3).
+
+El video pesado se decodifica fuera del hilo de UI (`ih-media`, ARCHITECTURE §9). Hoy lo decodifica Chromium (`Media.svelte`, `MediaSource.svelte`). Los frames van a otro `ArcSwap`: gana el último, descarta el productor, la UI no espera. En este pin `draw_surfaces` está vacío (§8.1). Queda abierto, sin abrir B (§8.7, pregunta 2). La Etapa 3 no abre un segundo loop por eso. Supuesto: no corrí un MP4 ni reabrí el pin.
+
+El monitor se identifica por el device path (`monitorDevicePath`, §8.1). El `display_id` del pin es el índice de ese momento y no se guarda. `screen` en `settings.json` mantiene el formato de FreeShow: `string | null`, el `Display.id.toString()` de Electron (`src/types/Output.ts`, `Screens.svelte`, `OutputBounds.ts`). El replug compara primero el device path. Si el path viene vacío, vale el respaldo de §8.1: nombre amistoso, resolución física y posición. El actor guarda la asignación salida→device path al lado de ese `screen`. No escribe el path en `screen`. El decimal lo calcula la consola, como dice §8.1.
+
+El píxel físico lo resuelve la UI con el scale de cada monitor (100 % es 1, 150 % es 1,5). El motor trabaja en coordenadas lógicas. Los `bounds` ubican la ventana en el escritorio virtual (`x` puede ser negativo) y la resolución del show ubica la letra. Un cambio de DPI no reescribe `settings.json`. El comando de la consola para pantallas es `OutputDisplaced`. `DisplaysChanged` sigue siendo el del backend de ventana en la tabla de §3.1: la consola no lo manda. Supuesto, el mismo de §8.1: no abrí el Chromium de Electron 45.1.0 ni un `settings.json` de un culto.
+
+Un panic del hilo principal se lleva la consola y el proyector. El actor está en el otro hilo, con `catch_unwind` o levantando el task de nuevo. Un panic del motor no tumba la UI. El slot sigue con el último `OutputState`.
+
+La condición de los panic del pin es la de §8.3: bloquea el primer PR de la Etapa 3 que abra la ventana de salida. En el fork, `expect` de `WindowsDisplay::new_with_handle`, `assert_eq!(dpi_x, dpi_y)` de `get_scale_factor_for_monitor`, `panic!` de `MacDisplay::all` y los `expect` de `App::displays()` (`new_with_handle_and_id`, líneas 102 y 106) pasan a `Result` y `log_err`, cada uno con su test. El test simula el unplug y deja la consola viva. No es riesgo aceptado. M6 es el ítem abierto que ya los anota; esta sección no lo reescribe.
+
+Observación. `body` es un `String`, como en §8.3. En `src/types/Show.ts` cada tramo de `Line` tiene `style` y la línea tiene `align`, y el archivo no guarda dirección (ARCHITECTURE §11). El layout de la ventana puede necesitar ese estilo. No cambio el `FrameContent`.
+
+```rust
+pub struct OutputId(String);
+
+pub struct EngineHandle { /* mpsc::Sender<Command> */ }
+
+impl EngineHandle {
+    pub fn try_send(&self, command: Command) -> Result<(), EngineError>;
+    pub fn subscribe(&self) -> broadcast::Receiver<Event>;
+    /// La UI solo llama `load_full`. El `store` queda en el actor.
+    pub fn output_state(&self, output_id: &OutputId) -> Option<Arc<ArcSwap<OutputState>>>;
+}
+
+pub fn monotonic_ms() -> u64;
+
+pub enum Command {
+    OutputDisplaced { output_id: OutputId, displaced: bool },
+    // el resto: §3.1 y ARCHITECTURE §5. Take y Fade todavía no.
+}
+
+pub enum Event {
+    OutputDisplaced { version: u64, id: OutputId, displaced: bool },
+    // el resto: §3.2
+}
+
+pub struct OutputState {
+    pub generation: u64,
+    pub displaced: bool,
+    pub current: FrameContent,
+    pub fade: Option<FadeSpec>,
+}
+
+pub struct FadeSpec {
+    pub from: FrameContent,
+    pub to: FrameContent,
+    pub started_ms: u64,
+    pub duration_ms: u64,
+}
+
+pub enum FrameContent {
+    Empty,
+    Black,
+    Slide { title: String, body: String },
+}
+```
+
+Antes de la Etapa 3 quedan este contrato y el parche de §8.3, cada panic con su test. Pueden esperar el nombre de `Take` y `Fade`, el video en la ventana de Windows, el `alwaysOnTop` de Electron, si la letra la pinta GPUI o el bitmap de `ih-render`, y la Parte B de DPI mixto. Si la checklist elige Slint, el motor no cambia: la consola sigue leyendo la lista de pantallas.
 
 ### 8.7 Preguntas abiertas
 
