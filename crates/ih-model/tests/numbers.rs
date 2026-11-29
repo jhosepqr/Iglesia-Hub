@@ -321,6 +321,52 @@ fn typed_f64_beside_flatten_deserializes() {
     assert_eq!(item.extra.get("other").and_then(Value::as_f64), Some(1.25));
 }
 
+/// `34000e0040000` no es un `u64` canónico. `Lenient` lo guarda y `write_show`
+/// lo reescribe. `serde_json::to_value` no puede armar el `Value`: el número
+/// no entra en `f64`. No es un panic. `semantic_eq` no se puede calcular.
+#[test]
+fn raw_exponent_past_f64_roundtrips_bytes_but_not_value() {
+    let bytes = br#"["id",{"timestamps":{"created":34000e0040000}}]"#;
+    let file = show_of(bytes);
+    assert_eq!(timestamps_created(&file).raw_json(), Some("34000e0040000"));
+    let written = write_show(&file).unwrap();
+    let text = String::from_utf8(written.clone()).unwrap();
+    assert!(has_field_token(&text, "created", "34000e0040000"), "{text}");
+    let again = show_of(&written);
+    assert_eq!(timestamps_created(&again).raw_json(), Some("34000e0040000"));
+    // Sin `arbitrary_precision` el número no entra en `Value`. Con la
+    // feature unificada por el workspace, sí entra y `semantic_eq` corre.
+    match serde_json::to_value(&file) {
+        Err(error) => {
+            assert!(
+                !arbitrary_precision_leaked(),
+                "to_value falló aunque arbitrary_precision está prendida: {error}"
+            );
+            assert!(error.to_string().contains("number out of range"), "{error}");
+        }
+        Ok(value) => {
+            assert!(arbitrary_precision_leaked());
+            let again_value = serde_json::to_value(&again).unwrap();
+            assert!(semantic_eq(&value, &again_value));
+        }
+    }
+}
+
+/// El mismo token tendría que poder compararse. Hoy `to_value` falla y
+/// `semantic_eq` no corre. FreeShow no lo escribe: en JS es Infinity y
+/// `JSON.stringify` lo vuelve `null`.
+#[test]
+#[ignore = "BUG: un número que parse_show acepta como Raw (34000e0040000) hace fallar serde_json::to_value con number out of range, y semantic_eq no se puede calcular"]
+fn raw_exponent_past_f64_can_be_compared() {
+    let bytes = br#"["id",{"timestamps":{"created":34000e0040000}}]"#;
+    let file = show_of(bytes);
+    let written = write_show(&file).unwrap();
+    let again = show_of(&written);
+    let left = serde_json::to_value(&file).expect("to_value del original");
+    let right = serde_json::to_value(&again).expect("to_value del roundtrip");
+    assert!(semantic_eq(&left, &right));
+}
+
 #[test]
 fn u64_string_is_kept_raw() {
     // FreeShow abre `created` aunque sea un string. El token vuelve igual.
