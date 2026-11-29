@@ -62,6 +62,41 @@ where
     Ok(DEFAULT_WINDOW)
 }
 
+/// `--data PATH` o `IH_UI_DATA`. El argumento gana. Vacío no es una carpeta.
+pub fn resolve_data_arg<I, S>(args: I, env: Option<&str>) -> Result<Option<String>, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut from_args = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let arg = arg.as_ref();
+        if let Some(value) = arg.strip_prefix("--data=") {
+            if value.is_empty() {
+                return Err("falta el valor de --data (una carpeta)".to_string());
+            }
+            from_args = Some(value.to_owned());
+        } else if arg == "--data" {
+            let Some(value) = args.next() else {
+                return Err("falta el valor de --data (una carpeta)".to_string());
+            };
+            let value = value.as_ref();
+            if value.is_empty() {
+                return Err("falta el valor de --data (una carpeta)".to_string());
+            }
+            from_args = Some(value.to_owned());
+        }
+    }
+    if from_args.is_some() {
+        return Ok(from_args);
+    }
+    match env {
+        Some(value) if !value.is_empty() => Ok(Some(value.to_owned())),
+        Some(_) | None => Ok(None),
+    }
+}
+
 /// `--empty`, `--muted` o `--pulse`. Sin ninguno, la consola de siempre.
 /// Dos distintos juntos son un error. El resto de los argumentos no importa.
 pub fn resolve_window_mode<I, S>(args: I) -> Result<WindowMode, String>
@@ -109,7 +144,9 @@ fn parse_size(spec: &str) -> Result<WindowSize, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_WINDOW, WindowMode, resolve_window_mode, resolve_window_size};
+    use super::{
+        DEFAULT_WINDOW, WindowMode, resolve_data_arg, resolve_window_mode, resolve_window_size,
+    };
 
     #[test]
     fn sin_nada_usa_el_default() {
@@ -169,5 +206,37 @@ mod tests {
         assert!(resolve_window_mode(["--empty", "--pulse"]).is_err());
         assert!(resolve_window_mode(["--pulse", "--muted"]).is_err());
         assert!(resolve_window_mode(["--muted", "--pulse"]).is_err());
+    }
+
+    #[test]
+    fn el_argumento_de_datos_pisa_la_variable() {
+        let data = resolve_data_arg(["--data", "Shows"], Some("otro")).unwrap();
+        assert_eq!(data.as_deref(), Some("Shows"));
+        let data = resolve_data_arg(["--data=/tmp/iglesia"], Some("otro")).unwrap();
+        assert_eq!(data.as_deref(), Some("/tmp/iglesia"));
+    }
+
+    #[test]
+    fn sin_datos_usa_la_variable_o_nada() {
+        assert_eq!(
+            resolve_data_arg(std::iter::empty::<&str>(), None).unwrap(),
+            None
+        );
+        assert_eq!(
+            resolve_data_arg(std::iter::empty::<&str>(), Some("")).unwrap(),
+            None
+        );
+        assert_eq!(
+            resolve_data_arg(std::iter::empty::<&str>(), Some("raiz"))
+                .unwrap()
+                .as_deref(),
+            Some("raiz")
+        );
+    }
+
+    #[test]
+    fn un_data_sin_valor_falla() {
+        assert!(resolve_data_arg(["--data"], None::<&str>).is_err());
+        assert!(resolve_data_arg(["--data="], None::<&str>).is_err());
     }
 }

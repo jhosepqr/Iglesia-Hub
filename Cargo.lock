@@ -2633,9 +2633,13 @@ dependencies = [
 name = "ih-ui"
 version = "0.1.0"
 dependencies = [
+ "camino",
  "gpui",
+ "ih-model",
+ "ih-store",
  "libc",
  "mio",
+ "tempfile",
 ]
 
 [[package]]

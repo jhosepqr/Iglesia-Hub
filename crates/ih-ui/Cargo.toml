@@ -1,7 +1,7 @@
 [package]
 name = "ih-ui"
 version = "0.1.0"
-description = "Prototipo de la consola nativa. Datos de mentira, sin motor."
+description = "Consola nativa. La biblioteca lee la carpeta de FreeShow."
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -9,10 +9,17 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+camino = "1.2.6"
+ih-model = { path = "../ih-model" }
+ih-store = { path = "../ih-store" }
 # Pins del rev de GPUI. El comentario del workspace dice por qué son estas
 # dos versiones y no las de crates.io de hoy.
 libc = { workspace = true }
 mio = { workspace = true }
+
+[dev-dependencies]
+# La 3.27.0 ya está en el lock (ih-store). El `=` evita subirla.
+tempfile = "=3.27.0"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 gpui = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", default-features = false, features = [

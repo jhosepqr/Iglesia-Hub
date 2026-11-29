@@ -1,5 +1,7 @@
-//! Ventana de la consola. Pinta [`crate::state::ConsoleState`] y nada más.
-//! No hay motor, ni cola, ni frames del actor. El fundido pide un cuadro
+//! Ventana de la consola. Pinta [`crate::state::ConsoleState`] y la
+//! biblioteca de [`crate::library`]. No hay motor, ni cola, ni frames del
+//! actor. La carga de un show o una biblia corre en el executor de fondo.
+//! El fundido pide un cuadro
 //! mientras dura. El medidor es otra vista y se avisa solo, a `METER_HZ`, si hay
 //! señal. GPUI marca sucios a los ancestros de esa vista, así que la raíz es
 //! un contenedor fino: el header, el escenario y los faders quedan cacheados
@@ -9,6 +11,7 @@ use std::io::Write;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use camino::Utf8PathBuf;
 use gpui::{
     AnyElement, AnyView, App, Application, Bounds, Context, Entity, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyleRefinement,
@@ -16,6 +19,7 @@ use gpui::{
     rgb, size,
 };
 
+use crate::library::{Apply, Choice, Library, Phase};
 use crate::size::{WindowMode, WindowSize};
 use crate::state::{
     ConsoleState, Layer, METER_BAR_PX, METER_TICK, Mixer, Monitor, Picture, drag_follows,
@@ -41,6 +45,7 @@ const FADER_COL_H: f32 = 18.0 + 8.0 + 18.0 + 8.0 + TRACK + 8.0 + 44.0;
 
 pub struct Console {
     state: ConsoleState,
+    library: Library,
     focus: FocusHandle,
     armed: bool,
     started: Instant,
@@ -51,7 +56,9 @@ pub struct Console {
     meter: Entity<Vu>,
 }
 
-struct Header;
+struct Header {
+    folder: String,
+}
 
 struct Board {
     console: WeakEntity<Console>,
@@ -68,7 +75,7 @@ struct Vu {
     shown: [i32; 2],
 }
 
-pub fn run(window_size: WindowSize, mode: WindowMode) {
+pub fn run(window_size: WindowSize, mode: WindowMode, data: Option<Utf8PathBuf>) {
     Application::new().run(move |cx: &mut App| {
         let options = window_options(window_size, cx);
         match mode {
@@ -83,7 +90,7 @@ pub fn run(window_size: WindowSize, mode: WindowMode) {
             WindowMode::Console | WindowMode::Muted => {
                 let muted = mode == WindowMode::Muted;
                 cx.open_window(options, move |_, cx| {
-                    cx.new(move |cx| Console::new(cx, muted))
+                    cx.new(move |cx| Console::new(cx, muted, data))
                 })
                 .expect("abrir la ventana de la consola");
             }
@@ -166,21 +173,34 @@ impl Render for Pulse {
     }
 }
 
+fn open_library(data: Option<Utf8PathBuf>) -> Library {
+    let Some(path) = crate::library::resolve_folder(data) else {
+        return Library::unopened(Utf8PathBuf::from("."), "no hay carpeta de datos".to_owned());
+    };
+    match Library::open(&path) {
+        Ok(library) => library,
+        Err(error) => Library::unopened(path, error.to_string()),
+    }
+}
+
 impl Console {
-    fn new(cx: &mut Context<Self>, muted: bool) -> Self {
+    fn new(cx: &mut Context<Self>, muted: bool, data: Option<Utf8PathBuf>) -> Self {
+        let library = open_library(data);
+        let folder = library.folder_label();
         let console = cx.weak_entity();
-        let header = cx.new(|_| Header);
+        let header = cx.new(|_| Header { folder });
         let board = cx.new(|_| Board {
             console: console.clone(),
         });
         let faders = cx.new(|_| Faders { console });
         let meter = cx.new(|_| Vu::new());
-        let mut state = ConsoleState::demo();
+        let mut state = ConsoleState::new(Vec::new());
         if muted {
             state.mute_all();
         }
         Self {
             state,
+            library,
             focus: cx.focus_handle(),
             armed: false,
             started: Instant::now(),
@@ -240,18 +260,64 @@ impl Console {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if clicks >= 2 {
-            self.state.send_at(index, self.elapsed());
-        } else {
-            self.state.select(index);
+        let take = clicks >= 2;
+        match self.library.select(index, take) {
+            Choice::Ignored | Choice::Kept => {}
+            Choice::Load(job) => {
+                self.state.clear_preview();
+                self.spawn_load(job, cx);
+            }
+            Choice::TakeNow => {
+                if self.state.take_at(self.elapsed()) {
+                    self.library.mark_on_air();
+                }
+            }
+            Choice::Unloadable => {
+                self.state.clear_preview();
+            }
         }
         self.focus.focus(window);
         self.wake_stage(cx);
         cx.notify();
     }
 
+    fn spawn_load(&mut self, job: crate::library::LoadJob, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let task = cx
+                .background_executor()
+                .spawn(async move { Library::fetch(job) });
+            let result = task.await;
+            this.update(cx, |console, cx| console.finish_load(result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn finish_load(&mut self, result: crate::library::FetchResult, cx: &mut Context<Self>) {
+        match self.library.apply(result) {
+            Apply::Dropped => {}
+            Apply::Loaded { take } => {
+                if let Some(piece) = self.library.playback() {
+                    self.state.install_preview(piece);
+                    if take && self.state.take_at(self.elapsed()) {
+                        self.library.mark_on_air();
+                    }
+                }
+                self.wake_stage(cx);
+                cx.notify();
+            }
+            Apply::Failed => {
+                self.state.clear_preview();
+                self.wake_stage(cx);
+                cx.notify();
+            }
+        }
+    }
+
     fn on_take(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.state.take_at(self.elapsed());
+        if self.state.take_at(self.elapsed()) {
+            self.library.mark_on_air();
+        }
         self.focus.focus(window);
         self.wake_stage(cx);
         cx.notify();
@@ -259,6 +325,7 @@ impl Console {
 
     fn on_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.clear_at(self.elapsed());
+        self.library.clear_aired();
         self.focus.focus(window);
         self.wake_stage(cx);
         cx.notify();
@@ -345,7 +412,7 @@ impl Render for Header {
                 div()
                     .text_size(px(18.))
                     .text_color(rgb(MUTED))
-                    .child("prototipo · sin motor"),
+                    .child(self.folder.clone()),
             )
     }
 }
@@ -355,7 +422,7 @@ impl Console {
         let preview = monitor("PREVIEW", PREVIEW, &self.state.preview_monitor());
         let program = program_monitor(&self.state.picture(now));
         let cards = self.cards(cx);
-        div()
+        let mut column = div()
             .flex()
             .flex_col()
             .flex_1()
@@ -374,9 +441,73 @@ impl Console {
                     .text_size(px(18.))
                     .text_color(rgb(MUTED))
                     .child("← y → cambian la diapositiva de la previa"),
+            );
+        if let Some(banner) = self.banner(cx) {
+            column = column.child(banner);
+        }
+        column.child(cards).into_any_element()
+    }
+
+    fn banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let banner = self.library.banner();
+        if banner.notices().is_empty() {
+            return None;
+        }
+        let summary = banner.summary();
+        let accent = if banner.has_error() { PROGRAM } else { PREVIEW };
+        let lines: Vec<String> = if banner.expanded() {
+            banner
+                .notices()
+                .iter()
+                .map(|notice| {
+                    let path = &notice.path;
+                    let message = &notice.message;
+                    format!("{path} — {message}")
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut row = div()
+            .id("avisos")
+            .w_full()
+            .min_h(px(56.))
+            .p(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .bg(rgb(PANEL))
+            .border_2()
+            .border_color(rgb(accent))
+            .rounded_md()
+            .cursor_pointer()
+            .child(
+                div()
+                    .text_size(px(28.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(summary),
+            );
+        for (index, line) in lines.into_iter().enumerate() {
+            row = row.child(
+                div()
+                    .id(("aviso", index))
+                    .text_size(px(18.))
+                    .text_color(rgb(TEXT))
+                    .child(line),
+            );
+        }
+        Some(
+            row.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|console, _: &MouseDownEvent, window, cx| {
+                    console.library.toggle_banner();
+                    console.focus.focus(window);
+                    console.wake_stage(cx);
+                    cx.notify();
+                }),
             )
-            .child(cards)
-            .into_any_element()
+            .into_any_element(),
+        )
     }
 
     fn actions(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -407,28 +538,39 @@ impl Console {
     }
 
     fn cards(&self, cx: &mut Context<Self>) -> AnyElement {
-        let selected = self.state.preview_slot().map(|slot| slot.show);
-        let on_air = self.state.program_slot().map(|slot| slot.show);
         let cards: Vec<_> = self
-            .state
-            .shows()
+            .library
+            .cards()
             .iter()
             .enumerate()
-            .map(|(index, show)| {
+            .map(|(index, card)| {
                 (
                     index,
-                    show.title().to_string(),
-                    show.playback().len(),
-                    selected == Some(index),
-                    on_air == Some(index),
+                    card.name.clone(),
+                    card.file_name.clone(),
+                    crate::library::status_line(card),
+                    status_color(&card.phase),
+                    self.library.is_selected(index),
+                    self.library.is_on_air(index),
                 )
             })
             .collect();
-        let cards = cards
-            .into_iter()
-            .map(|(index, title, count, selected, on_air)| {
-                self.card(index, title, count, selected, on_air, cx)
-            });
+        let cards = cards.into_iter().map(
+            |(index, title, file_name, status, status_color, selected, on_air)| {
+                self.card(
+                    PaintedCard {
+                        index,
+                        title,
+                        file_name,
+                        status,
+                        status_color,
+                        selected,
+                        on_air,
+                    },
+                    cx,
+                )
+            },
+        );
         div()
             .id("fuentes")
             .flex_1()
@@ -445,15 +587,16 @@ impl Console {
             .into_any_element()
     }
 
-    fn card(
-        &self,
-        index: usize,
-        title: String,
-        count: usize,
-        selected: bool,
-        on_air: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn card(&self, painted: PaintedCard, cx: &mut Context<Self>) -> AnyElement {
+        let PaintedCard {
+            index,
+            title,
+            file_name,
+            status,
+            status_color,
+            selected,
+            on_air,
+        } = painted;
         let border = if selected { PREVIEW } else { LINE };
         let mut card = div()
             .id(("fuente", index))
@@ -480,7 +623,13 @@ impl Console {
                 div()
                     .text_size(px(18.))
                     .text_color(rgb(MUTED))
-                    .child(cuenta(count)),
+                    .child(file_name),
+            )
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .text_color(rgb(status_color))
+                    .child(status),
             );
         if on_air {
             card = card.child(
@@ -498,6 +647,24 @@ impl Console {
             }),
         )
         .into_any_element()
+    }
+}
+
+struct PaintedCard {
+    index: usize,
+    title: String,
+    file_name: String,
+    status: String,
+    status_color: u32,
+    selected: bool,
+    on_air: bool,
+}
+
+fn status_color(phase: &Phase) -> u32 {
+    match phase {
+        Phase::Failed { .. } => PROGRAM,
+        Phase::Loading => PREVIEW,
+        Phase::Unloadable { .. } | Phase::Ready | Phase::Loaded => MUTED,
     }
 }
 
@@ -1037,14 +1204,6 @@ impl Render for Board {
 impl Render for Vu {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         meter(self.shown)
-    }
-}
-
-fn cuenta(count: usize) -> String {
-    if count == 1 {
-        "1 diapositiva".to_string()
-    } else {
-        format!("{count} diapositivas")
     }
 }
 

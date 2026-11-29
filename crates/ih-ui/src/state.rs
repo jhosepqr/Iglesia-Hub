@@ -7,7 +7,8 @@
 
 use std::time::Duration;
 
-use crate::mock::{Show, demo_shows};
+use crate::library::Piece;
+use crate::mock::{Show, demo_shows, show, slide};
 
 /// Duración del fundido entre el programa anterior y el nuevo.
 ///
@@ -330,6 +331,34 @@ impl ConsoleState {
     #[must_use]
     pub fn program_monitor(&self) -> Monitor {
         paint(&self.shows, self.program, true)
+    }
+
+    /// Agrega la pieza cargada y la pone en la previa, en la primera diapositiva.
+    ///
+    /// El programa sigue apuntando al índice anterior. Reemplazar el vec
+    /// movería lo que está al aire.
+    pub fn install_preview(&mut self, piece: Piece) {
+        let slides = piece
+            .slides
+            .iter()
+            .enumerate()
+            .map(|(index, slide_piece)| {
+                let lines: Vec<&str> = slide_piece.lines.iter().map(String::as_str).collect();
+                slide(&format!("pieza-{index}"), &slide_piece.group, &lines)
+            })
+            .collect();
+        self.shows
+            .push(show(&piece.title, &piece.title, &piece.artist, slides));
+        let index = self.shows.len() - 1;
+        self.preview = Some(Slot {
+            show: index,
+            slide: 0,
+        });
+    }
+
+    /// Saca la previa. El programa no se toca.
+    pub fn clear_preview(&mut self) {
+        self.preview = None;
     }
 
     /// Pone el show en la previa, en la primera diapositiva.
@@ -1093,5 +1122,41 @@ mod tests {
         assert_eq!(format_db(0.0), "−∞");
         assert_eq!(format_db(1.0), "0 dB");
         assert_eq!(format_db(0.5), "−6,0 dB");
+    }
+
+    #[test]
+    fn una_carga_conserva_la_linea_vacia_y_no_pisa_el_programa() {
+        let mut estado = ConsoleState::new(Vec::new());
+        let primero = crate::library::Piece {
+            title: "Uno".to_owned(),
+            artist: String::new(),
+            slides: vec![crate::library::PieceSlide {
+                group: "A".to_owned(),
+                lines: vec!["hola".to_owned(), String::new(), "chau".to_owned()],
+            }],
+        };
+        estado.install_preview(primero);
+        assert!(estado.take());
+        let segundo = crate::library::Piece {
+            title: "Dos".to_owned(),
+            artist: String::new(),
+            slides: vec![crate::library::PieceSlide {
+                group: "B".to_owned(),
+                lines: vec!["otro".to_owned()],
+            }],
+        };
+        estado.install_preview(segundo);
+        assert_eq!(estado.preview_slot().map(|slot| slot.show), Some(1));
+        assert_eq!(estado.program_slot().map(|slot| slot.show), Some(0));
+        match estado.program_monitor() {
+            Monitor::Slide { title, lines, .. } => {
+                assert_eq!(title, "Uno");
+                assert_eq!(lines, ["hola".to_owned(), String::new(), "chau".to_owned()]);
+            }
+            Monitor::Empty | Monitor::Black => panic!("el programa se vació"),
+        }
+        estado.clear_preview();
+        assert!(estado.preview_slot().is_none());
+        assert_eq!(estado.program_slot().map(|slot| slot.show), Some(0));
     }
 }

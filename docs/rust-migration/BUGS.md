@@ -115,11 +115,11 @@ Cuando se conecte el motor, tirar las capas con opacidad menor a 1/255 y dejar c
 
 `Show::playback` en `crates/ih-ui/src/mock.rs` usa el primer layout que tiene diapositivas, no `settings.activeLayout`. `filter_map` se traga una referencia rota y corre los índices. Recorre slides por cada id del layout, en cada cuadro.
 
-Alcanza para el mock. No se copia. Cuando entre el motor, el orden sale de `ih-model`.
+Alcanza para el mock. No se copia. La biblioteca de `crates/ih-ui/src/library.rs` no usa ese `playback`: el orden sale de `settings.activeLayout`, y si no hay, del primer layout con diapositivas.
 
 ## M15. Una línea vacía de letra no es una línea que sobra
 
-`Slide::plain_lines` tira las líneas vacías. En FreeShow una línea vacía es un renglón en blanco a propósito, y sacarla cambia el texto. El mock puede seguir así. El texto que venga del motor tiene que conservar ese renglón.
+`Slide::plain_lines` tiraba las líneas vacías. En FreeShow una línea vacía es un renglón en blanco a propósito, y sacarla cambia el texto. El filtro salió: el monitor del mock y el texto que proyecta `library.rs` desde `ih-model` conservan el renglón.
 
 ## M16. En Windows un tamaño mal escrito no se ve
 

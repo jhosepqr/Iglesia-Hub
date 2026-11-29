@@ -1,7 +1,7 @@
-//! Espejo mínimo de los tipos de `ih_model`. Este prototipo no depende de
-//! ese crate. Se reemplazan por `ih_model::*` cuando se conecte el motor.
-//! Los valores `Raw` y `Lenient` no hacen falta para mostrar el título y el
-//! texto de cada diapositiva.
+//! Espejo mínimo de los tipos de `ih_model` para el fundido y los faders.
+//! La grilla de la ventana ya no usa estos shows: sale de `ih-store`.
+//! Los valores `Raw` y `Lenient` no hacen falta para pintar una diapositiva
+//! que ya se proyectó.
 //!
 //! En el modelo, `slides` es un `IndexMap` (orden de inserción) y el orden
 //! de reproducción lo marca `Layout.slides`. Acá el `Vec` conserva ese
@@ -92,7 +92,7 @@ impl Show {
 
 impl Slide {
     /// Texto visible, una entrada por línea, uniendo los tramos. Una línea
-    /// vacía se descarta. BUGS.md M15.
+    /// vacía se conserva: en FreeShow es un renglón en blanco. BUGS.md M15.
     #[must_use]
     pub fn plain_lines(&self) -> Vec<String> {
         self.items
@@ -104,7 +104,6 @@ impl Slide {
                     .map(|run| run.value.as_str())
                     .collect::<String>()
             })
-            .filter(|line| !line.is_empty())
             .collect()
     }
 }

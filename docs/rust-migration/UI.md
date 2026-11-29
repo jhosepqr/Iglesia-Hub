@@ -631,13 +631,13 @@ Antes de la Etapa 3 quedan este contrato y el parche de §8.3, cada panic con su
 
 ## 9. Prototipo de layout (`crates/ih-ui`)
 
-`ih-ui` es un binario de layout, sin motor. Dibuja la consola de §2: previa y programa en 16:9, grilla de fuentes y una columna de audio con faders de mentira. Los shows viven en `crates/ih-ui/src/mock.rs`. Tienen la forma de `Show`, `Slide`, `Layout` y `Meta` de `ih-model` y no dependen de ese crate. Se reemplazan por `ih_model::*` cuando se conecte el motor. No hay `Raw` ni `Lenient`. Las letras son de prueba. Los cuatro apuntes del prototipo están en [BUGS.md](./BUGS.md): M13 (capas del fundido), M14 (`playback()`), M15 (línea vacía) y M16 (tamaño mal escrito en Windows).
+`ih-ui` es un binario de layout, sin motor. Dibuja la consola de §2: previa y programa en 16:9, grilla de fuentes y una columna de audio con faders de mentira. La grilla sale de `ih-store` (§10): id, nombre, ruta y avisos, y el árbol entra recién al elegir una tarjeta. El fundido, los faders y el medidor siguen en `crates/ih-ui/src/state.rs`. `mock.rs` queda para esos tests y ya no es lo que lista la ventana. Los apuntes del prototipo están en [BUGS.md](./BUGS.md): M13 (capas del fundido), M14 (`playback()` del mock), M15 (línea vacía), M16 (tamaño mal escrito en Windows) y M21 (medidor a 1 Hz).
 
 ```bash
 cargo run -p ih-ui
 ```
 
-Un click en una tarjeta carga la previa. «Mandar a programa» (o un doble click en la tarjeta) copia esa previa al programa. Las flechas izquierda y derecha cambian la diapositiva de la previa, y se frenan en los bordes. «Negro/Limpiar» deja el programa en negro. Todo es estado local.
+Un click en una tarjeta pide `load_show` o `load_bible` fuera del hilo de UI (§10). Cuando llega, pasa a la previa. «Mandar a programa» copia esa previa al programa. Un doble click pide la carga y, al llegar, también la manda. Si la tarjeta ya estaba cargada, el doble click manda al instante y no reinicia la diapositiva. Las flechas izquierda y derecha cambian la diapositiva de la previa, y se frenan en los bordes. «Negro/Limpiar» deja el programa en negro. El fundido y el audio son estado local. La biblioteca es la carpeta.
 
 Al mandar a programa o a negro, el monitor de programa cruza el contenido anterior con el nuevo. Dura `FADE_MS` (300 ms), constante en `crates/ih-ui/src/state.rs`. La previa no se funde: el slot de programa cambia al instante y las capas son solo lo que se pinta. Un fundido nuevo corta al anterior y arranca desde lo que se estaba viendo.
 
@@ -660,6 +660,33 @@ cargo run -p ih-ui -- --pulse
 
 `--empty` abre una ventana GPUI vacía, del mismo tamaño, sin pedir cuadros. `--muted` abre la consola con los tres canales muteados: el medidor no se avisa. `--pulse` abre otra ventana vacía, del mismo tamaño, que se avisa sola a `METER_TICK`: es el piso de presentar a la frecuencia del medidor. En `windows-latest` el mismo paso mide el CPU idle de las cuatro, con la ventana ya pintada y sin input, y anota los renders de la raíz en esos 3 s. La medición en la Iris Xe sigue en la checklist de la Etapa 3.
 
-`cargo test -p ih-ui` cubre selección, fundido (inicio, mitad, fin y uno interrumpido), faders, mute, dB y el medidor. No abre ventana. El pin de GPUI es el del spike: `69e2130295c2649963eb639fc70b4f2ee8ea1624`. En Ubuntu hacen falta las bibliotecas del job de CI (Wayland, X11, Vulkan, xkbcommon) para linkear.
+`cargo test -p ih-ui` cubre selección, fundido (inicio, mitad, fin y uno interrumpido), faders, mute, dB, el medidor y la biblioteca (§10). No abre ventana. El pin de GPUI es el del spike: `69e2130295c2649963eb639fc70b4f2ee8ea1624`. En Ubuntu hacen falta las bibliotecas del job de CI (Wayland, X11, Vulkan, xkbcommon) para linkear. El job de `macos-latest` corre fmt, clippy y test: en macOS este pin no linkea GPUI y la vista queda fuera del cfg.
 
 En `windows-latest`, después del build, el workflow lee el área útil del escritorio (sin la barra de tareas) y abre `ih-ui` adentro, en 0,0. Pide 1280×720 si entra; si no, el tamaño que entre. La captura es solo el rectángulo de la ventana y se sube como artifact `ih-ui-screenshot` (90 días). Si todos los píxeles son del mismo color, o si queda una franja negra, ese paso falla con un mensaje y el job sigue: la captura no tumba fmt, clippy ni test. Este pin toma el primer adaptador de `EnumAdapters` que crea un device D3D11; no elige el adaptador WARP a mano. Sin GPU, ese device es el raster de software del runner.
+
+La carpeta de la grilla sale de `--data`, de `IH_UI_DATA`, o del fixture `qa-fixtures/freeshow-real/FreeShow` si está en el checkout. El argumento pisa la variable. Sin valor, `--data` sale con error.
+
+```bash
+IH_UI_DATA=/ruta/FreeShow cargo run -p ih-ui
+cargo run -p ih-ui -- --data /ruta/FreeShow
+```
+
+## 10. Biblioteca lazy (`ih-store`)
+
+La grilla no parsea el árbol. `Library::open` llama a `open_root` y se queda con id, nombre, ruta y `diagnostics()`. Primero los shows, después las biblias. Los proyectos de `Config/projects.json` no entran en esta grilla. El header muestra el nombre de la carpeta.
+
+### Colisión de nombres
+
+`A.show` y `a.show`, en un sistema de archivos que distingue mayúsculas, son dos archivos. La clave del aviso es NFC y después minúsculas (`ß` no pasa a `ss`). Los dos se listan, cada uno con `DiagnosticKind::NameCollision` («el nombre del archivo colisiona con otro»). El click usa el id, nunca el nombre: `shows_named` puede devolver `AmbiguousName` y no es el camino de la tarjeta. En Windows y en macOS (APFS insensible, el default) los dos nombres son el mismo archivo; git puede dejar uno solo («paths have collided»). Por eso la tarjeta muestra el nombre del archivo además del título, y los tests no cuentan los shows del fixture con un número fijo. `X.SHOW` en Windows abre el mismo archivo que la extensión en minúsculas y puede repetir un id: la carga elige un id que aparece una sola vez.
+
+### Stale
+
+`load_show` y `load_bible` comparan el id de la tupla con el del índice que vio el usuario. Si el archivo cambió, vuelve `StoreError::Stale { expected, found, path }`. `found` vacío es un objeto sin id de tupla. La carga refresca con `open_root` de esa misma raíz y reintenta ese mismo id una sola vez. Si sigue fallando (después del refresh el id viejo suele ser `ShowNotFound` o `BibleNotFound`), el mensaje queda en la tarjeta y no hay panic. Si el usuario ya eligió otra tarjeta, la generación no coincide y se tira el resultado entero, incluido el índice refrescado. Volver a abrir la carpeta antes de la primera lectura escondería el `Stale`: el job se queda con el `Arc` del listado que se estaba viendo.
+
+### Qué se carga lazy
+
+El listado no lee `slides` ni `books`. `load_show` y `load_bible` corren en `cx.background_executor()`, no en el hilo de UI. Una biblia tarda unos 64 ms. Mientras tanto la tarjeta dice «Cargando…». Un resultado de una elección anterior se descarta. Un archivo sin id (BOM UTF-8, `DiagnosticKind::LeadingBom`, o una extensión que este sistema no abre) queda en la lista y no se manda a cargar.
+
+`ErrorKind::NotFound` en `Shows`, `Bibles` o `Config` es una carpeta nueva: el banner no lo muestra. Otro fallo de sección (`NotADirectory`, `PermissionDenied`) sí, en rojo. Los avisos de archivo (colisión, BOM) van en ámbar. El banner está arriba de la grilla, con la cuenta en 28 px y el detalle desplegable en 18 px.
+
+La previa de un show usa `settings.activeLayout`. Si no hay, el primer layout con diapositivas. Se saltean referencias rotas y diapositivas deshabilitadas. Una línea vacía se conserva. La biblia muestra hasta 8 versículos. El orden del mock (`playback` del primer layout) no es este: quedó en [BUGS.md](./BUGS.md) M14.
