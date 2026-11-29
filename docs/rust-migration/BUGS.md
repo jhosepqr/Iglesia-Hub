@@ -102,3 +102,9 @@ Un `volume: 1e400` da `ParseError::Syntax` con `number out of range`. JavaScript
 ### M20. La clave duplicada se recupera por el texto `duplicate field`
 
 `Lenient` decide el last-wins con `message.contains("duplicate field")`. Si serde cambia ese texto, la recuperación deja de entrar y el objeto cae a `Raw` sin un fallo de compilación. El test `libro_con_clave_duplicada_sigue_tipado` lo atrapa en esta versión. Es el mismo estilo que M7: se clasifica por el mensaje.
+
+## M17. Con factor mayor que 1, `prepare_us` mezcla dos mediciones
+
+En `crates/ih-video-spike/src/view.rs`, `prepare_new` llama a `build_image` para el frame entero. Si `upload_factor` es mayor que 1, `image_at_factor` llama a `build_image` otra vez para el escalado. Las dos empujan a `prepare_us`, y el p50/p95 mezcla las dos poblaciones. Con factor 1 hay una sola llamada: es lo que midieron las corridas de Windows (`prepare_p50_us` 0, `prepare_p95_us` 1).
+
+Lo dejó el Revisor en el OK sobre `2f3d864a` (https://github.com/jhosepqr/Iglesia-Hub/pull/10#pullrequestreview-6101458158). No bloquea ese OK. No se cambia el código. Si más adelante hace falta el percentil con factor distinto de 1, se mide solo el `build_image` del job que se pinta.

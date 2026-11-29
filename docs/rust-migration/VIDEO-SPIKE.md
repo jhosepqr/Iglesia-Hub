@@ -43,7 +43,7 @@ El timer de upload envuelve `paint_image`. Incluye el allocate del atlas y el `U
 
 ## Métricas
 
-El JSON sale en `target/ih-video-spike.json` (o `IH_VIDEO_REPORT`). El reloj arranca en el primer frame presentado, no en el arranque del proceso: el encode queda afuera. El default local es 10 s. `--duration 60` (y `--seconds`, el mismo campo) pide otra ventana. El job de Windows arranca el binario con `--duration 60`. `ram_inicio_bytes` es el RSS antes de codificar. `ram_primer_frame_bytes` es el del primer present. `ram_fin_bytes` es el de cuando se escribe el JSON. `ram_por_segundo` es el RSS desde ese primer present, una muestra por segundo, más el punto del cierre. Cada punto trae `t_s` (segundos desde el primer present) y `bytes`. Fin menos primer frame, solo, no separa una meseta de una recta: hace falta la serie. Fin menos inicio incluye el clip y no dice nada del atlas.
+El JSON sale en `target/ih-video-spike.json` (o `IH_VIDEO_REPORT`). El reloj arranca en el primer frame presentado, no en el arranque del proceso: el encode queda afuera. El default local es 10 s. `--duration 60` (y `--seconds`, el mismo campo) pide otra ventana, hasta 120. El job de Windows arranca el binario con `--duration 120` desde `2680de9d`. `ram_inicio_bytes` es el RSS antes de codificar. `ram_primer_frame_bytes` es el del primer present. `ram_fin_bytes` es el de cuando se escribe el JSON. `ram_por_segundo` es el RSS desde ese primer present, una muestra por segundo, más el punto del cierre. Cada punto trae `t_s` (segundos desde el primer present) y `bytes`. Fin menos primer frame, solo, no separa una meseta de una recta: hace falta la serie. Fin menos inicio incluye el clip y no dice nada del atlas.
 
 `descartados` son frames pisados sin que el consumidor ganara el `FRESH → TAKEN`. `presentados` son subidas nuevas que `paint_image` aceptó. `tomados` puede ser mayor que `presentados` si la subida falla. Los percentiles son rango más cercano sobre una copia ordenada. Sin muestras, el campo queda `null`. No se inventa un cero.
 
@@ -133,7 +133,30 @@ En MiB (bytes / 1048576): el delta 60 s − 0 s es +40,18, +11,04, +32,32 y +55,
 
 Artifacts de `8f29c736`: push [PNG](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220362221/artifacts/15293457646) (id 15293457646) y [JSON](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220362221/artifacts/15294200520) (id 15294200520); pull_request [PNG](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220365961/artifacts/15294195626) (id 15294195626) y [JSON](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220365961/artifacts/15293562276) (id 15293562276). Artifacts de `3b71197f`: push [PNG](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220867956/artifacts/15293567036) (id 15293567036) y [JSON](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220867956/artifacts/15293916438) (id 15293916438); pull_request [PNG](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220871832/artifacts/15293936408) (id 15293936408) y [JSON](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220871832/artifacts/15293976455) (id 15293976455).
 
-El push de `dd6ea1c3` ([46226112756](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46226112756), [JSON](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46226112756/artifacts/15296251829) id 15296251829, [PNG](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46226112756/artifacts/15296246984) id 15296246984) es el camino feliz con la preparación guardada. 60,026 s, 1685 presentados, 115 descartados de 1800, 28,071 fps, upload p50/p95 846/1082 µs, prepare 0/1 µs, factor 1, errores de subida y de drop 0. RSS a 0 / 10,103 / 30,268 / 60,026 s: 87482368, 129019904, 146071552, 128327680. 60 − 0 = +40845312 bytes, +38,95 MiB. El primer drop bajó 8290304 bytes (104001536 → 95711232), los mismos que en las dos corridas de `3b71197f`. El delta a los 60 s queda dentro de los +11,04 a +55,79 MiB de arriba. A los 30 s esta corrida está más alta (146071552) y después baja. No es la recta de 384 MiB. La recomendación no cambia.
+El push de `dd6ea1c3` ([46226112756](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46226112756), [JSON](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46226112756/artifacts/15296251829) id 15296251829, [PNG](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46226112756/artifacts/15296246984) id 15296246984) es el camino feliz con la preparación guardada. 60,026 s, 1685 presentados, 115 descartados de 1800, 28,071 fps, upload p50/p95 846/1082 µs, prepare 0/1 µs, factor 1, errores de subida y de drop 0. RSS a 0 / 10,103 / 30,268 / 60,026 s: 87482368, 129019904, 146071552, 128327680. 60 − 0 = +40845312 bytes, +38,95 MiB. El primer drop bajó 8290304 bytes (104001536 → 95711232), los mismos que en las dos corridas de `3b71197f`. El delta a los 60 s queda dentro de los +11,04 a +55,79 MiB de arriba. A los 30 s esta corrida está más alta (146071552) y después baja. No es la recta de 384 MiB.
+
+## Pendiente de la RSS
+
+La regresión es de `bytes / 1048576` contra `t_s`, con las muestras de `ram_por_segundo`. En las corridas de 60 s entran las de `t_s` ≥ 30. La diferencia simple es el punto más cercano a 60 menos el más cercano a 30. Las cinco de 60 s no cierran en la misma recta, así que el job de `2680de9d` midió 120 s y la pendiente de abajo usa las muestras con `t_s` ≥ 60.
+
+| Corrida | 0 s | ~10 s | ~30 s | ~60 s | Pendiente MiB/s | RSS(60) − RSS(30) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `8f29c736` push | 95477760 | 129232896 | 120975360 | 137605120 | +0,1285 | +16629760 (+15,86 MiB) |
+| `8f29c736` pull_request | 96169984 | 129572864 | 129617920 | 107749376 | −0,1148 | −21868544 (−20,86 MiB) |
+| `3b71197f` push | 95490048 | 127844352 | 129343488 | 129384448 | −0,0382 | +40960 (+0,04 MiB) |
+| `3b71197f` pull_request | 96034816 | 121122816 | 129499136 | 154533888 | +0,6635 | +25034752 (+23,88 MiB) |
+| `dd6ea1c3` push | 87482368 | 129019904 | 146071552 | 128327680 | −0,0388 | −17743872 (−16,92 MiB) |
+
+El push de `2680de9d` ([46226689726](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46226689726), [JSON](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46226689726/artifacts/15296014161) id 15296014161, [PNG](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46226689726/artifacts/15296103820) id 15296103820) duró 120,047 s, factor 1, errores 0, 3511 presentados, 91 descartados de 3603, 29,247 fps, upload p95 795 µs.
+
+| | 0 s | ~10 s | ~30 s | ~60 s | ~90 s | ~120 s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| RSS | 96198656 | 120844288 | 129232896 | 112750592 | 112627712 | 128040960 |
+| `t_s` | 0,000 | 10,130 | 30,276 | 59,573 | 89,851 | 120,047 |
+
+Pendiente de los últimos 60 s, 60 muestras con `t_s` ≥ 60: **+0,2018 MiB/s**. R² = 0,116. RSS(120) − RSS(60) = 128040960 − 112750592 = +15290368 bytes, **+14,58 MiB**. RSS(120) − RSS(30) = 128040960 − 129232896 = −1191936 bytes, **−1,14 MiB**.
+
+Se aplana. +0,2018 MiB/s queda por encima del ejemplo de 0,1, y +14,58 MiB queda por encima de 1 MiB, pero no es una subida pareja: el R² es 0,116. De los 60 a los 90 s el RSS oscila entre 112627712 y 121135104. A los 90,923 s salta a 154103808 y a los 95,965 s ya está en 108625920. De los 110 s al cierre se queda entre 119738368 y 128098304. A los 120 s el nivel es el de los 30 s. Una fuga de una página por frame serían unos 8 MiB por frame presentado, del orden de 6 MiB/s. Esta serie no es eso. La recomendación del atlas queda. No es una condición para que el video entre a la Etapa 3.
 
 ## Licencias
 
@@ -157,6 +180,6 @@ Eso bloquea la Etapa 3. No se acepta como riesgo. `openh264` compilado desde fue
 
 En 60 s, WARP y 1080p entero, el p95 de `paint_image` fue 938, 985, 949 y 2197 µs, a 28,1–28,4 fps. Para una previa alcanza. Para el proyector no: sigue en el hilo de la consola, y el parche es `draw_surfaces` en el fork.
 
-El RSS no sigue la recta de los 64,0 MiB en 10 s. A los 60 s el delta contra el primer frame fue +11,0, +40,2, +32,3 y +55,8 MiB: una corrida queda plana entre 30 y 60 s (40 KiB) y otra sigue subiendo. `drop_image` baja el working set cerca de un frame por llamada y no explica ese resto.
+La RSS se aplana. En la corrida de 120 s el nivel a los 120 s es el de los 30 s (−1,14 MiB). La pendiente de los últimos 60 s es +0,2018 MiB/s con R² 0,116: la empuja un salto de unos segundos alrededor de t = 90 que después vuelve. No es una fuga pareja y no condiciona la Etapa 3. El detalle está en [Pendiente de la RSS](#pendiente-de-la-rss).
 
 El H.264 compilado desde fuente bloquea la Etapa 3. El camino de producto es Media Foundation, VideoToolbox, o el binario oficial de Cisco en runtime.
