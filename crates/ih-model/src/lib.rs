@@ -11,11 +11,13 @@
 
 mod diag;
 mod error;
+mod field;
 mod js_format;
 mod json_value;
 mod lenient;
 mod parse;
 mod presence;
+mod read;
 mod semantic;
 mod show;
 
