@@ -105,6 +105,8 @@ fn self_test(options: &Options) -> Result<(), String> {
         primer_error_de_subida: None,
         imagenes_liberadas: 0,
         errores_de_drop: 0,
+        primer_drop: None,
+        ultimo_drop: None,
         ram_inicio_bytes: ram_start,
         ram_primer_frame_bytes: None,
         ram_fin_bytes: rss_bytes(),

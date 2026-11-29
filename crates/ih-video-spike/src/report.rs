@@ -42,6 +42,10 @@ pub struct SpikeReport {
     pub primer_error_de_subida: Option<String>,
     pub imagenes_liberadas: u64,
     pub errores_de_drop: u64,
+    /// RSS del proceso justo antes y justo después del primer `drop_image`.
+    pub primer_drop: Option<DropRam>,
+    /// Lo mismo, del último `drop_image` antes de cerrar el JSON.
+    pub ultimo_drop: Option<DropRam>,
     pub ram_inicio_bytes: Option<u64>,
     pub ram_primer_frame_bytes: Option<u64>,
     pub ram_fin_bytes: Option<u64>,
@@ -62,6 +66,13 @@ pub struct SpikeReport {
 pub struct RamSample {
     pub t_s: f64,
     pub bytes: u64,
+}
+
+/// RSS alrededor de una llamada a `drop_image`.
+#[derive(Debug, Clone, Serialize)]
+pub struct DropRam {
+    pub antes: u64,
+    pub despues: u64,
 }
 
 impl SpikeReport {
