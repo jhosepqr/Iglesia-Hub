@@ -201,13 +201,7 @@ fn owned_frame(
         pixel[3] = 255;
     }
     let generation = u64::try_from(index).unwrap_or(u64::MAX).saturating_add(1);
-    Ok(VideoFrame {
-        generation,
-        pts_us: 0,
-        width,
-        height,
-        bgra: Arc::from(rgba.into_boxed_slice()),
-    })
+    Ok(VideoFrame::new(generation, 0, width, height, rgba))
 }
 
 /// Arranca el hilo. Publica en el buzón hasta que `stop` pasa a verdadero.
@@ -331,6 +325,13 @@ fn pace_until(play: &mut Playback<'_>) {
     if !play.pace {
         return;
     }
+    let now = Instant::now();
+    // Más de un slot atrás: el reloj quedó en el pasado y los frames
+    // siguientes saldrían en ráfaga, todos contados como descarte.
+    if now.saturating_duration_since(play.next_tick) > play.frame_slot {
+        play.next_tick = now;
+        return;
+    }
     play.next_tick += play.frame_slot;
     while Instant::now() < play.next_tick {
         if play.stop.load(Ordering::Acquire) {
@@ -391,7 +392,13 @@ pub fn more_than_one_color(bgra: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipSpec, decode_clip, encode_clip, more_than_one_color};
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+
+    use super::{
+        ClipSpec, DecodeStats, Playback, decode_clip, encode_clip, more_than_one_color, pace_until,
+    };
+    use crate::mailbox::ArcSwapMailbox;
 
     #[test]
     fn el_clip_chico_se_decodifica_y_cambia() {
@@ -413,18 +420,44 @@ mod tests {
         assert_eq!((frames[0].width, frames[0].height), (64, 48));
         assert!(frames[0].bytes_match());
         assert!(
-            more_than_one_color(&frames[0].bgra),
+            frames[0].with_bytes(more_than_one_color),
             "el frame salió de un solo color"
         );
-        assert_ne!(
-            frames[0].bgra, frames[2].bgra,
-            "el cuadrado blanco no se movió"
-        );
+        let moved = frames[0].with_bytes(|first| frames[2].with_bytes(|third| first != third));
+        assert!(moved, "el cuadrado blanco no se movió");
         // Rojo de la primera barra: en BGRA el byte 2 es R y tiene que ganar al B.
-        let pixel = &frames[0].bgra[..4];
+        let pixel = frames[0].with_bytes(|bgra| bgra[..4].to_vec());
         assert!(
             pixel[2] > pixel[0],
             "esperaba R > B en la barra roja, llegó {pixel:?}"
+        );
+    }
+
+    #[test]
+    fn un_atraso_grande_no_deja_el_reloj_en_el_pasado() {
+        let stop = AtomicBool::new(false);
+        let stats = DecodeStats::new();
+        let mailbox = ArcSwapMailbox::new();
+        let slot = Duration::from_millis(33);
+        let mut play = Playback {
+            mailbox: &mailbox,
+            stop: &stop,
+            stats: &stats,
+            pace: true,
+            frame_slot: slot,
+            next_tick: Instant::now() - Duration::from_millis(200),
+            generation: 1,
+        };
+        let started = Instant::now();
+        pace_until(&mut play);
+        assert!(
+            started.elapsed() < Duration::from_millis(40),
+            "reacomodar el reloj no tiene que dormir el atraso entero"
+        );
+        let now = Instant::now();
+        assert!(
+            play.next_tick <= now && now.saturating_duration_since(play.next_tick) < slot,
+            "el próximo tick quedó en el pasado"
         );
     }
 }
