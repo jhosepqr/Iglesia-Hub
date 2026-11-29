@@ -3,7 +3,7 @@
 //!
 //! El archivo normal es `JSON.stringify([id, bible])`. `importFSB` también
 //! acepta un objeto suelto (`bible[1] || bible`). Un `.show` objeto suelto
-//! no entra por este parser: eso lo rechaza `parse_show`, que llega en #6.
+//! no entra por este parser: lo rechaza `parse_show`.
 //!
 //! `verse.value` es el texto de antes de 1.3.0. Sigue en el struct. Lo que
 //! este modelo no nombra vuelve en `extra`.
@@ -11,13 +11,16 @@
 //! Los escalares son [`crate::Open`]. Un libro con la clave repetida sigue
 //! tipado: gana el último valor y el parse lo anota en [`crate::Parsed`].
 
-use crate::field::{Lenient, Open, OpenList, OpenMap};
-use crate::read::{ParseError, Parsed, read_json, write_json};
-use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
+use crate::json_value::JsonValue;
+use crate::lenient::collect_fields;
+use crate::lenient::{Lenient, Open, OpenList, OpenMap};
+use crate::parse::{read_bytes, write_bytes};
+use crate::presence::Presence;
+use crate::{ParseError, Parsed};
+use indexmap::IndexMap;
+use serde::de::{self, Deserializer};
 use serde::ser::{SerializeSeq, Serializer};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
-use std::fmt;
 
 /// Sobre de un `.fsb`.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,7 +31,7 @@ pub enum BibleFile {
     Envelope {
         id: Lenient<String>,
         bible: Lenient<Bible>,
-        extra_elements: Vec<Value>,
+        extra_elements: Vec<JsonValue>,
     },
 }
 
@@ -52,75 +55,75 @@ impl BibleFile {
 }
 
 /// Biblia local. Los campos de `json-bible` que no están acá quedan en `extra`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Bible {
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub id: Open<String>,
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub name: Open<String>,
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub metadata: OpenMap<String>,
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub copyright: Open<String>,
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub books: OpenList<Book>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Libro. `customName` corrige nombres de XML que no cierran.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Book {
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub number: Open<u64>,
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub custom_name: Open<String>,
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub name: Open<String>,
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub abbreviation: Open<String>,
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub chapters: OpenList<Chapter>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Capítulo.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Chapter {
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub number: Open<u64>,
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub verses: OpenList<Verse>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Versículo. `value` es el campo pre 1.3.0; `text` es el actual.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Verse {
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub number: Open<u64>,
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub value: Open<String>,
-    #[serde(default, skip_serializing_if = "crate::field::Presence::is_absent")]
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub text: Open<String>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Lee un `.fsb`. Acepta objeto suelto o tupla `[id, bible, ...]`.
 pub fn parse_bible(bytes: &[u8]) -> Result<Parsed<BibleFile>, ParseError> {
-    read_json(bytes)
+    read_bytes(bytes)
 }
 
 /// Escribe el `.fsb` en JSON compacto, sin BOM.
 pub fn write_bible(file: &BibleFile) -> Result<Vec<u8>, ParseError> {
-    write_json(file)
+    write_bytes(file)
 }
 
 impl Serialize for BibleFile {
@@ -148,60 +151,97 @@ impl Serialize for BibleFile {
     }
 }
 
+impl crate::diag::CollectDiagnostics for BibleFile {
+    fn collect_diagnostics(&self, path: &str, out: &mut Vec<crate::diag::Diagnostic>) {
+        match self {
+            Self::Bare(bible) => bible.collect_diagnostics(path, out),
+            Self::Envelope {
+                id,
+                bible,
+                extra_elements,
+            } => {
+                id.collect_diagnostics(&crate::diag::join(path, "[0]"), out);
+                bible.collect_diagnostics(path, out);
+                for (index, element) in extra_elements.iter().enumerate() {
+                    element.collect_diagnostics(
+                        &crate::diag::join(path, &format!("[{}]", index + 2)),
+                        out,
+                    );
+                }
+            }
+        }
+    }
+}
+
 impl<'de> Deserialize<'de> for BibleFile {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
-        deserializer.deserialize_any(BibleFileVisitor)
+        let raw = Box::<serde_json::value::RawValue>::deserialize(deserializer)?;
+        bible_from_token(raw.get()).map_err(de::Error::custom)
     }
 }
 
-struct BibleFileVisitor;
-
-impl<'de> Visitor<'de> for BibleFileVisitor {
-    type Value = BibleFile;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("un objeto biblia o una tupla [id, biblia]")
+fn bible_from_token(token: &str) -> Result<BibleFile, String> {
+    let trimmed = token.trim_start();
+    if trimmed.starts_with('{') {
+        let bible: Lenient<Bible> =
+            serde_json::from_str(token).map_err(|error| error.to_string())?;
+        return Ok(BibleFile::Bare(bible));
     }
-
-    fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
-    where
-        A: MapAccess<'de>,
-    {
-        let bible = Bible::deserialize(de::value::MapAccessDeserializer::new(map))?;
-        Ok(BibleFile::Bare(Lenient::Typed(bible)))
-    }
-
-    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
-    where
-        A: SeqAccess<'de>,
-    {
-        let id = match seq.next_element::<Lenient<String>>()? {
-            Some(id) => id,
-            None => {
-                return Err(de::Error::custom(
-                    "el .fsb tupla necesita un id y una biblia",
-                ));
-            }
-        };
-        let bible = match seq.next_element::<Lenient<Bible>>()? {
-            Some(bible) => bible,
-            None => {
-                return Err(de::Error::custom(
-                    "el .fsb tupla necesita un id y una biblia",
-                ));
-            }
-        };
-        let mut extra_elements = Vec::new();
-        while let Some(element) = seq.next_element::<Value>()? {
-            extra_elements.push(element);
+    if trimmed.starts_with('[') {
+        let items: Vec<Box<serde_json::value::RawValue>> =
+            serde_json::from_str(token).map_err(|error| error.to_string())?;
+        if items.len() < 2 {
+            return Err("el .fsb tupla necesita un id y una biblia".to_string());
         }
-        Ok(BibleFile::Envelope {
+        let id: Lenient<String> =
+            serde_json::from_str(items[0].get()).map_err(|error| error.to_string())?;
+        let bible: Lenient<Bible> =
+            serde_json::from_str(items[1].get()).map_err(|error| error.to_string())?;
+        let mut extra_elements = Vec::new();
+        for element in items.iter().skip(2) {
+            let value: JsonValue =
+                serde_json::from_str(element.get()).map_err(|error| error.to_string())?;
+            extra_elements.push(value);
+        }
+        return Ok(BibleFile::Envelope {
             id,
             bible,
             extra_elements,
-        })
+        });
     }
+    Err("un .fsb tiene que ser un objeto o una tupla [id, biblia]".to_string())
 }
+
+collect_fields!(
+    Bible,
+    "id" => id,
+    "name" => name,
+    "metadata" => metadata,
+    "copyright" => copyright,
+    "books" => books,
+);
+
+collect_fields!(
+    Book,
+    "number" => number,
+    "customName" => custom_name,
+    "name" => name,
+    "abbreviation" => abbreviation,
+    "chapters" => chapters,
+);
+
+collect_fields!(
+    Chapter,
+    "number" => number,
+    "verses" => verses,
+);
+
+collect_fields!(
+    Verse,
+    "number" => number,
+    "value" => value,
+    "text" => text,
+);

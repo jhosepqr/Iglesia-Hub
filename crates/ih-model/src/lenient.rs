@@ -267,7 +267,7 @@ fn looks_like_number(token: &str) -> bool {
     }
 }
 
-/// `1e400` en un `f64` sigue siendo error de sintaxis (M6). El mismo texto
+/// `1e400` en un `f64` sigue siendo error de sintaxis (M11). El mismo texto
 /// en un `u64` (`34000e0040000`) se conserva: no es un ratio.
 fn keep_despite_fatal<T: 'static, E: de::Error>(
     message: &str,
@@ -350,6 +350,65 @@ impl<'de> Deserialize<'de> for OwnedRaw {
         deserializer.deserialize_any(OwnedRawVisitor)
     }
 }
+
+/// Campo que FreeShow puede omitir. Apunta al [`Lenient`] de este módulo.
+pub type Open<T> = crate::presence::Presence<Lenient<T>>;
+
+/// Lista que no tira el archivo si el JSON no es un array, ni si un
+/// elemento no cierra con `T`.
+pub type OpenList<T> = crate::presence::Presence<Lenient<Vec<Lenient<T>>>>;
+
+/// Mapa `id → documento`. Una entrada de otro tipo queda en `Raw` y el
+/// resto del mapa se lee igual.
+pub type OpenMap<T> = crate::presence::Presence<Lenient<IndexMap<String, Lenient<T>>>>;
+
+/// Campo `any`. Un número queda como entero si el JSON lo era.
+pub type OpenAny = crate::presence::Presence<crate::json_value::JsonValue>;
+
+macro_rules! collect_fields {
+    ($ty:ty, $($json:literal => $field:ident),* $(,)?) => {
+        impl $crate::diag::CollectDiagnostics for $ty {
+            fn collect_diagnostics(&self, path: &str, out: &mut Vec<$crate::diag::Diagnostic>) {
+                $(
+                    self.$field.collect_diagnostics(&$crate::diag::join(path, $json), out);
+                )*
+                self.extra.collect_diagnostics(path, out);
+            }
+        }
+
+        // `flatten` rechaza un número fuera de rango antes de entregar el
+        // token. Se lee el objeto como tokens crudos y cada campo se parsea
+        // solo. Una clave conocida repetida sigue siendo `duplicate field`.
+        impl<'de> serde::Deserialize<'de> for $ty {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                let owned = $crate::lenient::OwnedRaw::deserialize(deserializer)?;
+                let known = [$($json),*];
+                let duplicates: Vec<&str> = owned
+                    .keys
+                    .iter()
+                    .filter(|key| known.contains(&key.as_str()))
+                    .map(String::as_str)
+                    .collect();
+                if !duplicates.is_empty() {
+                    return Err(serde::de::Error::custom(format!(
+                        "duplicate field {}",
+                        duplicates.join(", ")
+                    )));
+                }
+                let mut fields = owned.fields;
+                Ok(Self {
+                    $($field: $crate::lenient::take_field(&mut fields, $json)?,)*
+                    extra: $crate::json_value::extra_from_rest(fields)?,
+                })
+            }
+        }
+    };
+}
+
+pub(crate) use collect_fields;
 
 struct OwnedRawVisitor;
 

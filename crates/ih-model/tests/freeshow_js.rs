@@ -320,7 +320,7 @@ fn duplicate_keys_are_rejected_and_javascript_keeps_the_last() {
 fn number_past_f64_range_is_an_error() {
     // `JSON.parse("1e309")` en Node es Infinity y `JSON.stringify` lo vuelve
     // `null`. FreeShow no escribe ese token: un número infinito ya salió null.
-    // M6: un ratio `1e309` es error. Node lo lee como Infinity y
+    // M11: un ratio `1e309` es error. Node lo lee como Infinity y
     // `JSON.stringify` lo vuelve `null`. FreeShow no escribe ese token.
     let bytes = br#"["id",{"slides":{"s":{"items":[{"volume":1e309}]}}}]"#;
     let owned = *bytes;

@@ -5,16 +5,18 @@
 //! de escritorio virtual: `x` puede ser negativo. No se reescriben solo por
 //! haber leído el archivo.
 //!
-//! `show` y los `*Data` de NDI, OMT y DeckLink son `any`. Quedan en `Value`.
-//! TODO(rust/1-model-show): los escalares [`crate::Open`] usan el `Lenient`
-//! único de #6, con la ruta de structs de `field.rs`.
+//! `show` y los `*Data` de NDI, OMT y DeckLink son `any` y quedan en
+//! [`crate::JsonValue`]. Los escalares son [`crate::Open`].
 
-use crate::field::{Open, OpenAny, OpenList, Presence};
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use crate::json_value::JsonValue;
+use crate::lenient::collect_fields;
+use crate::lenient::{Open, OpenAny, OpenList};
+use crate::presence::Presence;
+use indexmap::IndexMap;
+use serde::Serialize;
 
 /// Salida guardada en `settings.json` → `outputs`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Output {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -78,13 +80,13 @@ pub struct Output {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub out: Open<OutData>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Bounds en píxeles de escritorio. `x` e `y` son `i64` (pueden ser
 /// negativos). `width` y `height` son enteros sin signo: un `1920` no sale
 /// como `1920.0`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Bounds {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -96,11 +98,11 @@ pub struct Bounds {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub height: Open<u64>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Resolución en píxeles. Entera.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Resolution {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -108,11 +110,11 @@ pub struct Resolution {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub height: Open<u64>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Recorte. Los bordes quedan en `Value` para no pasar un `0` a `0.0`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Cropping {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -126,14 +128,14 @@ pub struct Cropping {
     #[serde(default, skip_serializing_if = "Presence::is_absent", rename = "type")]
     pub kind: Open<String>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Mezcla de bordes. La UI de FreeShow escribe enteros: `left`/`right` en
 /// píxeles, `opacity` de 0 a 100, `rotate` en grados, `offset` de −50 a 50
 /// (`Screens.svelte`). Van en `Value`, igual que [`Cropping`], para que un
 /// `50` no salga `50.0`. Un `90.5` del selector radial se conserva.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Blending {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -149,11 +151,11 @@ pub struct Blending {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub offset: OpenAny,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Datos de WebRTC. `fps` y `bitrate` son `string | number` y quedan en `Value`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct WebrtcData {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -169,12 +171,12 @@ pub struct WebrtcData {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub bitrate: OpenAny,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Datos RTMP. `url` y `key` de la raíz son el formato deprecado de v1.6.4
 /// y se conservan como campos.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RtmpData {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -196,11 +198,11 @@ pub struct RtmpData {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub key: Open<String>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Destino RTMP. `key` es un secreto del usuario: el modelo lo guarda, no lo loguea.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RtmpDestination {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -214,12 +216,12 @@ pub struct RtmpDestination {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub file: Open<bool>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
 
 /// Estado en vivo de la salida. `background`, `slide`, `transition` y `scene`
 /// son tipos de show: quedan en `Value` hasta el rebase con #6.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct OutData {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -237,5 +239,115 @@ pub struct OutData {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub scene: OpenAny,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
 }
+
+collect_fields!(
+    Output,
+    "id" => id,
+    "hideFromPreview" => hide_from_preview,
+    "stageOutput" => stage_output,
+    "enabled" => enabled,
+    "active" => active,
+    "name" => name,
+    "color" => color,
+    "bounds" => bounds,
+    "boundsLocked" => bounds_locked,
+    "cropping" => cropping,
+    "blending" => blending,
+    "screen" => screen,
+    "alwaysOnTop" => always_on_top,
+    "transparent" => transparent,
+    "ndi" => ndi,
+    "ndiData" => ndi_data,
+    "omt" => omt,
+    "omtData" => omt_data,
+    "blackmagic" => blackmagic,
+    "blackmagicData" => blackmagic_data,
+    "webrtc" => webrtc,
+    "webrtcData" => webrtc_data,
+    "rtmp" => rtmp,
+    "rtmpData" => rtmp_data,
+    "forcedResolution" => forced_resolution,
+    "invisible" => invisible,
+    "taskbar" => taskbar,
+    "style" => style,
+    "show" => show,
+    "out" => out,
+);
+
+collect_fields!(
+    Bounds,
+    "x" => x,
+    "y" => y,
+    "width" => width,
+    "height" => height,
+);
+
+collect_fields!(
+    Resolution,
+    "width" => width,
+    "height" => height,
+);
+
+collect_fields!(
+    Cropping,
+    "top" => top,
+    "right" => right,
+    "bottom" => bottom,
+    "left" => left,
+    "type" => kind,
+);
+
+collect_fields!(
+    Blending,
+    "left" => left,
+    "right" => right,
+    "rotate" => rotate,
+    "opacity" => opacity,
+    "centered" => centered,
+    "offset" => offset,
+);
+
+collect_fields!(
+    WebrtcData,
+    "url" => url,
+    "token" => token,
+    "streaming" => streaming,
+    "startedAt" => started_at,
+    "fps" => fps,
+    "bitrate" => bitrate,
+);
+
+collect_fields!(
+    RtmpData,
+    "streaming" => streaming,
+    "startedAt" => started_at,
+    "fps" => fps,
+    "bitrate" => bitrate,
+    "rateControl" => rate_control,
+    "encoder" => encoder,
+    "destinations" => destinations,
+    "url" => url,
+    "key" => key,
+);
+
+collect_fields!(
+    RtmpDestination,
+    "id" => id,
+    "url" => url,
+    "key" => key,
+    "enabled" => enabled,
+    "file" => file,
+);
+
+collect_fields!(
+    OutData,
+    "refresh" => refresh,
+    "background" => background,
+    "slide" => slide,
+    "effects" => effects,
+    "overlays" => overlays,
+    "transition" => transition,
+    "scene" => scene,
+);

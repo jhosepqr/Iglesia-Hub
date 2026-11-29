@@ -1,14 +1,16 @@
 //! `overlays.json`: mapa `id → Overlay` (`src/types/Show.ts`).
 //!
-//! `items` es `Item[]` del show. Queda en `Value` para no copiar ese modelo.
-//! TODO(rust/1-model-show): al rebasear, `OpenList<Item>` con el `Item` de #6.
-//! Los escalares usan el `Lenient` único de `field.rs`.
+//! `items` es `Item[]` del show y queda en [`crate::JsonValue`]. Los
+//! escalares son [`crate::Open`].
 
-use crate::field::{Lenient, Open, OpenAny, Presence};
-use crate::read::{ParseError, Parsed, read_json, write_json};
+use crate::json_value::JsonValue;
+use crate::lenient::collect_fields;
+use crate::lenient::{Lenient, Open, OpenAny};
+use crate::parse::{read_bytes, write_bytes};
+use crate::presence::Presence;
+use crate::{ParseError, Parsed};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
 /// Archivo `overlays.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -18,7 +20,7 @@ pub struct OverlayFile {
 }
 
 /// Overlay. `color` y `category` son `null | string`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Overlay {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
@@ -43,15 +45,35 @@ pub struct Overlay {
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub display_duration: Open<u64>,
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    pub extra: IndexMap<String, JsonValue>,
+}
+
+impl crate::diag::CollectDiagnostics for OverlayFile {
+    fn collect_diagnostics(&self, path: &str, out: &mut Vec<crate::diag::Diagnostic>) {
+        self.overlays.collect_diagnostics(path, out);
+    }
 }
 
 /// Lee `overlays.json`.
 pub fn parse_overlays(bytes: &[u8]) -> Result<Parsed<OverlayFile>, ParseError> {
-    read_json(bytes)
+    read_bytes(bytes)
 }
 
 /// Escribe `overlays.json` en JSON compacto, sin BOM.
 pub fn write_overlays(file: &OverlayFile) -> Result<Vec<u8>, ParseError> {
-    write_json(file)
+    write_bytes(file)
 }
+
+collect_fields!(
+    Overlay,
+    "isDefault" => is_default,
+    "name" => name,
+    "color" => color,
+    "category" => category,
+    "modified" => modified,
+    "items" => items,
+    "locked" => locked,
+    "actions" => actions,
+    "placeUnderSlide" => place_under_slide,
+    "displayDuration" => display_duration,
+);

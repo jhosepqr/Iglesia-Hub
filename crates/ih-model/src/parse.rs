@@ -1,12 +1,12 @@
 //! Lectura y escritura del sobre `[id, show]`. Sin I/O de disco.
 
-use crate::diag::{DiagnosticKind, Parsed};
+use crate::diag::{CollectDiagnostics, DiagnosticKind, Parsed};
 use crate::error::{NOT_TUPLE_MARK, ParseError};
 use crate::js_format::JsFormatter;
 use crate::json_value::JsonValue;
 use crate::lenient::read_show_object;
 use crate::show::Show;
-use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, Deserialize, DeserializeOwned, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeSeq, Serializer};
 use serde_json::Value;
 use serde_json::error::Category;
@@ -137,6 +137,37 @@ pub fn parse_show_compat(bytes: &[u8]) -> Result<CompatShow, ParseError> {
         Ok(file) => Ok(CompatShow::Exact(file)),
         Err(error) => recover(prepared, map_json_error(error)),
     }
+}
+
+/// Lee un JSON de la biblioteca (`.fsb`, `projects.json`, ajustes, …).
+///
+/// Misma preparación que el `.show`: BOM, UTF-16 y vacío. Los diagnósticos
+/// salen de recorrer el árbol, no de un estado global.
+pub(crate) fn read_bytes<T>(bytes: &[u8]) -> Result<Parsed<T>, ParseError>
+where
+    T: DeserializeOwned + CollectDiagnostics,
+{
+    let prepared = prepare(bytes)?;
+    let value: T = serde_json::from_slice(prepared).map_err(map_json_error)?;
+    let mut diagnostics = Vec::new();
+    value.collect_diagnostics("", &mut diagnostics);
+    Ok(Parsed { value, diagnostics })
+}
+
+/// JSON compacto, sin BOM. Los enteros salen con `to_string` y los `f64`
+/// como `JSON.stringify`, igual que [`write_show`].
+pub(crate) fn write_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>, ParseError> {
+    let mut buf = Vec::new();
+    let mut serializer = serde_json::Serializer::with_formatter(&mut buf, JsFormatter);
+    value
+        .serialize(&mut serializer)
+        .map_err(|error| ParseError::Syntax {
+            message: error.to_string(),
+            line: None,
+            column: None,
+            path: None,
+        })?;
+    Ok(buf)
 }
 
 /// Serializa el sobre en JSON compacto, sin BOM y sin newline final.

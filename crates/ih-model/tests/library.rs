@@ -3,10 +3,11 @@
 //! Texto inventado para el test. Sin letras publicadas ni biblias con copyright.
 
 use ih_model::{
-    BibleFile, Lenient, ParseError, Parsed, Presence, parse_bible, parse_events, parse_overlays,
-    parse_projects, parse_settings, parse_stage, parse_synced_settings, parse_templates,
-    parse_themes, semantic_eq, write_bible, write_events, write_overlays, write_projects,
-    write_settings, write_stage, write_synced_settings, write_templates, write_themes,
+    BibleFile, DiagnosticKind, JsonValue, Lenient, ParseError, Parsed, Presence, parse_bible,
+    parse_events, parse_overlays, parse_projects, parse_settings, parse_show, parse_stage,
+    parse_synced_settings, parse_templates, parse_themes, semantic_eq, write_bible, write_events,
+    write_overlays, write_projects, write_settings, write_stage, write_synced_settings,
+    write_templates, write_themes,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -30,9 +31,9 @@ where
 {
     let parsed = parse(bytes).unwrap_or_else(|error| panic!("parse: {error}"));
     assert!(
-        parsed.degraded.is_empty(),
+        parsed.diagnostics.is_empty(),
         "el golden no degrada: {:?}",
-        parsed.degraded
+        parsed.diagnostics
     );
     let written = write(&parsed.value).unwrap_or_else(|error| panic!("write: {error}"));
     assert!(
@@ -46,9 +47,9 @@ where
     );
     let again = parse(&written).unwrap_or_else(|error| panic!("reparse: {error}"));
     assert!(
-        again.degraded.is_empty(),
+        again.diagnostics.is_empty(),
         "reparse degrada: {:?}",
-        again.degraded
+        again.diagnostics
     );
     let again_written = write(&again.value).unwrap();
     assert!(
@@ -60,6 +61,19 @@ where
 
 fn valor<T>(result: Result<Parsed<T>, ParseError>) -> T {
     result.unwrap_or_else(|error| panic!("{error}")).value
+}
+
+fn lista(value: &JsonValue) -> &[JsonValue] {
+    match value {
+        JsonValue::Array(items) => items,
+        other => panic!("se esperaba un array, llegó {other:?}"),
+    }
+}
+
+fn objeto<'a>(value: &'a JsonValue, key: &str) -> &'a JsonValue {
+    value
+        .get(key)
+        .unwrap_or_else(|| panic!("falta {key} en {value:?}"))
 }
 
 fn assert_exact(text: &str, fragment: &str) {
@@ -79,10 +93,10 @@ fn golden_biblia_mini() {
     else {
         panic!("el .fsb de fábrica es una tupla");
     };
-    assert_eq!(id.as_typed().map(String::as_str), Some("biblia-prueba"));
+    assert_eq!(id.as_valid().map(String::as_str), Some("biblia-prueba"));
     assert_eq!(extra_elements.len(), 1);
     assert_eq!(extra_elements[0].as_str(), Some("sobra"));
-    let bible = bible.as_typed().unwrap();
+    let bible = bible.as_valid().unwrap();
     assert_eq!(
         bible.name.typed().map(String::as_str),
         Some("Texto de prueba")
@@ -93,32 +107,32 @@ fn golden_biblia_mini() {
             .typed()
             .unwrap()
             .get("language")
-            .and_then(Lenient::as_typed)
+            .and_then(Lenient::as_valid)
             .map(String::as_str),
         Some("es")
     );
     assert_eq!(bible.extra["futureField"], "queda");
     assert_eq!(bible.extra["big"].as_u64(), Some(9_007_199_254_740_993));
-    let book = bible.books.typed().unwrap()[0].as_typed().unwrap();
+    let book = bible.books.typed().unwrap()[0].as_valid().unwrap();
     assert_eq!(book.number.typed(), Some(&1));
     assert_eq!(
         book.custom_name.typed().map(String::as_str),
         Some("Libro de prueba")
     );
     let verses = book.chapters.typed().unwrap()[0]
-        .as_typed()
+        .as_valid()
         .unwrap()
         .verses
         .typed()
         .unwrap();
     assert_eq!(verses.len(), 2);
-    let first = verses[0].as_typed().unwrap();
+    let first = verses[0].as_valid().unwrap();
     assert_eq!(
         first.value.typed().map(String::as_str),
         Some("texto viejo, anterior a 1.3.0")
     );
     assert!(!first.extra.contains_key("value"));
-    let second = verses[1].as_typed().unwrap();
+    let second = verses[1].as_valid().unwrap();
     assert_eq!(second.extra["futureField"], "queda");
     assert_eq!(second.value, Presence::Absent);
     assert_exact(&text, "\"number\":1");
@@ -132,7 +146,7 @@ fn fsb_objeto_suelto_se_lee() {
     let (file, text) = round_trip(&fixture("bible-bare.json"), parse_bible, write_bible);
     assert!(matches!(file, BibleFile::Bare(_)));
     assert!(file.id().is_none());
-    let bible = file.bible().as_typed().unwrap();
+    let bible = file.bible().as_valid().unwrap();
     assert_eq!(bible.books.typed().unwrap().len(), 1);
     assert_eq!(bible.extra["futureField"], "queda");
     assert!(text.starts_with('{'), "{text}");
@@ -192,17 +206,16 @@ fn biblia_numero_fraccionario_no_tira_el_archivo() {
         parse_bible(br#"{"name":"Prueba","books":[{"number":1.5,"name":"Uno","chapters":[]}]}"#)
             .unwrap_or_else(|error| panic!("{error}"));
     assert!(
-        parsed
-            .degraded
-            .iter()
-            .any(|note| note.reason.contains("quedó en Raw")),
+        parsed.diagnostics.iter().any(|note| {
+            note.path == "books[0].number" && note.kind == DiagnosticKind::RawFallback
+        }),
         "{:?}",
-        parsed.degraded
+        parsed.diagnostics
     );
     let file = parsed.value;
-    let bible = file.bible().as_typed().unwrap();
+    let bible = file.bible().as_valid().unwrap();
     assert_eq!(bible.name.typed().map(String::as_str), Some("Prueba"));
-    let book = bible.books.typed().unwrap()[0].as_typed().unwrap();
+    let book = bible.books.typed().unwrap()[0].as_valid().unwrap();
     assert_eq!(book.number.raw_json(), Some("1.5"));
     assert!(book.number.typed().is_none());
     let text = String::from_utf8(write_bible(&file).unwrap()).unwrap();
@@ -213,8 +226,8 @@ fn biblia_numero_fraccionario_no_tira_el_archivo() {
     let odd = valor(parse_bible(
         br#"{"name":"Prueba","books":[{"number":1.50}]}"#,
     ));
-    let number = odd.bible().as_typed().unwrap().books.typed().unwrap()[0]
-        .as_typed()
+    let number = odd.bible().as_valid().unwrap().books.typed().unwrap()[0]
+        .as_valid()
         .unwrap()
         .number
         .raw_json();
@@ -226,8 +239,8 @@ fn biblia_numero_fraccionario_no_tira_el_archivo() {
 #[test]
 fn biblia_numero_negativo_no_tira_el_archivo() {
     let file = valor(parse_bible(br#"{"books":[{"number":-1,"name":"Uno"}]}"#));
-    let book = file.bible().as_typed().unwrap().books.typed().unwrap()[0]
-        .as_typed()
+    let book = file.bible().as_valid().unwrap().books.typed().unwrap()[0]
+        .as_valid()
         .unwrap();
     assert_eq!(book.number.raw_json(), Some("-1"));
     assert_eq!(book.name.typed().map(String::as_str), Some("Uno"));
@@ -240,14 +253,14 @@ fn biblia_nombre_numerico_no_tira_el_archivo() {
     let parsed = parse_bible(br#"{"name":1,"books":[]}"#).unwrap();
     assert!(
         parsed
-            .degraded
+            .diagnostics
             .iter()
-            .any(|note| note.reason.contains("quedó en Raw")),
+            .any(|note| { note.path == "name" && note.kind == DiagnosticKind::TypeMismatch }),
         "{:?}",
-        parsed.degraded
+        parsed.diagnostics
     );
     let file = parsed.value;
-    let bible = file.bible().as_typed().unwrap();
+    let bible = file.bible().as_valid().unwrap();
     assert_eq!(bible.name.raw_json(), Some("1"));
     assert_eq!(bible.books.typed().map(Vec::len), Some(0));
     let text = String::from_utf8(write_bible(&file).unwrap()).unwrap();
@@ -262,17 +275,17 @@ fn biblia_libro_suelto_no_tira_el_resto() {
     .unwrap();
     assert!(
         parsed
-            .degraded
+            .diagnostics
             .iter()
-            .any(|note| note.reason.contains("quedó en Raw")),
+            .any(|note| { note.path == "books[1]" && note.kind == DiagnosticKind::TypeMismatch }),
         "{:?}",
-        parsed.degraded
+        parsed.diagnostics
     );
     let file = parsed.value;
-    let books = file.bible().as_typed().unwrap().books.typed().unwrap();
+    let books = file.bible().as_valid().unwrap().books.typed().unwrap();
     assert_eq!(
         books[0]
-            .as_typed()
+            .as_valid()
             .unwrap()
             .name
             .typed()
@@ -286,7 +299,7 @@ fn biblia_libro_suelto_no_tira_el_resto() {
 fn golden_proyectos() {
     let (file, text) = round_trip(&fixture("projects.json"), parse_projects, write_projects);
     let project = file.projects.typed().unwrap()["domingo"]
-        .as_typed()
+        .as_valid()
         .unwrap();
     assert_eq!(project.name.typed().map(String::as_str), Some("Domingo"));
     assert_eq!(project.created.typed(), Some(&1_700_000_000_000));
@@ -301,7 +314,7 @@ fn golden_proyectos() {
     let shows = project.shows.typed().unwrap();
     assert_eq!(
         shows[0]
-            .as_typed()
+            .as_valid()
             .unwrap()
             .kind
             .typed()
@@ -309,15 +322,15 @@ fn golden_proyectos() {
         Some("show")
     );
     assert_eq!(
-        shows[1].as_typed().unwrap().id.typed().map(String::as_str),
+        shows[1].as_valid().unwrap().id.typed().map(String::as_str),
         Some("\\\\servidor\\media\\a.mp4")
     );
     assert_eq!(
-        shows[2].as_typed().unwrap().id.typed().map(String::as_str),
+        shows[2].as_valid().unwrap().id.typed().map(String::as_str),
         Some("C:\\Iglesia\\niños\\loop.mp4")
     );
     let folder = file.folders.typed().unwrap()["folder-2026"]
-        .as_typed()
+        .as_valid()
         .unwrap();
     assert_eq!(folder.parent.typed().map(String::as_str), Some(""));
     assert_eq!(folder.kind.typed().map(String::as_str), Some("folder"));
@@ -342,7 +355,7 @@ fn proyecto_created_fraccionario_no_tira_el_archivo() {
     let file = valor(parse_projects(
         br#"{"projects":{"p":{"name":"Domingo","created":1.5,"parent":"","shows":[]}}}"#,
     ));
-    let project = file.projects.typed().unwrap()["p"].as_typed().unwrap();
+    let project = file.projects.typed().unwrap()["p"].as_valid().unwrap();
     assert_eq!(project.created.raw_json(), Some("1.5"));
     assert_eq!(project.name.typed().map(String::as_str), Some("Domingo"));
     let text = String::from_utf8(write_projects(&file).unwrap()).unwrap();
@@ -354,10 +367,10 @@ fn proyecto_created_string_no_tira_el_archivo() {
     let file = valor(parse_projects(
         br#"{"projects":{"p":{"created":"ayer","shows":[{"id":1}]}}}"#,
     ));
-    let project = file.projects.typed().unwrap()["p"].as_typed().unwrap();
+    let project = file.projects.typed().unwrap()["p"].as_valid().unwrap();
     assert_eq!(project.created.raw_json(), Some("\"ayer\""));
     let item = &project.shows.typed().unwrap()[0];
-    assert_eq!(item.as_typed().unwrap().id.raw_json(), Some("1"));
+    assert_eq!(item.as_valid().unwrap().id.raw_json(), Some("1"));
 }
 
 #[test]
@@ -368,7 +381,7 @@ fn golden_settings_y_salidas() {
         write_settings,
     );
     let outputs = settings.outputs.typed().unwrap();
-    let principal = outputs["principal"].as_typed().unwrap();
+    let principal = outputs["principal"].as_valid().unwrap();
     let bounds = principal.bounds.typed().unwrap();
     assert_eq!(bounds.x.typed(), Some(&-1920));
     assert_eq!(bounds.y.typed(), Some(&0));
@@ -383,16 +396,11 @@ fn golden_settings_y_salidas() {
     assert_eq!(blending.opacity.as_ref().unwrap().as_u64(), Some(50));
     assert_eq!(blending.offset.as_ref().unwrap().as_i64(), Some(-10));
     assert_eq!(blending.centered.typed(), Some(&false));
-    assert!(
-        principal
-            .show
-            .as_ref()
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .is_empty()
-    );
-    let escenario = outputs["escenario"].as_typed().unwrap();
+    assert!(matches!(
+        principal.show.as_ref(),
+        Some(JsonValue::Object(map)) if map.is_empty()
+    ));
+    let escenario = outputs["escenario"].as_valid().unwrap();
     assert_eq!(escenario.enabled.typed(), Some(&false));
     assert_eq!(escenario.bounds_locked.typed(), Some(&true));
     assert_eq!(
@@ -433,7 +441,7 @@ fn salida_bounds_string_no_tira_el_archivo() {
         br#"{"outputs":{"p":{"name":"Principal","enabled":true,"bounds":{"x":"-1920","y":0,"width":1920,"height":1080}}}}"#,
     ));
     let bounds = settings.outputs.typed().unwrap()["p"]
-        .as_typed()
+        .as_valid()
         .unwrap()
         .bounds
         .typed()
@@ -442,7 +450,7 @@ fn salida_bounds_string_no_tira_el_archivo() {
     assert_eq!(bounds.y.typed(), Some(&0));
     assert_eq!(
         settings.outputs.typed().unwrap()["p"]
-            .as_typed()
+            .as_valid()
             .unwrap()
             .name
             .typed()
@@ -456,7 +464,7 @@ fn salida_enabled_string_no_tira_el_archivo() {
     let settings = valor(parse_settings(
         br#"{"outputs":{"p":{"enabled":"si","name":"Principal"}}}"#,
     ));
-    let output = settings.outputs.typed().unwrap()["p"].as_typed().unwrap();
+    let output = settings.outputs.typed().unwrap()["p"].as_valid().unwrap();
     assert_eq!(output.enabled.raw_json(), Some("\"si\""));
     assert_eq!(output.name.typed().map(String::as_str), Some("Principal"));
     let text = String::from_utf8(write_settings(&settings).unwrap()).unwrap();
@@ -481,7 +489,7 @@ fn golden_settings_synced() {
         write_synced_settings,
     );
     let category = settings.categories.typed().unwrap()["ensayo"]
-        .as_typed()
+        .as_valid()
         .unwrap();
     assert_eq!(category.is_default.typed(), Some(&true));
     let scripture = settings.scripture_settings.typed().unwrap();
@@ -489,18 +497,18 @@ fn golden_settings_synced() {
     assert_eq!(scripture.show_version.typed(), Some(&false));
     assert_eq!(scripture.extra["futureField"], "queda");
     let group = settings.groups.typed().unwrap()["verso"]
-        .as_typed()
+        .as_valid()
         .unwrap();
     assert_eq!(group.shortcut.typed().map(String::as_str), Some("V"));
     assert_eq!(group.is_default.typed(), Some(&true));
     let timer = settings.timers.typed().unwrap()["default"]
-        .as_typed()
+        .as_valid()
         .unwrap();
     assert_eq!(timer.start.typed(), Some(&300));
     assert_eq!(timer.end.typed(), Some(&0));
     assert_eq!(timer.kind.typed().map(String::as_str), Some("counter"));
     let variable = settings.variables.typed().unwrap()["contador"]
-        .as_typed()
+        .as_valid()
         .unwrap();
     assert_eq!(variable.number.as_ref().unwrap().as_u64(), Some(0));
     assert_exact(&text, "\"versesPerSlide\":3");
@@ -517,7 +525,7 @@ fn golden_settings_synced() {
 #[test]
 fn golden_escenario() {
     let (file, text) = round_trip(&fixture("stage.json"), parse_stage, write_stage);
-    let layout = file.layouts["escenario"].as_typed().unwrap();
+    let layout = file.layouts["escenario"].as_valid().unwrap();
     assert_eq!(layout.name.typed().map(String::as_str), Some("Escenario"));
     assert_eq!(layout.modified.typed(), Some(&1_700_000_000_000));
     assert_eq!(layout.password.typed().map(String::as_str), Some("ensayo"));
@@ -527,7 +535,7 @@ fn golden_escenario() {
         settings.resolution.typed().unwrap().width.typed(),
         Some(&1920)
     );
-    let item = layout.items.typed().unwrap()["reloj"].as_typed().unwrap();
+    let item = layout.items.typed().unwrap()["reloj"].as_valid().unwrap();
     assert_eq!(item.kind.typed().map(String::as_str), Some("clock"));
     assert_eq!(item.slide_offset.typed(), Some(&-1));
     assert_eq!(layout.extra["futureField"], "queda");
@@ -542,7 +550,7 @@ fn escenario_modified_fraccionario_no_tira_el_archivo() {
     let file = valor(parse_stage(
         br#"{"escenario":{"name":"Escenario","modified":1.5,"items":{}}}"#,
     ));
-    let layout = file.layouts["escenario"].as_typed().unwrap();
+    let layout = file.layouts["escenario"].as_valid().unwrap();
     assert_eq!(layout.modified.raw_json(), Some("1.5"));
     assert_eq!(layout.name.typed().map(String::as_str), Some("Escenario"));
     let text = String::from_utf8(write_stage(&file).unwrap()).unwrap();
@@ -552,7 +560,7 @@ fn escenario_modified_fraccionario_no_tira_el_archivo() {
 #[test]
 fn golden_overlays() {
     let (file, text) = round_trip(&fixture("overlays.json"), parse_overlays, write_overlays);
-    let overlay = file.overlays["aviso"].as_typed().unwrap();
+    let overlay = file.overlays["aviso"].as_valid().unwrap();
     assert_eq!(
         overlay.name.typed().map(String::as_str),
         Some("Aviso de ensayo")
@@ -560,12 +568,17 @@ fn golden_overlays() {
     assert_eq!(overlay.locked.typed(), Some(&false));
     assert_eq!(overlay.display_duration.typed(), Some(&8));
     assert_eq!(overlay.extra["futureField"].as_u64(), Some(1));
-    let src = overlay.items.as_ref().unwrap()[0]["src"].as_str().unwrap();
-    assert_eq!(src, "C:\\Iglesia\\niños\\fondo.png");
-    let line = overlay.items.as_ref().unwrap()[0]["lines"][0]["text"][0]["value"]
-        .as_str()
-        .unwrap();
-    assert_eq!(line, "Ensayo general a las diez");
+    let item = &lista(overlay.items.as_ref().unwrap())[0];
+    assert_eq!(
+        objeto(item, "src").as_str(),
+        Some("C:\\Iglesia\\niños\\fondo.png")
+    );
+    let line = &lista(objeto(item, "lines"))[0];
+    let text_run = &lista(objeto(line, "text"))[0];
+    assert_eq!(
+        objeto(text_run, "value").as_str(),
+        Some("Ensayo general a las diez")
+    );
     assert_exact(&text, "\"displayDuration\":8");
     assert_exact(&text, "\"futureField\":1");
     assert!(text.contains("\"locked\":false"), "{text}");
@@ -582,7 +595,7 @@ fn overlay_nombre_numerico_no_tira_el_archivo() {
     ));
     assert_eq!(
         file.overlays["ok"]
-            .as_typed()
+            .as_valid()
             .unwrap()
             .name
             .typed()
@@ -590,7 +603,7 @@ fn overlay_nombre_numerico_no_tira_el_archivo() {
         Some("Aviso")
     );
     assert_eq!(
-        file.overlays["ok"].as_typed().unwrap().category,
+        file.overlays["ok"].as_valid().unwrap().category,
         Presence::Null
     );
     assert_eq!(file.overlays["roto"].raw_json(), Some("1"));
@@ -602,7 +615,7 @@ fn overlay_nombre_numerico_no_tira_el_archivo() {
 #[test]
 fn golden_templates() {
     let (file, text) = round_trip(&fixture("templates.json"), parse_templates, write_templates);
-    let template = file.templates["sencilla"].as_typed().unwrap();
+    let template = file.templates["sencilla"].as_valid().unwrap();
     assert_eq!(template.color, Presence::Null);
     assert_eq!(template.is_default.typed(), Some(&false));
     let settings = template.settings.typed().unwrap();
@@ -631,7 +644,7 @@ fn template_bool_string_no_tira_el_archivo() {
     let file = valor(parse_templates(
         br#"{"s":{"name":"Sencilla","isDefault":"no","items":[]}}"#,
     ));
-    let template = file.templates["s"].as_typed().unwrap();
+    let template = file.templates["s"].as_valid().unwrap();
     assert_eq!(template.is_default.raw_json(), Some("\"no\""));
     assert_eq!(template.name.typed().map(String::as_str), Some("Sencilla"));
     let text = String::from_utf8(write_templates(&file).unwrap()).unwrap();
@@ -641,7 +654,7 @@ fn template_bool_string_no_tira_el_archivo() {
 #[test]
 fn golden_temas() {
     let (file, text) = round_trip(&fixture("themes.json"), parse_themes, write_themes);
-    let theme = file.themes["default"].as_typed().unwrap();
+    let theme = file.themes["default"].as_valid().unwrap();
     assert_eq!(theme.is_default.typed(), Some(&true));
     assert_eq!(
         theme.font.typed().unwrap().size.typed().map(String::as_str),
@@ -651,14 +664,14 @@ fn golden_temas() {
     assert_eq!(
         colors
             .get("primary")
-            .and_then(Lenient::as_typed)
-            .map(String::as_str),
+            .and_then(Lenient::as_valid)
+            .and_then(JsonValue::as_str),
         Some("#F0008C")
     );
-    assert_eq!(
-        colors.get("secondary").and_then(Lenient::raw_json),
-        Some("null")
-    );
+    assert!(matches!(
+        colors.get("secondary").and_then(Lenient::as_valid),
+        Some(JsonValue::Value(serde_json::Value::Null))
+    ));
     assert_eq!(theme.extra["futureField"], "queda");
     assert!(text.contains("\"default\":true"), "{text}");
     assert!(text.contains("\"secondary\":null"), "{text}");
@@ -670,11 +683,13 @@ fn tema_nombre_numerico_no_tira_el_archivo() {
     let file = valor(parse_themes(
         br#"{"t":{"name":1,"colors":{"primary":false}}}"#,
     ));
-    let theme = file.themes["t"].as_typed().unwrap();
+    let theme = file.themes["t"].as_valid().unwrap();
     assert_eq!(theme.name.raw_json(), Some("1"));
     assert_eq!(
-        theme.colors.typed().unwrap()["primary"].raw_json(),
-        Some("false")
+        theme.colors.typed().unwrap()["primary"]
+            .as_valid()
+            .and_then(JsonValue::as_bool),
+        Some(false)
     );
     let text = String::from_utf8(write_themes(&file).unwrap()).unwrap();
     assert!(text.contains("\"name\":1"), "{text}");
@@ -684,7 +699,7 @@ fn tema_nombre_numerico_no_tira_el_archivo() {
 #[test]
 fn golden_eventos() {
     let (file, text) = round_trip(&fixture("events.json"), parse_events, write_events);
-    let event = file.events["culto"].as_typed().unwrap();
+    let event = file.events["culto"].as_valid().unwrap();
     assert_eq!(event.kind.typed().map(String::as_str), Some("event"));
     assert_eq!(event.color, Presence::Null);
     assert_eq!(event.repeat.typed(), Some(&false));
@@ -702,7 +717,7 @@ fn evento_repeat_string_no_tira_el_archivo() {
     let file = valor(parse_events(
         br#"{"culto":{"type":"event","name":"Culto","repeat":"no","from":"2026-11-29","to":"2026-11-29","time":true}}"#,
     ));
-    let event = file.events["culto"].as_typed().unwrap();
+    let event = file.events["culto"].as_valid().unwrap();
     assert_eq!(event.repeat.raw_json(), Some("\"no\""));
     assert_eq!(event.name.typed().map(String::as_str), Some("Culto"));
     let text = String::from_utf8(write_events(&file).unwrap()).unwrap();
@@ -741,7 +756,7 @@ fn blending_entero_no_gana_punto_cero() {
         br#"{"outputs":{"p":{"blending":{"rotate":90.5}}}}"#,
     ));
     let rotate = fraccion.outputs.typed().unwrap()["p"]
-        .as_typed()
+        .as_valid()
         .unwrap()
         .blending
         .typed()
@@ -754,38 +769,46 @@ fn blending_entero_no_gana_punto_cero() {
     assert!(texto.contains("\"rotate\":90.5"), "{texto}");
 }
 
-/// Un `.show` objeto suelto lo rechaza `parse_show`. Ese parser no está en
-/// esta base: llega en #6 (`rust/1-model-show`). El `.fsb` objeto suelto sí
-/// se acepta, y eso lo cubre `fsb_objeto_suelto_se_lee`.
+/// Un `.show` objeto suelto no es la tupla `[id, show]`. `parse_show` lo
+/// rechaza. El `.fsb` objeto suelto sí se acepta: `fsb_objeto_suelto_se_lee`.
 #[test]
-#[ignore = "parse_show llega con #6. Un objeto suelto tiene que ser ParseError::NotTuple. No está en esta base."]
 fn show_objeto_suelto_se_rechaza() {
     let bytes = br#"{"name":"Welcome","slides":{}}"#;
-    assert!(serde_json::from_slice::<Value>(bytes).unwrap().is_object());
-    panic!(
-        "pendiente de parse_show en #6: este objeto suelto tiene que rechazarse, no leerse como show"
-    );
+    let error = parse_show(bytes).unwrap_err();
+    assert!(matches!(error, ParseError::NotTuple { .. }), "{error:?}");
 }
 
-/// La raíz de un `.fsb` objeto suelto todavía falla si `name` está dos
-/// veces: `visit_map` lee el `Bible` directo, no por `Lenient`. El dedupe
-/// de todo el documento es el modo compat de #6. Adentro de `books` ya no
-/// se esconde el libro: lo cubre `libro_con_clave_duplicada_sigue_tipado`.
+/// `JSON.parse` se queda con la última `name`. El objeto suelto se guarda
+/// con esa sola clave.
 #[test]
-#[ignore = "el last-wins de la raíz del archivo entra con el modo compat de #6. Hoy serde responde `duplicate field` y tira el .fsb."]
 fn clave_duplicada_en_la_raiz_se_queda_con_la_ultima() {
-    let file = valor(parse_bible(
-        br#"{"name":"primera","name":"segunda","books":[]}"#,
-    ));
+    let parsed = parse_bible(br#"{"name":"primera","name":"segunda","books":[]}"#).unwrap();
     assert_eq!(
-        file.bible()
-            .as_typed()
+        parsed
+            .value
+            .bible()
+            .as_valid()
             .unwrap()
             .name
             .typed()
             .map(String::as_str),
         Some("segunda")
     );
+    assert!(
+        parsed.diagnostics.iter().any(|note| {
+            note.path.is_empty()
+                && note.kind == DiagnosticKind::DuplicateKey
+                && note.message.contains("`name`")
+        }),
+        "{:?}",
+        parsed.diagnostics
+    );
+    let text = String::from_utf8(write_bible(&parsed.value).unwrap()).unwrap();
+    assert!(semantic_eq(
+        &json_of(text.as_bytes()),
+        &json_of(br#"{"name":"segunda","books":[]}"#)
+    ));
+    assert!(!text.contains("primera"), "{text}");
 }
 
 /// El caso del review: `{"name":"A","name":"B"}` dentro de `books` no puede
@@ -799,39 +822,57 @@ fn libro_con_clave_duplicada_sigue_tipado() {
     let books = parsed
         .value
         .bible()
-        .as_typed()
+        .as_valid()
         .unwrap()
         .books
         .typed()
         .unwrap();
     assert_eq!(
         books[0]
-            .as_typed()
+            .as_valid()
             .unwrap()
             .name
             .typed()
             .map(String::as_str),
         Some("Uno")
     );
-    let recovered = books[1].as_typed().expect("el libro repetido quedó en Raw");
+    let recovered = books[1].as_valid().expect("el libro repetido quedó en Raw");
     assert_eq!(recovered.name.typed().map(String::as_str), Some("B"));
     assert_eq!(recovered.number.typed(), Some(&2));
     assert_eq!(
         recovered.chapters.typed().unwrap()[0]
-            .as_typed()
+            .as_valid()
             .unwrap()
             .number
             .typed(),
         Some(&1)
     );
     assert!(
-        parsed.degraded.iter().any(|note| {
-            note.path == "name" && note.reason == "clave duplicada, queda la última"
+        parsed.diagnostics.iter().any(|note| {
+            note.path == "books[1]"
+                && note.kind == DiagnosticKind::DuplicateKey
+                && note.message.contains("`name`")
         }),
         "{:?}",
-        parsed.degraded
+        parsed.diagnostics
     );
     let text = String::from_utf8(write_bible(&parsed.value).unwrap()).unwrap();
+    assert!(semantic_eq(
+        &json_of(text.as_bytes()),
+        &json_of(
+            br#"{"name":"Prueba","books":[{"number":1,"name":"Uno","chapters":[]},{"number":2,"name":"B","chapters":[{"number":1}]}]}"#
+        )
+    ));
     assert!(text.contains("\"name\":\"B\""), "{text}");
     assert!(!text.contains("\"name\":\"A\""), "{text}");
+    let otra = valor(parse_bible(text.as_bytes()));
+    assert_eq!(
+        otra.bible().as_valid().unwrap().books.typed().unwrap()[1]
+            .as_valid()
+            .unwrap()
+            .name
+            .typed()
+            .map(String::as_str),
+        Some("B")
+    );
 }

@@ -81,7 +81,7 @@ Reproducción del camino de producto, sin `arbitrary_precision`:
 - Campo tipado `u64`: `parse_show` de `["id",{"timestamps":{"created":34000e0040000}}]` abre, avisa `RawFallback` y `write_show` devuelve los mismos bytes.
 - `extra` y un `Value` (`{"zz":34000e0040000}`, `slides.s.future`, `quickAccess.n`): el show abre, el subárbol queda en crudo, avisa `NumberOutOfRange` en esa ruta y `write_show` devuelve el token byte a byte. FreeShow lo leería como Infinity y al guardar escribiría `null`.
 
-El test `raw_exponent_past_f64_can_be_compared` queda `#[ignore]` porque `to_value` sigue fallando. El show, en el camino de producto, abre.
+El test `raw_exponent_past_f64_can_be_compared` afirma ese error de `to_value`. El show, en el camino de producto, abre.
 
 ### M11. `1e400` en un `f64` es error de sintaxis
 
