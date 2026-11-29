@@ -8,7 +8,7 @@ Salen de la revisión de [UI.md](./UI.md) en el PR #3. No cambian el contrato de
 
 El prototipo `crates/ih-ui` ya no pide un cuadro por frame. El medidor es su propia vista y se avisa a `METER_HZ` (1 Hz) solo si hay señal y la barra se mueve al menos un píxel. Ese 1 Hz es el gate de CI. En la Etapa 3 vuelve a por lo menos 15 a 20 Hz, ideal 30 (M21). GPUI marca sucios a los ancestros de la vista que se avisa (`mark_view_dirty`), así que la raíz es un contenedor fino: el header, el escenario y los faders quedan cacheados y no contienen al medidor. El cuadro de toda la ventana se pide solo mientras hay un fundido.
 
-Criterio de la Etapa 3, junto con la meta de RAM del plan (menos de 300 MB). El spike de GPUI puede seguir pidiendo el cuadro siguiente: el video de prueba tiene que moverse, y esa rama no es el binario de producto.
+Criterio de la Etapa 3, junto con la meta de RAM del plan (menos de 300 MB). El spike de video sigue pidiendo el cuadro siguiente: el video de prueba tiene que moverse, y esa rama no es el binario de producto.
 
 ## M2. Quién es dueño del event loop de las salidas
 
@@ -126,6 +126,12 @@ Alcanza para el mock. No se copia. Cuando entre el motor, el orden sale de `ih-m
 El binario lleva `windows_subsystem = "windows"`. Un `IH_UI_SIZE` mal formado sale con código 1 por `eprintln`, y no hay consola. El hook de pánico (`remember_panics` en `crates/ih-ui/src/lib.rs`) pisa el log con `fs::write` y reemplaza el hook anterior.
 
 Hay que mostrar el error de tamaño en un `MessageBox` o en el log. El hook tiene que abrir el archivo con `OpenOptions::append` y llamar al hook anterior (`take_hook`).
+
+## M17. Con factor mayor que 1, `prepare_us` mezcla dos mediciones
+
+En `crates/ih-video-spike/src/view.rs`, `prepare_new` llama a `build_image` para el frame entero. Si `upload_factor` es mayor que 1, `image_at_factor` llama a `build_image` otra vez para el escalado. Las dos empujan a `prepare_us`, y el p50/p95 mezcla las dos poblaciones. Con factor 1 hay una sola llamada: es lo que midieron las corridas de Windows (`prepare_p50_us` 0, `prepare_p95_us` 1).
+
+Lo dejó el Revisor en el OK sobre `2f3d864a` (https://github.com/jhosepqr/Iglesia-Hub/pull/10#pullrequestreview-6101458158). No bloquea ese OK. No se cambia el código. Si más adelante hace falta el percentil con factor distinto de 1, se mide solo el `build_image` del job que se pinta.
 
 ## M21. METER_HZ provisorio por WARP
 

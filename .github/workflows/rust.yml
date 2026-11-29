@@ -139,6 +139,17 @@ jobs:
             libssl-dev \
             libzstd-dev
 
+      # rustc 1.100 linkea con lld, que no mira el directorio de gcc donde
+      # Ubuntu deja libstdc++.so. GPUI y OpenH264 lo necesitan.
+      - name: libstdc++ en el path del linker
+        if: runner.os == 'Linux' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true')
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=$(dirname "$(g++ -print-file-name=libstdc++.so)")
+          echo "LIBRARY_PATH=${dir}${LIBRARY_PATH:+:$LIBRARY_PATH}" >> "$GITHUB_ENV"
+          echo "libstdc++ en ${dir}"
+
       - name: Pins de libc y mio
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
         shell: bash
@@ -221,7 +232,7 @@ jobs:
       # solo color o con una franja negra, este paso falla y el resumen lo
       # dice. continue-on-error: fmt, clippy, test y el job siguen.
       - name: Captura de la consola
-        id: captura
+        id: captura-ui
         if: runner.os == 'Windows' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true')
         continue-on-error: true
         shell: pwsh
@@ -241,11 +252,72 @@ jobs:
         if: always() && runner.os == 'Windows' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true')
         shell: pwsh
         run: |
-          $outcome = '${{ steps.captura.outcome }}'
+          $outcome = '${{ steps.captura-ui.outcome }}'
           $line = "Captura de ih-ui: $outcome"
           Write-Host $line
           if ($env:GITHUB_STEP_SUMMARY) {
             Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $line
+          }
+
+
+      # El test ya compiló el binario en debug. La captura usa release:
+      # en debug la conversión YUV→BGRA de `openh264` no llega a 30 fps
+      # y el número no sirve. Solo Windows: ahí GPUI usa DirectX.
+      # EnumAdapters toma el primer device D3D11; no elige el adaptador
+      # WARP a mano. Sin GPU, ese device es el raster de software del runner.
+      - name: Build ih-video-spike (release)
+        if: runner.os == 'Windows' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true')
+        run: cargo build -p ih-video-spike --release --locked
+
+      # Mide el escritorio, abre la ventana en 0,0 y captura solo ese
+      # rectángulo. El spike corre unos 10 s, escribe el JSON y se queda
+      # el tiempo de la captura. continue-on-error: fmt, clippy y test
+      # no dependen de que el escritorio del runner pinte la ventana.
+      - name: Captura del spike de video
+        id: captura-video
+        if: runner.os == 'Windows' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true')
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          & .\.github\scripts\capture-ih-video.ps1
+
+      - name: Subir captura del spike
+        if: always() && runner.os == 'Windows' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ih-video-spike-screenshot
+          path: target/ih-video-spike.png
+          retention-days: 90
+          if-no-files-found: warn
+
+      - name: Subir métricas del spike
+        if: always() && runner.os == 'Windows' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ih-video-spike-metrics
+          path: target/ih-video-spike.json
+          retention-days: 90
+          if-no-files-found: warn
+
+      - name: Resumen del spike
+        if: always() && runner.os == 'Windows' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true')
+        shell: pwsh
+        run: |
+          $outcome = '${{ steps.captura-video.outcome }}'
+          Write-Host "Captura de ih-video-spike: $outcome"
+          $json = Join-Path (Get-Location) 'target\ih-video-spike.json'
+          if (Test-Path $json) {
+            Get-Content -Raw $json | Write-Host
+          } else {
+            Write-Host "No está target/ih-video-spike.json"
+          }
+          if ($env:GITHUB_STEP_SUMMARY) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Captura de ih-video-spike: $outcome"
+            if (Test-Path $json) {
+              Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```json'
+              Get-Content $json | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+              Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+            }
           }
 
       - name: Sin cambios de Rust
