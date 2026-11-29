@@ -1,0 +1,13 @@
+{
+  "culto": {
+    "type": "event",
+    "name": "Culto de prueba",
+    "color": null,
+    "from": "2026-11-29T10:00:00",
+    "to": "2026-11-29T12:00:00",
+    "time": true,
+    "repeat": false,
+    "notes": "Ensayo, no es un evento real.",
+    "futureField": "queda"
+  }
+}

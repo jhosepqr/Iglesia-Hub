@@ -102,3 +102,11 @@ Un `volume: 1e400` da `ParseError::Syntax` con `number out of range`. JavaScript
 ### M20. La clave duplicada se recupera por el texto `duplicate field`
 
 `Lenient` decide el last-wins con `message.contains("duplicate field")`. Si serde cambia ese texto, la recuperación deja de entrar y el objeto cae a `Raw` sin un fallo de compilación. El test `libro_con_clave_duplicada_sigue_tipado` lo atrapa en esta versión. Es el mismo estilo que M7: se clasifica por el mensaje.
+
+### M22. Fuzz de `.fsb` y de la biblioteca
+
+QA pidió un target para el parseo de `.fsb` y de la biblioteca (proyectos, ajustes, temas, escenario, overlays, templates, eventos). Quedó cubierto en `rust/1-store-read`.
+
+- `crates/ih-model/tests/library_bytes.rs` corre en `cargo test`. Son 64 casos de bytes arbitrarios (0 a 2048) por parser, más los fixtures de `tests/fixtures/`. `ParseError` es una entrada inválida. Si el parse es `Ok`, escribir y volver a leer no paniquea, y `semantic_eq` cierra cuando los dos `to_value` cierran. Los dos `Err` de `to_value` también cierran (M10). Un solo lado `Err` falla el caso.
+- `parse_fsb` entra en ese test y en `fuzz/fuzz_targets/parse_fsb.rs`. No se pide igualdad al reparsear el body: `importFSB` hace `bible[1] || bible`, así que `[[1,2],[3,4]]` deja el body en `[3,4]` y un segundo parse devolvería `4`. El test `un_array_anidado_no_se_reparsea_como_fsb` afirma ese corte.
+- `fuzz/fuzz_targets/parse_library.rs` hace el mismo round-trip con libFuzzer. `fuzz/` es un workspace aparte: pide nightly y no entra en los cuatro jobs ni en `cargo deny` del producto. En CI corre el proptest.
