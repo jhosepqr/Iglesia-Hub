@@ -52,7 +52,9 @@ fn js_fixture(name: &str) -> Vec<u8> {
     let bytes = bytes
         .strip_prefix(b"\xEF\xBB\xBF")
         .unwrap_or(bytes.as_slice());
-    bytes.strip_suffix(b"\n").unwrap_or(bytes).to_vec()
+    // En Windows el checkout puede dejar `\r\n`. `JSON.stringify` no lo pone.
+    let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    bytes.strip_suffix(b"\r").unwrap_or(bytes).to_vec()
 }
 
 #[test]
