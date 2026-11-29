@@ -8,6 +8,7 @@ use ih_store::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -355,15 +356,171 @@ fn ids_repetidos_no_se_reescriben() {
     assert_eq!(foto(&root), antes);
 }
 
+const PROYECTO: &[u8] =
+    br#"{"projects":{"local":{"name":"Local","shows":[{"id":"s1","type":"show","name":"Canto"}]}}}"#;
+
 #[test]
-fn shows_que_es_un_archivo_no_abre() {
-    let (_dir, root) = raiz("mal");
-    escribe(&root.join(SHOWS_FOLDER), b"no es carpeta");
-    let error = open_root(&root).expect_err("Shows archivo");
-    let StoreError::NotADirectory { path } = error else {
-        panic!("se esperaba NotADirectory");
+fn las_secciones_que_faltan_no_tiran_la_raiz() {
+    let (_dir, root) = raiz("faltan");
+    let data = open_root(&root).expect("abre sin Shows, Bibles ni Config");
+    assert!(data.list_shows().is_empty());
+    assert!(data.list_bibles().is_empty());
+    assert!(data.projects().is_missing());
+    assert_eq!(data.diagnostics().len(), 3);
+    for carpeta in [SHOWS_FOLDER, BIBLES_FOLDER, CONFIG_FOLDER] {
+        let nota = data
+            .diagnostics()
+            .iter()
+            .find(|nota| nota.path.file_name() == Some(carpeta))
+            .unwrap_or_else(|| panic!("falta el diagnóstico de {carpeta}"));
+        assert_eq!(nota.failure.kind, ErrorKind::NotFound);
+    }
+
+    let (_dir, root) = raiz("falta-shows");
+    escribe(
+        &root.join(BIBLES_FOLDER).join("libro.fsb"),
+        br#"["b1",{"name":"Texto","books":[]}]"#,
+    );
+    escribe(&root.join(CONFIG_FOLDER).join("projects.json"), PROYECTO);
+    let data = open_root(&root).expect("Shows ausente no tira el resto");
+    assert!(data.list_shows().is_empty());
+    assert!(data.load_bible("b1").is_ok());
+    assert!(data.read_project("local").is_ok());
+    assert_eq!(data.diagnostics().len(), 1);
+    assert_eq!(data.diagnostics()[0].failure.kind, ErrorKind::NotFound);
+    assert_eq!(data.diagnostics()[0].path.file_name(), Some(SHOWS_FOLDER));
+}
+
+#[test]
+fn un_archivo_en_lugar_de_carpeta_no_tira_la_raiz() {
+    for carpeta in [SHOWS_FOLDER, BIBLES_FOLDER, CONFIG_FOLDER] {
+        let (_dir, root) = raiz(carpeta);
+        escribe(&root.join(carpeta), b"no es carpeta");
+        if carpeta != SHOWS_FOLDER {
+            escribe(
+                &root.join(SHOWS_FOLDER).join("canto.show"),
+                br#"["s1",{"name":"Canto"}]"#,
+            );
+        }
+        if carpeta != BIBLES_FOLDER {
+            escribe(
+                &root.join(BIBLES_FOLDER).join("libro.fsb"),
+                br#"["b1",{"name":"Texto","books":[]}]"#,
+            );
+        }
+        if carpeta != CONFIG_FOLDER {
+            escribe(&root.join(CONFIG_FOLDER).join("projects.json"), PROYECTO);
+        }
+        let data = open_root(&root).unwrap_or_else(|error| panic!("{carpeta}: {error}"));
+        assert_eq!(data.diagnostics().len(), 1, "{carpeta}");
+        let nota = &data.diagnostics()[0];
+        assert_eq!(nota.path.file_name(), Some(carpeta));
+        assert_eq!(nota.failure.kind, ErrorKind::NotADirectory);
+        assert_eq!(nota.failure.message, "no es una carpeta");
+        if carpeta != SHOWS_FOLDER {
+            assert!(data.load_show(&ShowId::new("s1").expect("id")).is_ok());
+        } else {
+            assert!(data.list_shows().is_empty());
+        }
+        if carpeta != BIBLES_FOLDER {
+            assert!(data.load_bible("b1").is_ok());
+        } else {
+            assert!(data.list_bibles().is_empty());
+        }
+        if carpeta != CONFIG_FOLDER {
+            assert!(data.read_project("local").is_ok());
+        } else {
+            assert!(data.projects().is_missing());
+        }
+    }
+}
+
+/// `readFolder` devuelve `[]` si no hay permiso. El test no corre como
+/// `#[ignore]`: si el proceso es root, o el sistema ignora el modo, se sale
+/// sin afirmar, porque `000` no llega a negar la lectura.
+#[cfg(unix)]
+#[test]
+fn una_seccion_sin_permisos_no_tira_la_raiz() {
+    use std::os::unix::fs::PermissionsExt;
+    if corre_como_root() {
+        return;
+    }
+    for carpeta in [SHOWS_FOLDER, BIBLES_FOLDER, CONFIG_FOLDER] {
+        let (_dir, root) = raiz(carpeta);
+        escribe(
+            &root.join(SHOWS_FOLDER).join("canto.show"),
+            br#"["s1",{"name":"Canto"}]"#,
+        );
+        escribe(
+            &root.join(BIBLES_FOLDER).join("libro.fsb"),
+            br#"["b1",{"name":"Texto","books":[]}]"#,
+        );
+        escribe(&root.join(CONFIG_FOLDER).join("projects.json"), PROYECTO);
+        let dir = root.join(carpeta);
+        let _restaurar = Restaurar(dir.clone());
+        let mut perms = fs::metadata(dir.as_std_path())
+            .unwrap_or_else(|error| panic!("{carpeta}: {error}"))
+            .permissions();
+        perms.set_mode(0o000);
+        fs::set_permissions(dir.as_std_path(), perms)
+            .unwrap_or_else(|error| panic!("{carpeta}: {error}"));
+        if fs::read_dir(dir.as_std_path()).is_ok() {
+            return;
+        }
+        let data = open_root(&root).unwrap_or_else(|error| panic!("{carpeta}: {error}"));
+        let nota = data
+            .diagnostics()
+            .iter()
+            .find(|nota| nota.path.file_name() == Some(carpeta))
+            .unwrap_or_else(|| panic!("falta el diagnóstico de {carpeta}"));
+        assert_eq!(nota.failure.kind, ErrorKind::PermissionDenied);
+        if carpeta == SHOWS_FOLDER {
+            assert!(data.list_shows().is_empty());
+        } else {
+            assert!(data.load_show(&ShowId::new("s1").expect("id")).is_ok());
+        }
+        if carpeta == BIBLES_FOLDER {
+            assert!(data.list_bibles().is_empty());
+        } else {
+            assert!(data.load_bible("b1").is_ok());
+        }
+        if carpeta == CONFIG_FOLDER {
+            assert!(data.projects().is_missing());
+        } else {
+            assert!(data.read_project("local").is_ok());
+        }
+    }
+}
+
+#[cfg(unix)]
+fn corre_como_root() -> bool {
+    let Ok(status) = fs::read_to_string("/proc/self/status") else {
+        return false;
     };
-    assert!(path.as_str().ends_with(SHOWS_FOLDER));
+    status
+        .lines()
+        .find_map(|line| {
+            let rest = line.strip_prefix("Uid:")?;
+            let effective = rest.split_whitespace().nth(1)?;
+            Some(effective == "0")
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(unix)]
+struct Restaurar(Utf8PathBuf);
+
+#[cfg(unix)]
+impl Drop for Restaurar {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(meta) = fs::metadata(self.0.as_std_path()) else {
+            return;
+        };
+        let mut perms = meta.permissions();
+        perms.set_mode(0o755);
+        let _ = fs::set_permissions(self.0.as_std_path(), perms);
+    }
 }
 
 #[test]

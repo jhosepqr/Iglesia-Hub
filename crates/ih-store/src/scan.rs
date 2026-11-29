@@ -2,7 +2,7 @@
 //!
 //! El criterio está en la documentación del crate. Acá se aplica.
 
-use crate::error::StoreError;
+use crate::error::IoFailure;
 use crate::paths::{self, file_stem};
 use camino::{Utf8Path, Utf8PathBuf};
 use std::collections::BTreeMap;
@@ -15,54 +15,47 @@ pub(crate) struct Candidate {
 }
 
 enum DirState {
-    Missing,
-    Directory,
+    Open,
+    Closed(IoFailure),
 }
 
-fn directory_state(path: &Utf8Path) -> Result<DirState, StoreError> {
+/// `readFolder` (`files.ts:60-68`) y `readFolderAsync` (`files.ts:133-139`)
+/// devuelven `[]` si la carpeta no existe, no es una carpeta o no se puede
+/// leer. El error queda para el diagnóstico de la raíz.
+fn directory_state(path: &Utf8Path) -> DirState {
     match paths::metadata(path) {
-        Ok(meta) if meta.is_dir() => Ok(DirState::Directory),
-        Ok(_) => Err(StoreError::NotADirectory {
-            path: path.to_path_buf(),
-        }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(DirState::Missing),
-        Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => {
-            Err(StoreError::NotADirectory {
-                path: path.to_path_buf(),
-            })
-        }
-        Err(source) => Err(StoreError::Io {
-            path: path.to_path_buf(),
-            source,
-        }),
+        Ok(meta) if meta.is_dir() => DirState::Open,
+        Ok(_) => DirState::Closed(IoFailure::message(
+            std::io::ErrorKind::NotADirectory,
+            "no es una carpeta",
+        )),
+        Err(error) => DirState::Closed(IoFailure::new(&error)),
     }
 }
 
-/// Lista los candidatos de `dir`. Si la carpeta no existe, el vec va vacío:
-/// no se crea. Un nombre que no es UTF-8 se anota y no se descarta en silencio
-/// con `to_string_lossy`.
+/// Lista los candidatos de `dir`. Si la carpeta no se puede listar, el
+/// [`IoFailure`] sale y no se crea nada. Un nombre que no es UTF-8 se anota
+/// y no se descarta en silencio con `to_string_lossy`.
 pub(crate) fn list_extension(
     dir: &Utf8Path,
     extension: &str,
     non_utf8: &mut Vec<PathBuf>,
-) -> Result<Vec<Candidate>, StoreError> {
-    match directory_state(dir)? {
-        DirState::Missing => Ok(Vec::new()),
-        DirState::Directory => read_candidates(dir, extension, non_utf8),
+) -> Result<Vec<Candidate>, IoFailure> {
+    match directory_state(dir) {
+        DirState::Closed(failure) => Err(failure),
+        DirState::Open => read_candidates(dir, extension, non_utf8),
     }
 }
 
-/// Nombres que no son UTF-8 en una carpeta que sí existe. `Config/` no se
-/// filtra por extensión; igual hay que ver el nombre.
-pub(crate) fn note_non_utf8(dir: &Utf8Path, non_utf8: &mut Vec<PathBuf>) -> Result<(), StoreError> {
-    match directory_state(dir)? {
-        DirState::Missing => Ok(()),
-        DirState::Directory => {
+/// Nombres que no son UTF-8 en `Config/`. Si la carpeta no se puede listar,
+/// el error es el de la sección entera: no se leen los JSON por un nombre
+/// conocido, porque `readFolder` tampoco los vería.
+pub(crate) fn note_non_utf8(dir: &Utf8Path, non_utf8: &mut Vec<PathBuf>) -> Result<(), IoFailure> {
+    match directory_state(dir) {
+        DirState::Closed(failure) => Err(failure),
+        DirState::Open => {
             for entry in read_entries(dir)? {
-                let entry = entry.map_err(|source| StoreError::Io {
-                    path: dir.to_path_buf(),
-                    source,
-                })?;
+                let entry = entry.map_err(|error| IoFailure::new(&error))?;
                 let name = entry.file_name();
                 if name.to_str().is_none() {
                     non_utf8.push(dir.as_std_path().join(name));
@@ -73,24 +66,18 @@ pub(crate) fn note_non_utf8(dir: &Utf8Path, non_utf8: &mut Vec<PathBuf>) -> Resu
     }
 }
 
-fn read_entries(dir: &Utf8Path) -> Result<std::fs::ReadDir, StoreError> {
-    paths::read_dir(dir).map_err(|source| StoreError::Io {
-        path: dir.to_path_buf(),
-        source,
-    })
+fn read_entries(dir: &Utf8Path) -> Result<std::fs::ReadDir, IoFailure> {
+    paths::read_dir(dir).map_err(|error| IoFailure::new(&error))
 }
 
 fn read_candidates(
     dir: &Utf8Path,
     extension: &str,
     non_utf8: &mut Vec<PathBuf>,
-) -> Result<Vec<Candidate>, StoreError> {
+) -> Result<Vec<Candidate>, IoFailure> {
     let mut out = Vec::new();
     for entry in read_entries(dir)? {
-        let entry = entry.map_err(|source| StoreError::Io {
-            path: dir.to_path_buf(),
-            source,
-        })?;
+        let entry = entry.map_err(|error| IoFailure::new(&error))?;
         let os_name = entry.file_name();
         let Some(name) = os_name.to_str() else {
             non_utf8.push(dir.as_std_path().join(os_name));

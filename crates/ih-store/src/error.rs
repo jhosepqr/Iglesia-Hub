@@ -147,7 +147,9 @@ pub enum StoreError {
     #[error("la carpeta de datos no existe: {path}")]
     NotFound { path: Utf8PathBuf },
 
-    /// La raíz, `Shows`, `Bibles` o `Config` existe y no es una carpeta.
+    /// La raíz existe y no es una carpeta. `Shows`, `Bibles` o `Config`
+    /// en ese estado no son este error: la sección queda vacía y
+    /// [`crate::DataRoot::diagnostics`] trae el path.
     #[error("no es una carpeta: {path}")]
     NotADirectory { path: Utf8PathBuf },
 
@@ -155,7 +157,9 @@ pub enum StoreError {
     #[error("el path no es UTF-8: {}", path.display())]
     PathNotUtf8 { path: PathBuf },
 
-    /// No se pudo listar la raíz o una de las carpetas conocidas.
+    /// No se pudo leer la raíz. Una sección que no se puede listar no es
+    /// este error: queda vacía y el fallo está en
+    /// [`crate::DataRoot::diagnostics`].
     #[error("no se pudo leer {path}")]
     Io {
         path: Utf8PathBuf,

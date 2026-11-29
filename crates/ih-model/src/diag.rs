@@ -67,6 +67,17 @@ pub enum DiagnosticKind {
     /// ([`crate::ParseError::Encoding`] o un error de sintaxis). Lo escribe
     /// `ih-store`.
     NameFallback,
+    /// El archivo empieza con BOM UTF-8 (`EF BB BF`). `readFile`
+    /// (`src/electron/utils/files.ts:49-58`, `main`) y `safeBufferToString`
+    /// (`files.ts:107-122`) hacen `buffer.toString("utf8")` y dejan
+    /// `\uFEFF` adelante. `parseJSON` (`files.ts:1373-1390`) llama
+    /// `JSON.parse` en `files.ts:1377`, que lo rechaza, y el rescate
+    /// `slice(0, indexOf("}}]") + 3)` no lo saca. FreeShow no abre el
+    /// archivo. `loadFile` (`files.ts:447-459`) usa ese `parseJSON`, y
+    /// `loadScripture` abre el `.fsb` por `loadFile`. Lo escribe
+    /// `ih-store`. El parser de `ih-model` sí quita el BOM; el store no
+    /// usa ese atajo para shows ni biblias.
+    LeadingBom,
 }
 
 /// Resultado de leer: el valor y los avisos, en ese orden de recorrido.
@@ -124,6 +135,9 @@ fn raw_message(kind: DiagnosticKind) -> &'static str {
         }
         DiagnosticKind::NameFallback => {
             "el name no se pudo leer; el índice usa el tallo del archivo"
+        }
+        DiagnosticKind::LeadingBom => {
+            "parseJSON (files.ts:1377) rechaza el BOM UTF-8 y FreeShow no abre el archivo"
         }
     }
 }

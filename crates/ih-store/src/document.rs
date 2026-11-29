@@ -78,7 +78,9 @@ impl<T> Document<T> {
 /// El archivo igual está en la lista. `load_show` no lo abre:
 /// `loadShowsCache` (`files.ts:1229`) y `loadShowsAsync` (`files.ts:1311`)
 /// tampoco. `loadShows` (`files.ts:1078-1087`) sí leería el nombre original;
-/// no es el camino de carga normal.
+/// no es el camino de carga normal. Un BOM UTF-8 tampoco tiene id:
+/// `parseJSON` (`files.ts:1377`) lo rechaza, y queda un
+/// [`ih_model::DiagnosticKind::LeadingBom`]. `load_show` no lo abre.
 #[derive(Debug)]
 pub struct ShowRecord {
     pub id: Option<crate::ShowId>,
@@ -106,6 +108,8 @@ pub struct LoadedShow {
 /// este archivo, no hay id y hay un
 /// [`ih_model::DiagnosticKind::ScriptureCase`]. El archivo igual está en
 /// la lista. `load_bible` no lo abre: `loadScripture` tampoco.
+/// Un BOM UTF-8 sigue el mismo corte: `loadScripture` usa `loadFile`,
+/// que llama a `parseJSON` (`files.ts:1377`).
 #[derive(Debug)]
 pub struct BibleRecord {
     /// Id de la tupla. Un objeto suelto no trae id de archivo.

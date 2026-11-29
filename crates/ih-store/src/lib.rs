@@ -56,6 +56,13 @@
 //! sin parsear y sin id. [`DataRoot::load_show`] no lo abre. Cuando sí es
 //! el path en minúsculas, el id sale del JSON de la tupla (`files.ts:1235`).
 //!
+//! Un `.show` con BOM UTF-8 tampoco carga. `readFile` (`files.ts:49-58`)
+//! deja `\uFEFF` adelante y `parseJSON` (`files.ts:1377`) lo rechaza; el
+//! rescate `slice(0, indexOf("}}]") + 3)` no lo saca. El archivo queda
+//! listado, con [`ih_model::DiagnosticKind::LeadingBom`], sin id.
+//! [`DataRoot::load_show`] no lo abre. `ih-model` quita el BOM al parsear;
+//! este crate no usa ese atajo.
+//!
 //! Un directorio cuyo nombre termina en `.show` no es un show. `readFile` en
 //! el mismo archivo devuelve `""` cuando `lstat` dice que es un directorio,
 //! y `loadShows` no lo agrega.
@@ -73,7 +80,11 @@
 //! es ese archivo en este sistema de archivos. `Libro.FSB` y `Libro.Fsb`
 //! que no abren así quedan listados, con
 //! [`ih_model::DiagnosticKind::ScriptureCase`], sin parsear y sin id: no se
-//! ocultan y no tiran la carpeta. Un archivo sin sufijo `.fsb` (`notas.txt`)
+//! ocultan y no tiran la carpeta. Un `.fsb` con BOM UTF-8 sigue el mismo
+//! corte: `loadScripture` abre el archivo con `loadFile` (`files.ts:447-459`),
+//! que llama a `parseJSON`. Queda listado, con
+//! [`ih_model::DiagnosticKind::LeadingBom`], sin id, y
+//! [`DataRoot::load_bible`] no lo abre. Un archivo sin sufijo `.fsb` (`notas.txt`)
 //! no se indexa. `readBiblesFolder` sí lo devolvería; es una divergencia
 //! deliberada con `responsesMain.ts:338-345`, porque `loadScripture` nunca
 //! lo abre.
@@ -135,6 +146,14 @@
 //!
 //! Un archivo que no se puede indexar (show, biblia o JSON de Config) deja
 //! su [`FileFailure`] en ese registro. El resto de la carpeta carga.
+//!
+//! `Shows/`, `Bibles/` o `Config/` pueden faltar, ser un archivo o no
+//! poder leerse. `readFolder` (`files.ts:60-68`) y `readFolderAsync`
+//! (`files.ts:133-139`) devuelven `[]`. Esa sección queda vacía,
+//! [`DataRoot::diagnostics`] trae el path y el error, y el resto carga.
+//! `Bibles` es el valor de `dataFolderNames.scriptures` (`files.ts:359`):
+//! no se busca una carpeta llamada `scriptures`. `open_root` devuelve
+//! `Err` solo si no se puede leer la raíz misma.
 
 #![forbid(unsafe_code)]
 
@@ -151,4 +170,4 @@ pub use document::{
 };
 pub use error::{DocumentKind, EntryKind, FileFailure, IoFailure, ShowId, StoreError};
 pub use paths::MAX_DOCUMENT_BYTES;
-pub use root::{DataRoot, open_root};
+pub use root::{DataRoot, FolderDiagnostic, open_root};

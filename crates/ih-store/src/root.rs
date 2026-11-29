@@ -4,7 +4,7 @@ use crate::document::{
     BIBLES_FOLDER, BibleRecord, CONFIG_FOLDER, ConfigFiles, Document, LoadedBible, LoadedShow,
     ProjectRef, SHOWS_FOLDER, ShowRecord, StartupConfig,
 };
-use crate::error::{DocumentKind, EntryKind, FileFailure, ShowId, StoreError};
+use crate::error::{DocumentKind, EntryKind, FileFailure, IoFailure, ShowId, StoreError};
 use crate::header::{self, DocKind};
 use crate::paths::{self, read_shared};
 use crate::scan::{self, Candidate};
@@ -16,6 +16,7 @@ use ih_model::{
 };
 use serde_json::Value;
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::PathBuf;
 
 /// Carpeta de datos ya indexada. No tiene métodos de escritura.
@@ -30,6 +31,20 @@ pub struct DataRoot {
     settings: Document<Settings>,
     startup: Document<StartupConfig>,
     non_utf8: Vec<PathBuf>,
+    folders: Vec<FolderDiagnostic>,
+}
+
+/// `Shows/`, `Bibles/` o `Config/` no se pudo listar. `readFolder`
+/// (`src/electron/utils/files.ts:60-68`, `main`) y `readFolderAsync`
+/// (`files.ts:133-139`) devuelven `[]` ante cualquier error. La sección
+/// queda vacía y el resto de la raíz carga.
+///
+/// `Bibles` es `dataFolderNames.scriptures` (`files.ts:359`). No hay una
+/// carpeta llamada `scriptures`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderDiagnostic {
+    pub path: Utf8PathBuf,
+    pub failure: IoFailure,
 }
 
 impl DataRoot {
@@ -80,11 +95,14 @@ impl DataRoot {
     /// Un id repetido es [`StoreError::DuplicateShowId`], sin leer el archivo.
     ///
     /// Si el archivo cambió y el id de la tupla ya no es `id`,
-    /// [`StoreError::Stale`]. Un show de [`Self::list_shows`] puede fallar
+    /// [`StoreError::Stale`]. Un BOM UTF-8 es [`StoreError::ShowLoad`]:
+    /// `parseJSON` (`files.ts:1377`) lo rechaza y no se llama al parser
+    /// que lo quita. Un show de [`Self::list_shows`] puede fallar
     /// acá: el índice no valida el resto del JSON (M28).
     pub fn load_show(&self, id: &ShowId) -> Result<LoadedShow, StoreError> {
         let record = self.read_show(id)?;
         match read_shared(&record.path) {
+            Ok(bytes) if starts_with_utf8_bom(&bytes) => Err(bom_load(id.clone(), &record.path)),
             Ok(bytes) => match parse_show_compat(&bytes) {
                 Ok(parsed) => {
                     let (file, compat) = match parsed {
@@ -140,10 +158,13 @@ impl DataRoot {
     /// pasó el criterio de `<tallo>.fsb`.
     ///
     /// Si el archivo cambió y el id de la tupla ya no es `id`,
-    /// [`StoreError::Stale`]. Un objeto suelto no tiene ese id.
+    /// [`StoreError::Stale`]. Un BOM UTF-8 es [`StoreError::BibleLoad`]:
+    /// `loadScripture` usa `loadFile`, que llama a `parseJSON`
+    /// (`files.ts:1377`). Un objeto suelto no tiene ese id.
     pub fn load_bible(&self, id: &str) -> Result<LoadedBible, StoreError> {
         let record = self.read_bible(id)?;
         match read_shared(&record.path) {
+            Ok(bytes) if starts_with_utf8_bom(&bytes) => Err(bom_bible_load(id, &record.path)),
             Ok(bytes) => match parse_bible(&bytes) {
                 Ok(parsed) => {
                     let found = parsed
@@ -277,6 +298,13 @@ impl DataRoot {
         &self.non_utf8
     }
 
+    /// Secciones que no se pudieron listar. El resto de la raíz igual cargó.
+    /// `open_root` solo falla si no se puede leer la raíz misma.
+    #[must_use]
+    pub fn diagnostics(&self) -> &[FolderDiagnostic] {
+        &self.folders
+    }
+
     fn one_show(&self, id: &ShowId, indexes: &[usize]) -> Result<&ShowRecord, StoreError> {
         if indexes.len() > 1 {
             return Err(StoreError::DuplicateShowId {
@@ -375,6 +403,13 @@ fn paths_of_bibles(records: &[BibleRecord], indexes: &[usize]) -> Vec<Utf8PathBu
 /// [`DiagnosticKind::NameCollision`], y [`DataRoot::shows_named`] devuelve
 /// [`StoreError::AmbiguousName`]. Un show de la lista puede igual fallar en
 /// [`DataRoot::load_show`]: el índice no arma el árbol (M28).
+///
+/// `Shows/`, `Bibles/` (`dataFolderNames.scriptures`, la carpeta se llama
+/// `Bibles`) o `Config/` pueden no existir, no ser carpetas o no poder
+/// leerse. `readFolder` (`files.ts:60-68`) y `readFolderAsync`
+/// (`files.ts:133-139`) devuelven `[]` en esos casos. Acá la sección queda
+/// vacía, [`DataRoot::diagnostics`] trae el path y el error, y el resto
+/// carga. `Err` solo si no se puede leer la raíz misma.
 pub fn open_root(path: &Utf8Path) -> Result<DataRoot, StoreError> {
     let path = paths::absolute_utf8(path)?;
     match paths::metadata(&path) {
@@ -390,16 +425,15 @@ pub fn open_root(path: &Utf8Path) -> Result<DataRoot, StoreError> {
     }
 
     let mut non_utf8 = Vec::new();
-    let shows = load_shows(&path, &mut non_utf8)?;
-    let bibles = load_bibles(&path, &mut non_utf8)?;
-    let config_dir = path.join(CONFIG_FOLDER);
-    scan::note_non_utf8(&config_dir, &mut non_utf8)?;
+    let mut folders = Vec::new();
+    let shows = load_shows(&path, &mut non_utf8, &mut folders);
+    let bibles = load_bibles(&path, &mut non_utf8, &mut folders);
+    let config = load_config(&path.join(CONFIG_FOLDER), &mut non_utf8, &mut folders);
     non_utf8.sort();
     non_utf8.dedup();
 
     let shows = index_shows(shows);
     let bibles = index_bibles(bibles);
-    let config = load_config(&config_dir)?;
     let settings = load_model(&path.join("settings.json"), parse_settings);
     let startup = load_startup(&path.join("config.json"));
 
@@ -413,22 +447,42 @@ pub fn open_root(path: &Utf8Path) -> Result<DataRoot, StoreError> {
         settings,
         startup,
         non_utf8,
+        folders,
     })
 }
 
-fn load_shows(root: &Utf8Path, non_utf8: &mut Vec<PathBuf>) -> Result<Vec<ShowRecord>, StoreError> {
+fn load_shows(
+    root: &Utf8Path,
+    non_utf8: &mut Vec<PathBuf>,
+    folders: &mut Vec<FolderDiagnostic>,
+) -> Vec<ShowRecord> {
     let dir = root.join(SHOWS_FOLDER);
-    let candidates = scan::list_extension(&dir, "show", non_utf8)?;
-    Ok(candidates.into_iter().map(read_show_file).collect())
+    match scan::list_extension(&dir, "show", non_utf8) {
+        Ok(candidates) => candidates.into_iter().map(read_show_file).collect(),
+        Err(failure) => {
+            note_folder(folders, dir, failure);
+            Vec::new()
+        }
+    }
 }
 
 fn load_bibles(
     root: &Utf8Path,
     non_utf8: &mut Vec<PathBuf>,
-) -> Result<Vec<BibleRecord>, StoreError> {
+    folders: &mut Vec<FolderDiagnostic>,
+) -> Vec<BibleRecord> {
     let dir = root.join(BIBLES_FOLDER);
-    let candidates = scan::list_extension(&dir, "fsb", non_utf8)?;
-    Ok(candidates.into_iter().map(read_bible_file).collect())
+    match scan::list_extension(&dir, "fsb", non_utf8) {
+        Ok(candidates) => candidates.into_iter().map(read_bible_file).collect(),
+        Err(failure) => {
+            note_folder(folders, dir, failure);
+            Vec::new()
+        }
+    }
+}
+
+fn note_folder(folders: &mut Vec<FolderDiagnostic>, path: Utf8PathBuf, failure: IoFailure) {
+    folders.push(FolderDiagnostic { path, failure });
 }
 
 fn read_show_file(candidate: Candidate) -> ShowRecord {
@@ -444,6 +498,10 @@ fn read_show_file(candidate: Candidate) -> ShowRecord {
             same_id: Vec::new(),
             file_name,
         };
+    }
+    match utf8_bom(&candidate.path) {
+        BomCheck::Absent => {}
+        check => return stopped_show(candidate, stem, check),
     }
     let mut record = ShowRecord {
         id: None,
@@ -485,6 +543,10 @@ fn read_bible_file(candidate: Candidate) -> BibleRecord {
             same_id: Vec::new(),
             file_name,
         };
+    }
+    match utf8_bom(&candidate.path) {
+        BomCheck::Absent => {}
+        check => return stopped_bible(candidate, stem, check),
     }
     let mut record = BibleRecord {
         id: None,
@@ -549,6 +611,109 @@ fn name_fallback(file_name: &str) -> Diagnostic {
     }
 }
 
+const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+
+fn starts_with_utf8_bom(bytes: &[u8]) -> bool {
+    bytes.starts_with(&UTF8_BOM)
+}
+
+enum BomCheck {
+    Present,
+    Absent,
+    Failed(FileFailure),
+}
+
+/// El BOM se mira antes del parser. `ih-model` lo quita y el archivo
+/// parsearía; FreeShow no lo abre.
+fn utf8_bom(path: &Utf8Path) -> BomCheck {
+    match paths::metadata(path) {
+        Ok(meta) if meta.len() > paths::MAX_DOCUMENT_BYTES => {
+            return BomCheck::Failed(FileFailure::TooLarge {
+                len: meta.len(),
+                limit: paths::MAX_DOCUMENT_BYTES,
+            });
+        }
+        Ok(_) => {}
+        Err(error) => return BomCheck::Failed(FileFailure::io(&error)),
+    }
+    let mut file = match paths::open_shared(path) {
+        Ok(file) => file,
+        Err(error) => return BomCheck::Failed(FileFailure::io(&error)),
+    };
+    let mut buf = [0u8; 3];
+    match file.read(&mut buf) {
+        Ok(3) if buf == UTF8_BOM => BomCheck::Present,
+        Ok(_) => BomCheck::Absent,
+        Err(error) => BomCheck::Failed(FileFailure::io(&error)),
+    }
+}
+
+fn stopped_show(candidate: Candidate, stem: Option<String>, check: BomCheck) -> ShowRecord {
+    let (diagnostics, error) = bom_fields(&candidate.file_name, check);
+    ShowRecord {
+        id: None,
+        name: stem,
+        path: candidate.path,
+        diagnostics,
+        error,
+        same_id: Vec::new(),
+        file_name: candidate.file_name,
+    }
+}
+
+fn stopped_bible(candidate: Candidate, stem: Option<String>, check: BomCheck) -> BibleRecord {
+    let (diagnostics, error) = bom_fields(&candidate.file_name, check);
+    BibleRecord {
+        id: None,
+        name: stem,
+        path: candidate.path,
+        diagnostics,
+        error,
+        same_id: Vec::new(),
+        file_name: candidate.file_name,
+    }
+}
+
+fn bom_fields(file_name: &str, check: BomCheck) -> (Vec<Diagnostic>, Option<FileFailure>) {
+    match check {
+        BomCheck::Present => (vec![leading_bom(file_name)], None),
+        BomCheck::Failed(failure) => (Vec::new(), Some(failure)),
+        BomCheck::Absent => (Vec::new(), None),
+    }
+}
+
+fn leading_bom(file_name: &str) -> Diagnostic {
+    let rescue = "slice(0, indexOf(\"}}]\")+3)";
+    Diagnostic {
+        path: file_name.to_owned(),
+        kind: DiagnosticKind::LeadingBom,
+        message: format!(
+            "parseJSON (files.ts:1377) hace JSON.parse y rechaza el BOM UTF-8 que readFile (files.ts:49-58) deja adelante. El rescate {rescue} no lo saca. FreeShow no abre `{file_name}`. loadFile (files.ts:447-459) usa el mismo parseJSON, y loadScripture abre el .fsb por ahí"
+        ),
+    }
+}
+
+fn bom_failure(path: &Utf8Path) -> FileFailure {
+    FileFailure::Parse(ParseError::Encoding {
+        message: leading_bom(path.file_name().unwrap_or(path.as_str())).message,
+        path: Some(path.to_string()),
+    })
+}
+
+fn bom_load(id: ShowId, path: &Utf8Path) -> StoreError {
+    StoreError::ShowLoad {
+        id,
+        failure: bom_failure(path),
+    }
+}
+
+fn bom_bible_load(id: &str, path: &Utf8Path) -> StoreError {
+    StoreError::BibleLoad {
+        id: id.to_owned(),
+        failure: bom_failure(path),
+    }
+}
+
 fn scripture_case(file_name: &str) -> Diagnostic {
     let exact = scan::scripture_load_name(file_name).unwrap_or_else(|| file_name.to_owned());
     Diagnostic {
@@ -560,25 +725,16 @@ fn scripture_case(file_name: &str) -> Diagnostic {
     }
 }
 
-fn load_config(dir: &Utf8Path) -> Result<ConfigFiles, StoreError> {
-    match paths::metadata(dir) {
-        Ok(meta) if meta.is_dir() => {}
-        Ok(_) => {
-            return Err(StoreError::NotADirectory {
-                path: dir.to_path_buf(),
-            });
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ConfigFiles::all_missing());
-        }
-        Err(source) => {
-            return Err(StoreError::Io {
-                path: dir.to_path_buf(),
-                source,
-            });
-        }
+fn load_config(
+    dir: &Utf8Path,
+    non_utf8: &mut Vec<PathBuf>,
+    folders: &mut Vec<FolderDiagnostic>,
+) -> ConfigFiles {
+    if let Err(failure) = scan::note_non_utf8(dir, non_utf8) {
+        note_folder(folders, dir.to_path_buf(), failure);
+        return ConfigFiles::all_missing();
     }
-    Ok(ConfigFiles {
+    ConfigFiles {
         projects: load_model(&dir.join("projects.json"), parse_projects),
         synced_settings: load_model(&dir.join("settings_synced.json"), parse_synced_settings),
         themes: load_model(&dir.join("themes.json"), parse_themes),
@@ -586,7 +742,7 @@ fn load_config(dir: &Utf8Path) -> Result<ConfigFiles, StoreError> {
         overlays: load_model(&dir.join("overlays.json"), parse_overlays),
         templates: load_model(&dir.join("templates.json"), parse_templates),
         events: load_model(&dir.join("events.json"), parse_events),
-    })
+    }
 }
 
 fn load_model<T>(
@@ -869,7 +1025,7 @@ mod tests {
     use crate::paths::{self, open_shared};
     use crate::{BIBLES_FOLDER, SHOWS_FOLDER};
     use camino::{Utf8Path, Utf8PathBuf};
-    use ih_model::DiagnosticKind;
+    use ih_model::{DiagnosticKind, ParseError, parse_bible, parse_show_compat};
     use std::io::Write;
     use unicode_normalization::UnicodeNormalization;
 
@@ -1432,5 +1588,117 @@ mod tests {
             "el path no tiene que expandir la tilde: {path}"
         );
         assert!(path.as_str().ends_with("ih-store-no-expandir-674e"));
+    }
+
+    fn con_bom(json: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(json);
+        bytes
+    }
+
+    #[test]
+    fn un_show_con_bom_se_lista_y_no_se_carga() {
+        let (_dir, root) = temp_root("bom-show");
+        let shows = root.join(SHOWS_FOLDER);
+        let path = shows.join("canto.show");
+        write_bytes(
+            &path,
+            &con_bom(br#"["bom",{"name":"Canto","slides":{"a":{"name":"anidado"}}}]"#),
+        );
+        write_bytes(&shows.join("otro.show"), br#"["otro",{"name":"Otro"}]"#);
+        let data = open_root(&root).expect("el BOM no tira la carpeta");
+        let show = data
+            .list_shows()
+            .iter()
+            .find(|show| show.file_name == "canto.show")
+            .expect("listado");
+        assert!(show.id.is_none());
+        assert!(show.error.is_none());
+        assert_eq!(show.name.as_deref(), Some("canto"));
+        assert!(
+            show.diagnostics.iter().any(|note| {
+                note.kind == DiagnosticKind::LeadingBom && note.message.contains("files.ts:1377")
+            }),
+            "{:?}",
+            show.diagnostics
+        );
+        assert!(matches!(
+            data.load_show(&ShowId::new("bom").expect("id")),
+            Err(StoreError::ShowNotFound { .. })
+        ));
+        assert!(data.load_show(&ShowId::new("otro").expect("id")).is_ok());
+        let bytes = std::fs::read(path.as_std_path()).expect("bytes");
+        assert!(
+            parse_show_compat(&bytes).is_ok(),
+            "ih-model quita el BOM; el store no usa ese atajo"
+        );
+    }
+
+    #[test]
+    fn un_fsb_con_bom_se_lista_y_no_se_carga() {
+        let (_dir, root) = temp_root("bom-fsb");
+        let bibles = root.join(BIBLES_FOLDER);
+        let path = bibles.join("libro.fsb");
+        write_bytes(&path, &con_bom(br#"["bom",{"name":"Texto","books":[]}]"#));
+        write_bytes(
+            &bibles.join("otra.fsb"),
+            br#"["otra",{"name":"Otra","books":[]}]"#,
+        );
+        let data = open_root(&root).expect("el BOM no tira la carpeta");
+        let biblia = data
+            .list_bibles()
+            .iter()
+            .find(|bible| bible.file_name == "libro.fsb")
+            .expect("listada");
+        assert!(biblia.id.is_none());
+        assert!(biblia.error.is_none());
+        assert_eq!(biblia.name.as_deref(), Some("libro"));
+        assert!(
+            biblia.diagnostics.iter().any(|note| {
+                note.kind == DiagnosticKind::LeadingBom
+                    && note.message.contains("files.ts:1377")
+                    && note.message.contains("loadFile")
+            }),
+            "{:?}",
+            biblia.diagnostics
+        );
+        assert!(matches!(
+            data.load_bible("bom"),
+            Err(StoreError::BibleNotFound { .. })
+        ));
+        assert!(data.load_bible("otra").is_ok());
+        let bytes = std::fs::read(path.as_std_path()).expect("bytes");
+        assert!(
+            parse_bible(&bytes).is_ok(),
+            "ih-model quita el BOM; el store no usa ese atajo"
+        );
+    }
+
+    #[test]
+    fn si_el_archivo_gana_un_bom_el_load_no_lo_parsea() {
+        let (_dir, root) = temp_root("bom-despues");
+        let show = root.join(SHOWS_FOLDER).join("canto.show");
+        let bible = root.join(BIBLES_FOLDER).join("libro.fsb");
+        write_bytes(&show, br#"["viejo",{"name":"Canto"}]"#);
+        write_bytes(&bible, br#"["b1",{"name":"Texto","books":[]}]"#);
+        let data = open_root(&root).expect("abrir");
+        write_bytes(&show, &con_bom(br#"["viejo",{"name":"Canto"}]"#));
+        write_bytes(&bible, &con_bom(br#"["b1",{"name":"Texto","books":[]}]"#));
+        let show_error = data
+            .load_show(&ShowId::new("viejo").expect("id"))
+            .expect_err("show");
+        let StoreError::ShowLoad { failure, .. } = show_error else {
+            panic!("se esperaba ShowLoad, llegó {show_error}");
+        };
+        let FileFailure::Parse(ParseError::Encoding { message, .. }) = failure else {
+            panic!("se esperaba Encoding, llegó {failure}");
+        };
+        assert!(message.contains("files.ts:1377"), "{message}");
+        let bytes = std::fs::read(show.as_std_path()).expect("bytes");
+        assert!(parse_show_compat(&bytes).is_ok());
+        let bible_error = data.load_bible("b1").expect_err("biblia");
+        assert!(matches!(bible_error, StoreError::BibleLoad { .. }));
+        let bytes = std::fs::read(bible.as_std_path()).expect("bytes");
+        assert!(parse_bible(&bytes).is_ok());
     }
 }
