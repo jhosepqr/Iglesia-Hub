@@ -356,7 +356,9 @@ fn qa_fsb_name_antes_despues_y_partido_por_books() {
             file: "b-after.fsb",
             id: "b-after",
             json: r#"["b-after",{"copyright":"x","books":[{"name":"Genesis"}],"name":"Tarde"}]"#,
-            index: "Tarde",
+            // Desde 640cc4fa el índice no entra a `books` aunque no haya
+            // `name` todavía. "Tarde" lo ve `load_bible`.
+            index: "b-after",
             load: "str:Tarde",
         },
         BibleCase {
@@ -384,7 +386,8 @@ fn qa_fsb_name_antes_despues_y_partido_por_books() {
             file: "b-empty-first.fsb",
             id: "b-empty-first",
             json: r#"["b-empty-first",{"name":"","books":[{"name":"Genesis"}],"name":"Real"}]"#,
-            index: "Real",
+            // `""` borra el name y `books` corta. "Real" queda para la carga.
+            index: "b-empty-first",
             load: "str:Real",
         },
     ];
@@ -510,7 +513,8 @@ fn qa_openat_marca_unico_show() {
     let mut bom = vec![0xEF, 0xBB, 0xBF];
     bom.extend_from_slice(br#"["bom",{"name":"Canto"}]"#);
     write_at(&root, SHOWS_FOLDER, "con-bom.show", &bom);
-    fs::write("/tmp/qa-logs/openat-root.txt", root.as_str()).expect("path");
+    let marker = std::env::temp_dir().join("qa-openat-root.txt");
+    fs::write(&marker, root.as_str()).expect("path");
     let data = open_root(&root).expect("abrir");
     let show = data
         .read_show(&ShowId::new("unico").expect("id"))
@@ -563,7 +567,7 @@ struct RssSample {
     hash_igual: bool,
 }
 
-fn measure_one(bible: bool) -> RssSample {
+fn measure_one(bible: bool, metrics: bool) -> RssSample {
     let (_dir, root) = temp_root(if bible { "qa-rss-b" } else { "qa-rss-s" });
     let fill = 8 * 1024 * 1024;
     if bible {
@@ -582,11 +586,17 @@ fn measure_one(bible: bool) -> RssSample {
         );
     }
     let before_hash = tree_sha256(root.as_std_path());
-    let hwm0 = hwm_kib();
-    let rchar0 = rchar();
+    let (hwm0, rchar0) = if metrics {
+        (hwm_kib(), rchar())
+    } else {
+        (0, 0)
+    };
     let data = open_root(&root).expect("abrir");
-    let hwm1 = hwm_kib();
-    let rchar1 = rchar();
+    let (hwm1, rchar1) = if metrics {
+        (hwm_kib(), rchar())
+    } else {
+        (0, 0)
+    };
     let name = if bible {
         data.read_bible("b-huge")
             .expect("biblia")
@@ -610,8 +620,8 @@ fn measure_one(bible: bool) -> RssSample {
 }
 
 fn rss_child() {
-    let bible = measure_one(true);
-    let show = measure_one(false);
+    let bible = measure_one(true, true);
+    let show = measure_one(false, true);
     let line = format!(
         "bible_name={} bible_rchar={} bible_hwm_kib={} show_name={} show_rchar={} show_hwm_kib={} hash_igual={}",
         bible.name,
@@ -652,6 +662,14 @@ fn rss_child() {
 
 #[test]
 fn qa_rss_campo_enorme() {
+    if !cfg!(target_os = "linux") {
+        let bible = measure_one(true, false);
+        let show = measure_one(false, false);
+        assert!(bible.hash_igual && show.hash_igual);
+        assert_eq!(bible.name, "Uno", "el índice no tenía que leer books");
+        assert_eq!(show.name, "Despues");
+        return;
+    }
     if std::env::var_os("QA_RSS_CHILD").is_some() {
         rss_child();
         return;
@@ -679,7 +697,7 @@ for dirpath, dirs, files in os.walk(root):
     dirs.sort()
     for name in sorted(files):
         path = os.path.join(dirpath, name)
-        rel = os.path.relpath(path, root)
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
         digest.update(rel.encode())
         digest.update(b"\0")
         with open(path, "rb") as handle:
@@ -731,10 +749,12 @@ fn qa_fixture_real_no_cambia_el_arbol() {
     let after = tree_sha256(&root);
     assert_eq!(before, after);
     assert_eq!(newest_mtime(&root), mtime);
-    assert_eq!(
-        before,
-        "b4dc9e8c34abba2d7bd5698ab0aa146c94f0679e15a708358e0abb3d556b3790"
-    );
+    if cfg!(unix) {
+        assert_eq!(
+            before,
+            "b4dc9e8c34abba2d7bd5698ab0aa146c94f0679e15a708358e0abb3d556b3790"
+        );
+    }
 
     let shows: Vec<_> = data.list_shows().iter().collect();
     let bibles: Vec<_> = data.list_bibles().iter().collect();
