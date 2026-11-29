@@ -172,6 +172,9 @@ mod paths;
 mod root;
 mod scan;
 
+#[cfg(test)]
+mod qa_fuzz;
+
 pub use document::{
     BIBLES_FOLDER, BibleRecord, CONFIG_FOLDER, ConfigFiles, Document, LoadedBible, LoadedShow,
     ProjectRef, SHOWS_FOLDER, ShowRecord, StartupConfig,
