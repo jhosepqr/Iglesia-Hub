@@ -173,8 +173,11 @@ pub struct Library {
 
 impl Library {
     /// Abre la carpeta y arma el índice. No parsea shows ni biblias.
-    pub fn open(path: &Utf8Path) -> Result<Self, StoreError> {
-        let root = Arc::new(open_root(path)?);
+    ///
+    /// El error va en `Box`: en Windows `StoreError` pasa de 128 bytes y
+    /// clippy niega un `Result` público con ese `Err`.
+    pub fn open(path: &Utf8Path) -> Result<Self, Box<StoreError>> {
+        let root = Arc::new(open_root(path).map_err(Box::new)?);
         Ok(Self::from_root(root))
     }
 
@@ -399,6 +402,7 @@ impl Library {
         match result.outcome {
             Ok(body) => {
                 let count = project(&body).slides.len();
+                let name = loaded_name(&body);
                 let Some(index) = self.cards.iter().position(|card| card.path == result.path)
                 else {
                     self.push_missing(&result.path);
@@ -406,6 +410,9 @@ impl Library {
                 };
                 self.cards[index].phase = Phase::Loaded;
                 self.cards[index].slides = Some(count);
+                if let Some(name) = name.filter(|name| name != &self.cards[index].name) {
+                    self.cards[index].name = name;
+                }
                 self.loaded = Some(body);
                 Apply::Loaded { take }
             }
@@ -689,6 +696,21 @@ fn display_name(name: Option<&str>, file_name: &str) -> String {
         .to_owned()
 }
 
+/// El `name` que quedó en el archivo. El índice puede haberse quedado con
+/// uno anterior: un `.fsb` corta en el primero y `load_bible` se queda con
+/// el último. Vacío no pisa el título de la tarjeta.
+fn loaded_name(body: &LoadedBody) -> Option<String> {
+    let name = match body {
+        LoadedBody::Show(loaded) => loaded.file.show.name.typed(),
+        LoadedBody::Bible(loaded) => loaded
+            .file
+            .bible()
+            .as_valid()
+            .and_then(|bible| bible.name.typed()),
+    };
+    name.filter(|name| !name.is_empty()).cloned()
+}
+
 fn project(body: &LoadedBody) -> Piece {
     match body {
         LoadedBody::Show(loaded) => project_show(loaded),
@@ -919,7 +941,7 @@ mod tests {
 
     use camino::{Utf8Path, Utf8PathBuf};
     use ih_model::DiagnosticKind;
-    use ih_store::{SHOWS_FOLDER, ShowId, open_root};
+    use ih_store::{BIBLES_FOLDER, SHOWS_FOLDER, ShowId, open_root};
 
     use super::{Apply, Choice, ItemKind, Library, LoadJob, Phase, status_line};
 
@@ -1098,6 +1120,54 @@ mod tests {
                     .any(|slide| slide.lines.iter().any(|line| line.contains("Welcome!")))
             );
         }
+    }
+
+    /// El índice corta en el primer `name` no vacío. `load_show` y
+    /// `load_bible` se quedan con el último. La tarjeta tiene que seguir
+    /// a la carga.
+    #[test]
+    fn el_titulo_pasa_al_nombre_cargado() {
+        let (dir, root) = temp_root();
+        let shows = root.join(SHOWS_FOLDER);
+        let bibles = root.join(BIBLES_FOLDER);
+        escribir(
+            &shows.join("canto.show"),
+            br#"["sho",{"name":"Primero","name":"Segundo"}]"#,
+        );
+        escribir(
+            &bibles.join("libro.fsb"),
+            br#"["bib",{"name":"Primera","books":[],"name":"Ultima"}]"#,
+        );
+        let mut library = abrir(&root);
+        let show = library
+            .cards()
+            .iter()
+            .position(|card| card.kind == ItemKind::Show)
+            .unwrap_or_else(|| panic!("falta el show"));
+        assert_eq!(library.cards()[show].name, "Primero");
+        let job = pedir(&mut library, show, false);
+        assert_eq!(
+            library.apply(Library::fetch(job)),
+            Apply::Loaded { take: false }
+        );
+        assert_eq!(library.cards()[show].name, "Segundo");
+        assert_eq!(library.cards()[show].file_name, "canto.show");
+
+        let bible = library
+            .cards()
+            .iter()
+            .position(|card| card.kind == ItemKind::Bible)
+            .unwrap_or_else(|| panic!("falta la biblia"));
+        assert_eq!(library.cards()[bible].name, "Primera");
+        let job = pedir(&mut library, bible, false);
+        assert_eq!(
+            library.apply(Library::fetch(job)),
+            Apply::Loaded { take: false }
+        );
+        assert_eq!(library.cards()[bible].name, "Ultima");
+        assert_eq!(library.cards()[bible].file_name, "libro.fsb");
+        assert_eq!(library.cards()[show].name, "Segundo");
+        let _ = dir;
     }
 
     #[test]

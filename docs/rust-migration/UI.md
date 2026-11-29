@@ -687,6 +687,8 @@ La grilla no parsea el árbol. `Library::open` llama a `open_root` y se queda co
 
 El listado no lee `slides` ni `books`. `load_show` y `load_bible` corren en `cx.background_executor()`, no en el hilo de UI. Una biblia tarda unos 64 ms. Mientras tanto la tarjeta dice «Cargando…». Un resultado de una elección anterior se descarta. Un archivo sin id (BOM UTF-8, `DiagnosticKind::LeadingBom`, o una extensión que este sistema no abre) queda en la lista y no se manda a cargar.
 
+El `name` del índice puede no ser el del archivo cargado. En un `.fsb` el listado se queda con el primer `name` de la raíz y no sigue con `books`; `load_bible` parsea el archivo y se queda con el último, como `JSON.parse`. Un `.show` hace lo mismo mientras el índice corte en el primer `name` no vacío. Cuando `load_show` o `load_bible` termina, si ese nombre no está vacío y no es el título de la tarjeta, la tarjeta pasa a mostrarlo. El nombre del archivo no cambia.
+
 `ErrorKind::NotFound` en `Shows`, `Bibles` o `Config` es una carpeta nueva: el banner no lo muestra. Otro fallo de sección (`NotADirectory`, `PermissionDenied`) sí, en rojo. Los avisos de archivo (colisión, BOM) van en ámbar. El banner está arriba de la grilla, con la cuenta en 28 px y el detalle desplegable en 18 px.
 
 La previa de un show usa `settings.activeLayout`. Si no hay, el primer layout con diapositivas. Se saltean referencias rotas y diapositivas deshabilitadas. Una línea vacía se conserva. La biblia muestra hasta 8 versículos. El orden del mock (`playback` del primer layout) no es este: quedó en [BUGS.md](./BUGS.md) M14.

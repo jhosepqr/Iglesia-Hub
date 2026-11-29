@@ -1154,6 +1154,9 @@ mod tests {
         drop(file);
     }
 
+    /// APFS (el default de macOS) normaliza a NFD y no deja los dos
+    /// archivos. En ext4 y en NTFS sí son dos: el índice avisa y no reescribe.
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn nfc_y_nfd_en_disco_son_colision_y_no_se_reescriben() {
         let (_dir, root) = temp_root("colision");
@@ -1198,6 +1201,8 @@ mod tests {
         );
     }
 
+    /// Igual que el show: en APFS `Ñandú.fsb` en NFC y en NFD es un solo archivo.
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn biblias_nfc_y_nfd_son_colision() {
         let (_dir, root) = temp_root("biblias");
@@ -1225,7 +1230,8 @@ mod tests {
         assert_eq!(data.bibles_named("Uno").expect("nombre único").len(), 1);
     }
 
-    #[cfg(unix)]
+    /// macOS rechaza el nombre (`EILSEQ`, «Illegal byte sequence»).
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn un_nombre_que_no_es_utf8_no_aborta() {
         let (_dir, root) = temp_root("raro");
@@ -1251,7 +1257,8 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
+    /// APFS insensible no puede tener `A.show` y `a.show` a la vez.
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn a_show_y_a_show_en_disco() {
         let (_dir, root) = temp_root("caso");
