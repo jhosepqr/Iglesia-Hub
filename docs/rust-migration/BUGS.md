@@ -6,7 +6,7 @@ Salen de la revisión de [UI.md](./UI.md) en el PR #3. No cambian el contrato de
 
 `request_animation_frame` en cada cuadro mantiene despierta la UI aunque no cambie nada. La notebook de referencia es un i5 con Iris Xe. En producto, la vista se despierta cuando cambia el `generation` del slot de frame o de medidor, o con un tick del motor.
 
-El prototipo `crates/ih-ui` ya no pide un cuadro por frame. El medidor es su propia vista y se avisa a `METER_HZ` (1 Hz) solo si hay señal y la barra se mueve al menos un píxel. Ese 1 Hz es el gate de CI. En la Etapa 3 vuelve a 20 o 30 Hz (M21). GPUI marca sucios a los ancestros de la vista que se avisa (`mark_view_dirty`), así que la raíz es un contenedor fino: el header, el escenario y los faders quedan cacheados y no contienen al medidor. El cuadro de toda la ventana se pide solo mientras hay un fundido.
+El prototipo `crates/ih-ui` ya no pide un cuadro por frame. El medidor es su propia vista y se avisa a `METER_HZ` (1 Hz) solo si hay señal y la barra se mueve al menos un píxel. Ese 1 Hz es el gate de CI. En la Etapa 3 vuelve a por lo menos 15 a 20 Hz, ideal 30 (M21). GPUI marca sucios a los ancestros de la vista que se avisa (`mark_view_dirty`), así que la raíz es un contenedor fino: el header, el escenario y los faders quedan cacheados y no contienen al medidor. El cuadro de toda la ventana se pide solo mientras hay un fundido.
 
 Criterio de la Etapa 3, junto con la meta de RAM del plan (menos de 300 MB). El spike de GPUI puede seguir pidiendo el cuadro siguiente: el video de prueba tiene que moverse, y esa rama no es el binario de producto.
 
@@ -127,8 +127,8 @@ El binario lleva `windows_subsystem = "windows"`. Un `IH_UI_SIZE` mal formado sa
 
 Hay que mostrar el error de tamaño en un `MessageBox` o en el log. El hook tiene que abrir el archivo con `OpenOptions::append` y llamar al hook anterior (`take_hook`).
 
-## M21. 1 Hz es el gate de CI, no el medidor de producto
+## M21. METER_HZ provisorio por WARP
 
-`METER_HZ` en `crates/ih-ui/src/state.rs` está en 1. En `windows-latest` el present pasa por el raster de software: a 30 Hz la ventana vacía con notify ya ocupaba 51,6 % de un núcleo, y la consola quedaba 87 puntos arriba, porque cada present redibuja la escena entera. A 2 Hz una corrida dejaba la consola 10,4 puntos arriba de esa ventana. 1 Hz es la frecuencia con la que las dos corridas entran en el margen de 10 puntos. El filtro de 1 px casi no ahorra a esta frecuencia. Queda para cuando el medidor vuelva a subir.
+`METER_HZ` en `crates/ih-ui/src/state.rs` está en 1. Esos 1 Hz son solo el gate de CI: en `windows-latest` WARP rasteriza en CPU, y una ventana vacía a 30 Hz ya costaba 51,6 % de un núcleo.
 
-Eso no es el costo en una GPU. Un operador no ve picos ni clipping con una muestra por segundo. En la Etapa 3, en la Iris Xe, el medidor vuelve a 20 o 30 Hz. La condición es la misma: (c) como mucho 10 puntos arriba de (d), las dos medidas a esa frecuencia. La checklist de Windows de la Etapa 3 es el lugar.
+Antes de cerrar la Etapa 3, el medidor vuelve a por lo menos 15 a 20 Hz (ideal 30) y se valida en la Iris Xe con la misma tabla de (a) a (d). Si ahí también sale caro, se ataca con redibujo parcial o entendiendo el costo por cuadro de GPUI, no bajando la frecuencia.

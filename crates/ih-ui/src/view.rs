@@ -119,13 +119,20 @@ fn frame_trace() -> bool {
     *TRACE.get_or_init(|| frame_trace_enabled(std::env::var("IH_FRAME_TRACE").ok().as_deref()))
 }
 
+fn write_frame(enabled: bool, tag: u8, out: &mut impl Write) {
+    if !enabled {
+        return;
+    }
+    let _ = out.write_all(&[tag, b'\n']);
+    let _ = out.flush();
+}
+
 fn note_frame(tag: u8) {
     if !frame_trace() {
         return;
     }
     let mut out = std::io::stdout().lock();
-    let _ = out.write_all(&[tag, b'\n']);
-    let _ = out.flush();
+    write_frame(true, tag, &mut out);
 }
 
 impl Render for Empty {
@@ -1043,14 +1050,17 @@ fn cuenta(count: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::frame_trace_enabled;
+    use super::{frame_trace_enabled, write_frame};
 
     #[test]
-    fn el_trace_de_cuadros_solo_con_la_variable_en_uno() {
-        assert!(frame_trace_enabled(Some("1")));
-        assert!(!frame_trace_enabled(None));
-        assert!(!frame_trace_enabled(Some("")));
-        assert!(!frame_trace_enabled(Some("0")));
-        assert!(!frame_trace_enabled(Some("true")));
+    fn sin_la_variable_no_se_escribe_nada() {
+        let mut buf = Vec::new();
+        write_frame(frame_trace_enabled(None), b'F', &mut buf);
+        write_frame(frame_trace_enabled(Some("")), b'F', &mut buf);
+        write_frame(frame_trace_enabled(Some("0")), b'F', &mut buf);
+        write_frame(frame_trace_enabled(Some("true")), b'F', &mut buf);
+        assert!(buf.is_empty(), "sin IH_FRAME_TRACE=1 no se escribe");
+        write_frame(frame_trace_enabled(Some("1")), b'F', &mut buf);
+        assert_eq!(buf, b"F\n");
     }
 }

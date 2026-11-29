@@ -33,8 +33,9 @@ pub const METER_RIGHT_PHASE: f64 = 0.7;
 /// A 30 Hz esa ventana ya pasaba el 25 % de un núcleo y la consola quedaba
 /// 87 puntos arriba. A 2 Hz una corrida dejó la consola 10,4 puntos arriba
 /// y la otra 3,7: el margen es 10 y la muestra se mueve. 1 Hz entra.
-/// Es el gate de CI. En la Etapa 3, en la Iris Xe, vuelve a 20 o 30 Hz
-/// (BUGS.md M21).
+/// Es el gate de CI. En la Etapa 3, en la Iris Xe, vuelve a por lo menos
+/// 15 a 20 Hz, ideal 30 (BUGS.md M21). Si ahí también sale caro, no se
+/// baja la frecuencia: redibujo parcial o el costo por cuadro de GPUI.
 pub const METER_HZ: u64 = 1;
 
 /// Pausa entre avisos del medidor. `1000 / METER_HZ` milisegundos.
