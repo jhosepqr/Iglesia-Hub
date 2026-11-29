@@ -97,22 +97,27 @@
 //!
 //! # Ids y nombres
 //!
-//! `open_root` no arma el árbol. De cada show y cada biblia lee hasta el
-//! `id` y el primer `name` string no vacío del objeto de arriba (bloques de
-//! 8 KiB, y corta ahí). Un `name` `""` no corta: se sigue, porque
-//! `JSON.parse` (`files.ts:1377`) se queda con la última clave. Un `name`
-//! adentro de `slides` o de `books` no cuenta. Si el objeto trae dos `name`
-//! no vacíos en la raíz, el índice se queda con el primero y FreeShow con
-//! el último (M24). El parseo completo, en `load_show` / `load_bible`, es
-//! last-wins.
+//! `open_root` no arma el árbol. De cada show recorre las claves del objeto
+//! de arriba y se queda con el último `name` string, como `JSON.parse`
+//! (`files.ts:1377`, `parseJSON` en `files.ts:1373-1390`). Un `name` `""` no
+//! es nombre: si es el que gana, queda el tallo. Un `name` adentro de
+//! `slides` o de `books` no cuenta. La lectura es de a 8 KiB y suelta lo ya
+//! consumido. Si el archivo se corta después de un valor de la raíz, el
+//! registro igual entra (M28). El parseo completo, en `load_show` /
+//! `load_bible`, también es last-wins.
+//!
+//! Un `.fsb` hace lo mismo hasta `books`. Si ya hay un `name`, ese valor no
+//! se lee: `readBiblesFolder` (`responsesMain.ts:343`) lista por el archivo
+//! y el JSON entra recién en `loadScripture` → `loadFile` → `parseJSON`.
+//! Un `name` posterior a `books` lo ve `load_bible`, no el índice. Si
+//! todavía no había `name`, `books` se saltea igual.
 //! Un par `\uD83D\uDE4C` se lee igual que el parser completo. Un surrogate
 //! suelto en el `name` no tira el id: el nombre del registro es el tallo y
 //! queda un [`ih_model::DiagnosticKind::NameFallback`].
-//! El costo es lineal en esos bytes: si `name` está antes de
-//! `slides` o de `books`, el resto del archivo no se lee. Si `name` viene
-//! después, esos bytes se saltean sin construir el modelo. La memoria extra
-//! del índice es el id y el nombre. [`DataRoot::load_show`] y
-//! [`DataRoot::load_bible`] parsean el archivo completo cuando se piden.
+//! El costo es lineal en el objeto de arriba: los valores se saltean sin
+//! construir el modelo, y la memoria extra del índice es el id y el nombre.
+//! [`DataRoot::load_show`] y [`DataRoot::load_bible`] parsean el archivo
+//! completo cuando se piden.
 //!
 //! `read_show` busca por el id de la tupla, no por el nombre del archivo.
 //! Un id vacío no entra al índice (FreeShow lo reescribiría; acá no).

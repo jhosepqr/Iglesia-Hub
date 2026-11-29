@@ -1,21 +1,36 @@
 //! Id y `name` sin armar el árbol del show o de la biblia.
 //!
-//! El id está adentro del JSON, así que hay que leer el archivo. Se corta
-//! en el primer `name` string no vacío del objeto de arriba (el show, o
-//! el cuerpo de la biblia). Un `name` adentro de `slides`, `books` u otro
+//! El id está adentro del JSON, así que hay que leer el archivo. Del
+//! objeto de arriba (el show, o el cuerpo de la biblia) se recorren las
+//! claves y se saltean los valores. Gana el último `name` string de esa
+//! raíz, como `JSON.parse` (`files.ts:1377`, `parseJSON` en
+//! `files.ts:1373-1390`). Un `name` adentro de `slides`, `books` u otro
 //! valor no cuenta: ese valor se saltea entero. No se construyen slides ni
-//! books. Si `name` viene después de un valor grande, esos bytes se
-//! saltean igual: el costo
-//! es lineal en lo leído y la memoria extra es el id y el nombre.
+//! books. El costo es lineal en lo leído. Los bytes ya consumidos se
+//! sueltan, así que la memoria extra es el id y el nombre.
 //!
-//! La lectura es de a 8 KiB y se frena cuando el encabezado cierra. Una
-//! biblia con `name` antes de `books` no entra entera al índice.
+//! Un `.fsb` no lee el valor de `books` si ya hay un `name` en la raíz.
+//! `readBiblesFolder` (`responsesMain.ts:338-345`) lista por el nombre del
+//! archivo (`name.replace(/\.fsb$/i, "")`, línea 343) y no parsea. El JSON
+//! se lee cuando `loadScripture` (`responsesMain.ts:311-319`) llama a
+//! `loadFile` (`files.ts:447-459`). En esta máquina, leer las 5 biblias
+//! del bench enteras (5 426 815 bytes cada una) pasaba `open_root` de
+//! 14,8 ms de mediana a 49,3 ms; el RSS pico seguía en 5 680 KiB. Con el
+//! corte, la misma corrida queda en 13,1 ms de mediana, 13,9 ms de p95 y
+//! 5 688 KiB. Un `name` que esté después de `books` lo ve
+//! [`crate::DataRoot::load_bible`], no el índice. Si todavía no hay
+//! `name`, `books` sí se saltea para poder encontrar uno más adelante.
 //!
-//! Un `name` `""` no corta: `JSON.parse` se queda con la última clave, así
-//! que se sigue hasta un `name` no vacío. Si no aparece, queda el tallo.
-//! Dos `name` no vacíos: acá gana el primero y FreeShow el último (M24).
+//! La lectura es de a 8 KiB, con una sola apertura. El BOM UTF-8 se mira
+//! en ese primer bloque: si está, no se parsea. Una lectura que devuelve
+//! menos de 3 bytes no decide; se sigue hasta tener 3 o hasta EOF.
+//!
+//! Un `name` `""` no es un nombre: si es el último, el índice usa el
+//! tallo. Si después hay otro con texto, gana ese. Un `name` que no es
+//! string también pisa al anterior. Si el archivo se corta después de un
+//! valor de la raíz, el encabezado igual cierra con lo leído (M28).
 //! [`crate::DataRoot::load_show`] y [`crate::DataRoot::load_bible`] usan el
-//! parser completo, donde la última clave gana.
+//! parser completo, que también se queda con la última clave.
 
 use crate::error::FileFailure;
 use crate::paths::{self, MAX_DOCUMENT_BYTES};
@@ -39,8 +54,15 @@ pub(crate) struct Header {
 }
 
 const CHUNK: usize = 8 * 1024;
+const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
 
-pub(crate) fn read_header(path: &Utf8Path, kind: DocKind) -> Result<Header, FileFailure> {
+pub(crate) enum HeaderRead {
+    Parsed(Header),
+    /// `EF BB BF` adelante. FreeShow no abre el archivo: el índice no saca id.
+    LeadingBom,
+}
+
+pub(crate) fn read_header(path: &Utf8Path, kind: DocKind) -> Result<HeaderRead, FileFailure> {
     match paths::metadata(path) {
         Ok(meta) => {
             let len = meta.len();
@@ -55,28 +77,58 @@ pub(crate) fn read_header(path: &Utf8Path, kind: DocKind) -> Result<Header, File
     }
     let file = paths::open_shared(path).map_err(|error| FileFailure::io(&error))?;
     let mut limited = file.take(MAX_DOCUMENT_BYTES + 1);
+    read_header_from(&mut limited, kind, || {
+        paths::metadata(path).map(|meta| meta.len()).unwrap_or(0)
+    })
+}
+
+/// Una sola pasada sobre `reader`. El BOM se decide con los primeros bytes
+/// de esta lectura, no con otra apertura. Si `read` devuelve menos de 3
+/// bytes y el archivo sigue, no se toma esa tanda como «no hay BOM».
+pub(crate) fn read_header_from(
+    reader: &mut impl Read,
+    kind: DocKind,
+    len_now: impl Fn() -> u64,
+) -> Result<HeaderRead, FileFailure> {
     let mut buf = Vec::new();
     let mut scan = Scan::new(kind);
     let mut chunk = [0u8; CHUNK];
+    let mut bom_checked = false;
     loop {
-        let read = limited
+        let read = reader
             .read(&mut chunk)
             .map_err(|error| FileFailure::io(&error))?;
         if read == 0 {
-            return scan.finish(&buf).map_err(FileFailure::Parse);
+            if !bom_checked && buf.starts_with(&UTF8_BOM) {
+                return Ok(HeaderRead::LeadingBom);
+            }
+            return scan
+                .finish(&buf)
+                .map(HeaderRead::Parsed)
+                .map_err(FileFailure::Parse);
         }
         buf.extend_from_slice(&chunk[..read]);
         if buf.len() as u64 > MAX_DOCUMENT_BYTES {
-            let len = paths::metadata(path)
-                .map(|meta| meta.len())
-                .unwrap_or(buf.len() as u64);
             return Err(FileFailure::TooLarge {
-                len,
+                len: len_now().max(buf.len() as u64),
                 limit: MAX_DOCUMENT_BYTES,
             });
         }
+        if !bom_checked {
+            if buf.len() < 3 {
+                continue;
+            }
+            bom_checked = true;
+            if buf.starts_with(&UTF8_BOM) {
+                return Ok(HeaderRead::LeadingBom);
+            }
+        }
         if let Some(header) = scan.poll(&buf).map_err(FileFailure::Parse)? {
-            return Ok(header);
+            return Ok(HeaderRead::Parsed(header));
+        }
+        if scan.i > 0 {
+            buf.drain(..scan.i);
+            scan.i = 0;
         }
     }
 }
@@ -114,6 +166,7 @@ struct Scan {
     hex_left: u8,
     hex_acc: u16,
     key_is_name: bool,
+    key_is_books: bool,
     /// High surrogate (`\uD800`–`\uDBFF`) esperando el low.
     pending_high: Option<u16>,
     name_rejected: bool,
@@ -122,6 +175,12 @@ struct Scan {
     skip_escape: bool,
     /// A dónde vuelve el salto cuando el valor termina.
     skip_next: Phase,
+    /// El valor que se está salteando es un `name` que no es string.
+    /// Al terminar, pisa el `name` anterior: `JSON.parse` se queda con
+    /// la última clave.
+    skip_clears_name: bool,
+    /// Ya cerró un valor de la raíz. Un corte después no tira el id (M28).
+    root_value: bool,
     bom_done: bool,
 }
 
@@ -144,12 +203,15 @@ impl Scan {
             hex_left: 0,
             hex_acc: 0,
             key_is_name: false,
+            key_is_books: false,
             pending_high: None,
             name_rejected: false,
             skip_depth: 0,
             skip_string: false,
             skip_escape: false,
             skip_next: Phase::AfterValue,
+            skip_clears_name: false,
+            root_value: false,
             bom_done: false,
         }
     }
@@ -180,10 +242,16 @@ impl Scan {
             }
             let before_i = self.i;
             let before_phase = self.phase;
-            match self.once(bytes, at_end)? {
-                Step::Done => return Ok(Some(self.header())),
-                Step::NeedMore => return Ok(None),
-                Step::Continue => {}
+            match self.once(bytes, at_end) {
+                Ok(Step::Done) => return Ok(Some(self.header())),
+                Ok(Step::NeedMore) => return Ok(None),
+                Ok(Step::Continue) => {}
+                // Después de un valor de la raíz, un corte o un resto inválido
+                // no tira el id. `load_*` es el que falla (M28).
+                Err(_) if self.name.is_some() || self.name_rejected || self.root_value => {
+                    return Ok(Some(self.header()));
+                }
+                Err(error) => return Err(error),
             }
             if self.i == before_i && self.phase == before_phase {
                 return Err(syntax("el lector no avanza"));
@@ -263,7 +331,7 @@ impl Scan {
         if self.kind == DocKind::Show {
             return Err(ParseError::NotTuple { path: None });
         }
-        self.enter_skip(Phase::AfterId);
+        self.enter_skip(Phase::AfterId, false);
         Ok(Step::Continue)
     }
 
@@ -333,16 +401,35 @@ impl Scan {
             self.begin_string(Dest::Name);
             return Ok(Step::Continue);
         }
-        self.enter_skip(Phase::AfterValue);
+        // `books` es el cuerpo de la biblia. Con un `name` ya leído, no
+        // se entra: `readBiblesFolder` (responsesMain.ts:343) ni lo parsea.
+        if self.kind == DocKind::Bible && self.key_is_books && self.name.is_some() {
+            self.phase = Phase::Done;
+            return Ok(Step::Done);
+        }
+        self.enter_skip(Phase::AfterValue, is_name);
         Ok(Step::Continue)
     }
 
-    fn enter_skip(&mut self, next: Phase) {
+    fn enter_skip(&mut self, next: Phase, clear_name: bool) {
         self.phase = Phase::Skip;
         self.skip_depth = 0;
         self.skip_string = false;
         self.skip_escape = false;
         self.skip_next = next;
+        self.skip_clears_name = clear_name;
+    }
+
+    fn leave_skip(&mut self) -> Step {
+        if self.skip_clears_name {
+            self.name = None;
+            self.skip_clears_name = false;
+        }
+        if self.skip_next == Phase::AfterValue {
+            self.root_value = true;
+        }
+        self.phase = self.skip_next;
+        Step::Continue
     }
 
     fn after_value(&mut self, bytes: &[u8], at_end: bool) -> Result<Step, ParseError> {
@@ -512,20 +599,22 @@ impl Scan {
             }
             Dest::Key => {
                 self.key_is_name = text == "name";
+                self.key_is_books = text == "books";
                 self.phase = Phase::Colon(self.key_is_name);
                 Ok(Step::Continue)
             }
             Dest::Name => {
-                // `""` no es el nombre que muestra FreeShow si después hay
-                // otro `name`. `JSON.parse` (`files.ts:1377`) se queda con
-                // el último. Se sigue; el corte es el primer string no vacío.
+                // `JSON.parse` (`files.ts:1377`) se queda con la última
+                // clave. `""` no es un nombre: el índice usa el tallo.
                 if text.is_empty() {
-                    self.phase = Phase::AfterValue;
-                    return Ok(Step::Continue);
+                    self.name = None;
+                } else {
+                    self.name = Some(text);
+                    self.name_rejected = false;
                 }
-                self.name = Some(text);
-                self.phase = Phase::Done;
-                Ok(Step::Done)
+                self.root_value = true;
+                self.phase = Phase::AfterValue;
+                Ok(Step::Continue)
             }
         }
     }
@@ -567,8 +656,7 @@ impl Scan {
                     b'"' => {
                         self.skip_string = false;
                         if self.skip_depth == 0 {
-                            self.phase = self.skip_next;
-                            return Ok(Step::Continue);
+                            return Ok(self.leave_skip());
                         }
                     }
                     _ => {}
@@ -581,8 +669,7 @@ impl Scan {
                 b'}' | b']' => {
                     self.skip_depth -= 1;
                     if self.skip_depth == 0 {
-                        self.phase = self.skip_next;
-                        return Ok(Step::Continue);
+                        return Ok(self.leave_skip());
                     }
                 }
                 _ => {}
@@ -599,8 +686,7 @@ impl Scan {
         let rest = &bytes[self.i..];
         if rest.starts_with(literal) {
             self.i += literal.len();
-            self.phase = self.skip_next;
-            return Ok(Step::Continue);
+            return Ok(self.leave_skip());
         }
         if !at_end && rest.len() < literal.len() {
             return Ok(Step::NeedMore);
@@ -621,8 +707,7 @@ impl Scan {
             return Err(syntax("número inválido"));
         }
         self.i += end;
-        self.phase = self.skip_next;
-        Ok(Step::Continue)
+        Ok(self.leave_skip())
     }
 
     fn skip_ws(&mut self, bytes: &[u8]) -> bool {
@@ -739,8 +824,9 @@ fn hex_value(byte: u8) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DocKind, Header, Scan};
+    use super::{DocKind, Header, HeaderRead, Scan, read_header_from};
     use proptest::prelude::*;
+    use std::io::Read;
 
     fn de_a_un_byte(bytes: &[u8], kind: DocKind) -> Header {
         let mut scan = Scan::new(kind);
@@ -802,6 +888,108 @@ mod tests {
         let solo = de_a_un_byte(br#"["id",{"name":""}]"#, DocKind::Show);
         assert_eq!(solo.id.as_deref(), Some("id"));
         assert!(solo.name.is_none());
+    }
+
+    #[test]
+    fn el_ultimo_name_de_la_raiz_gana() {
+        let bytes = r#"["id",{"name":"Primero","slides":{"a":{"name":"anidado","items":[{"name":"otro"}]}},"name":"Segundo"}]"#;
+        let header = de_a_un_byte(bytes.as_bytes(), DocKind::Show);
+        assert_eq!(header.id.as_deref(), Some("id"));
+        assert_eq!(header.name.as_deref(), Some("Segundo"));
+        assert!(!header.name_rejected);
+        // `parse_show` estricto rechaza la clave repetida. `load_show` usa
+        // `parse_show_compat`, que se queda con la última (`files.ts:1377`).
+        let compat = ih_model::parse_show_compat(bytes.as_bytes()).expect("parse");
+        let ih_model::CompatShow::Recovered { file, warning } = compat else {
+            panic!("se esperaba el rescate de la clave repetida");
+        };
+        assert_eq!(warning, ih_model::CompatWarning::DuplicateKeys);
+        assert_eq!(
+            header.name.as_deref(),
+            file.show.name.typed().map(String::as_str)
+        );
+    }
+
+    #[test]
+    fn el_ultimo_name_vacio_no_deja_el_anterior() {
+        let bytes = br#"["id",{"name":"Primero","slides":{"a":{"name":"anidado"}},"name":""}]"#;
+        let header = de_a_un_byte(bytes, DocKind::Show);
+        assert_eq!(header.id.as_deref(), Some("id"));
+        assert!(header.name.is_none());
+        assert!(!header.name_rejected);
+    }
+
+    #[test]
+    fn un_name_que_no_es_string_pisa_al_anterior() {
+        let bytes = br#"["id",{"name":"Primero","name":1,"slides":{}}]"#;
+        let header = de_a_un_byte(bytes, DocKind::Show);
+        assert_eq!(header.id.as_deref(), Some("id"));
+        assert!(header.name.is_none());
+        assert!(!header.name_rejected);
+    }
+
+    #[test]
+    fn la_biblia_se_queda_con_el_ultimo_name_antes_de_books() {
+        let bytes = br#"["b1",{"name":"Uno","name":"Dos","books":[{"name":"Genesis"}]}]"#;
+        let header = de_a_un_byte(bytes, DocKind::Bible);
+        assert_eq!(header.id.as_deref(), Some("b1"));
+        assert_eq!(header.name.as_deref(), Some("Dos"));
+        assert!(!header.name_rejected);
+    }
+
+    #[test]
+    fn un_name_despues_de_books_no_entra_si_ya_habia_uno() {
+        let bytes = br#"["b1",{"name":"Uno","books":[{"name":"Genesis"}],"name":"Dos"}]"#;
+        let header = de_a_un_byte(bytes, DocKind::Bible);
+        assert_eq!(header.id.as_deref(), Some("b1"));
+        assert_eq!(header.name.as_deref(), Some("Uno"));
+    }
+
+    #[test]
+    fn sin_name_previo_se_saltea_books_y_se_lee_el_de_despues() {
+        let bytes = br#"["b1",{"copyright":"x","books":[{"name":"Genesis"}],"name":"Tardia"}]"#;
+        let header = de_a_un_byte(bytes, DocKind::Bible);
+        assert_eq!(header.id.as_deref(), Some("b1"));
+        assert_eq!(header.name.as_deref(), Some("Tardia"));
+    }
+
+    /// `read` de a un byte: menos de 3 no es EOF. El BOM igual se ve.
+    struct DeAUnByte<'a> {
+        rest: &'a [u8],
+    }
+
+    impl Read for DeAUnByte<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.rest.is_empty() || buf.is_empty() {
+                return Ok(0);
+            }
+            buf[0] = self.rest[0];
+            self.rest = &self.rest[1..];
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn un_read_de_a_un_byte_no_se_saltea_el_bom() {
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(br#"["bom",{"name":"Canto","name":"Otro"}]"#);
+        let mut reader = DeAUnByte { rest: &bytes };
+        let got = read_header_from(&mut reader, DocKind::Show, || 0).expect("lectura");
+        assert!(matches!(got, HeaderRead::LeadingBom));
+    }
+
+    #[test]
+    fn un_read_de_a_un_byte_lee_el_ultimo_name() {
+        let bytes =
+            br#"["id",{"name":"Primero","slides":{"a":{"name":"anidado"}},"name":"Segundo"}]"#;
+        let mut reader = DeAUnByte { rest: bytes };
+        let got = read_header_from(&mut reader, DocKind::Show, || 0).expect("lectura");
+        let HeaderRead::Parsed(header) = got else {
+            panic!("se esperaba el encabezado, llegó BOM");
+        };
+        assert_eq!(header.id.as_deref(), Some("id"));
+        assert_eq!(header.name.as_deref(), Some("Segundo"));
+        assert!(!header.name_rejected);
     }
 
     #[test]

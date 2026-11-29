@@ -16,7 +16,6 @@ use ih_model::{
 };
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::Read;
 use std::path::PathBuf;
 
 /// Carpeta de datos ya indexada. No tiene métodos de escritura.
@@ -62,9 +61,10 @@ impl DataRoot {
     /// Shows, incluidos los que no se pudieron indexar. Ordenados por path.
     ///
     /// Estar en esta lista no quiere decir que [`Self::load_show`] cierre.
-    /// El índice corta en el primer `name` no vacío de la raíz: un archivo
-    /// truncado después, o con un JSON que el parser completo rechaza, igual aparece
-    /// acá y falla recién al cargarlo (M28).
+    /// El índice recorre las claves de la raíz y se queda con el último
+    /// `name` (`JSON.parse`, `files.ts:1377`). Un archivo truncado después
+    /// de un valor, o con un JSON que el parser completo rechaza, igual
+    /// aparece acá y falla recién al cargarlo (M28).
     #[must_use]
     pub fn list_shows(&self) -> &[ShowRecord] {
         &self.shows
@@ -136,6 +136,10 @@ impl DataRoot {
     }
 
     /// Biblias, incluidas las que no se pudieron indexar. Ordenadas por path.
+    ///
+    /// El `name` es el último de la raíz que aparece antes de `books`.
+    /// `readBiblesFolder` (`responsesMain.ts:343`) ni parsea el archivo; un
+    /// `name` que venga después de `books` lo resuelve [`Self::load_bible`].
     #[must_use]
     pub fn list_bibles(&self) -> &[BibleRecord] {
         &self.bibles
@@ -510,10 +514,11 @@ fn read_show_file(candidate: Candidate) -> ShowRecord {
             file_name,
         };
     }
-    match utf8_bom(&candidate.path) {
-        BomCheck::Absent => {}
-        check => return stopped_show(candidate, stem, check),
-    }
+    let read = match header::read_header(&candidate.path, DocKind::Show) {
+        Ok(header::HeaderRead::LeadingBom) => return stopped_show(candidate, stem),
+        Ok(header::HeaderRead::Parsed(header)) => Ok(header),
+        Err(failure) => Err(failure),
+    };
     let mut record = ShowRecord {
         id: None,
         name: stem.clone(),
@@ -523,7 +528,7 @@ fn read_show_file(candidate: Candidate) -> ShowRecord {
         error: None,
         same_id: Vec::new(),
     };
-    match header::read_header(&record.path, DocKind::Show) {
+    match read {
         Ok(header) => {
             record.id = header.id.as_deref().and_then(ShowId::new);
             apply_name(
@@ -555,10 +560,11 @@ fn read_bible_file(candidate: Candidate) -> BibleRecord {
             file_name,
         };
     }
-    match utf8_bom(&candidate.path) {
-        BomCheck::Absent => {}
-        check => return stopped_bible(candidate, stem, check),
-    }
+    let read = match header::read_header(&candidate.path, DocKind::Bible) {
+        Ok(header::HeaderRead::LeadingBom) => return stopped_bible(candidate, stem),
+        Ok(header::HeaderRead::Parsed(header)) => Ok(header),
+        Err(failure) => Err(failure),
+    };
     let mut record = BibleRecord {
         id: None,
         name: stem.clone(),
@@ -568,7 +574,7 @@ fn read_bible_file(candidate: Candidate) -> BibleRecord {
         error: None,
         same_id: Vec::new(),
     };
-    match header::read_header(&record.path, DocKind::Bible) {
+    match read {
         Ok(header) => {
             record.id = header.id.clone().filter(|id| !id.is_empty());
             apply_name(
@@ -628,68 +634,27 @@ fn starts_with_utf8_bom(bytes: &[u8]) -> bool {
     bytes.starts_with(&UTF8_BOM)
 }
 
-enum BomCheck {
-    Present,
-    Absent,
-    Failed(FileFailure),
-}
-
-/// El BOM se mira antes del parser. `ih-model` lo quita y el archivo
-/// parsearía; FreeShow no lo abre.
-fn utf8_bom(path: &Utf8Path) -> BomCheck {
-    match paths::metadata(path) {
-        Ok(meta) if meta.len() > paths::MAX_DOCUMENT_BYTES => {
-            return BomCheck::Failed(FileFailure::TooLarge {
-                len: meta.len(),
-                limit: paths::MAX_DOCUMENT_BYTES,
-            });
-        }
-        Ok(_) => {}
-        Err(error) => return BomCheck::Failed(FileFailure::io(&error)),
-    }
-    let mut file = match paths::open_shared(path) {
-        Ok(file) => file,
-        Err(error) => return BomCheck::Failed(FileFailure::io(&error)),
-    };
-    let mut buf = [0u8; 3];
-    match file.read(&mut buf) {
-        Ok(3) if buf == UTF8_BOM => BomCheck::Present,
-        Ok(_) => BomCheck::Absent,
-        Err(error) => BomCheck::Failed(FileFailure::io(&error)),
-    }
-}
-
-fn stopped_show(candidate: Candidate, stem: Option<String>, check: BomCheck) -> ShowRecord {
-    let (diagnostics, error) = bom_fields(&candidate.file_name, check);
+fn stopped_show(candidate: Candidate, stem: Option<String>) -> ShowRecord {
     ShowRecord {
         id: None,
         name: stem,
         path: candidate.path,
-        diagnostics,
-        error,
+        diagnostics: vec![leading_bom(&candidate.file_name)],
+        error: None,
         same_id: Vec::new(),
         file_name: candidate.file_name,
     }
 }
 
-fn stopped_bible(candidate: Candidate, stem: Option<String>, check: BomCheck) -> BibleRecord {
-    let (diagnostics, error) = bom_fields(&candidate.file_name, check);
+fn stopped_bible(candidate: Candidate, stem: Option<String>) -> BibleRecord {
     BibleRecord {
         id: None,
         name: stem,
         path: candidate.path,
-        diagnostics,
-        error,
+        diagnostics: vec![leading_bom(&candidate.file_name)],
+        error: None,
         same_id: Vec::new(),
         file_name: candidate.file_name,
-    }
-}
-
-fn bom_fields(file_name: &str, check: BomCheck) -> (Vec<Diagnostic>, Option<FileFailure>) {
-    match check {
-        BomCheck::Present => (vec![leading_bom(file_name)], None),
-        BomCheck::Failed(failure) => (Vec::new(), Some(failure)),
-        BomCheck::Absent => (Vec::new(), None),
     }
 }
 
@@ -1599,6 +1564,35 @@ mod tests {
             "el path no tiene que expandir la tilde: {path}"
         );
         assert!(path.as_str().ends_with("ih-store-no-expandir-674e"));
+    }
+
+    #[test]
+    fn el_indice_se_queda_con_el_ultimo_name() {
+        let (_dir, root) = temp_root("ultimo-name");
+        write_bytes(
+            &root.join(SHOWS_FOLDER).join("canto.show"),
+            br#"["id",{"name":"Primero","slides":{"a":{"name":"anidado"}},"name":"Segundo"}]"#,
+        );
+        write_bytes(
+            &root.join(BIBLES_FOLDER).join("libro.fsb"),
+            br#"["b1",{"name":"Uno","name":"Dos","books":[{"name":"Genesis"}]}]"#,
+        );
+        write_bytes(
+            &root.join(BIBLES_FOLDER).join("tarde.fsb"),
+            br#"["b2",{"name":"Uno","books":[{"name":"Genesis"}],"name":"Tarde"}]"#,
+        );
+        let data = open_root(&root).expect("abrir");
+        let show = data
+            .read_show(&ShowId::new("id").expect("id"))
+            .expect("show");
+        assert_eq!(show.name.as_deref(), Some("Segundo"));
+        assert!(show.error.is_none());
+        assert!(show.diagnostics.is_empty());
+        let biblia = data.read_bible("b1").expect("biblia");
+        assert_eq!(biblia.name.as_deref(), Some("Dos"));
+        assert!(biblia.error.is_none());
+        let tarde = data.read_bible("b2").expect("después de books");
+        assert_eq!(tarde.name.as_deref(), Some("Uno"));
     }
 
     #[test]
