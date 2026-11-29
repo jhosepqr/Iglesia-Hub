@@ -101,9 +101,37 @@ La cuenta `publicados − descartados − tomados` da 1 en las dos corridas: un 
 
 El PNG del push es `CopyFromScreen` de 1009×713. Se ven las seis barras, el cuadrado blanco sobre la roja y la barra de estado `gen 303 · presentados 296 · descartados 7 · 1920x1080 · pin 69e2130`. El 296 no contradice el 295 del JSON: el JSON se escribe al cumplir los 10 s y la ventana sigue un frame más, en el hold, antes de la captura. El paso del pull_request también pasó el mismo filtro (no es un color plano y `presentados` ≥ 1). No abrí ese PNG píxel por píxel.
 
-595 µs y 1278 µs de p95 son el `paint_image` de un 1920×1080 entero, atlas incluido. 1278 / 33333 ≈ 0,038: menos del 4 % de un cuadro de 33,3 ms. Es una cuenta sobre el p95 medido, no un timer aparte. `prepare` en estas corridas incluye la copia de 8 MiB (`to_vec`). En la peor, el p95 queda en 4951 µs. Sigue lejos de 33 ms. Esa copia ya no está: el `Vec` entra al `ImageBuffer` por move, y el `prepare_*` de la corrida de 60 s no mide lo mismo.
+595 µs y 1278 µs de p95 son el `paint_image` de un 1920×1080 entero, atlas incluido. 1278 µs son 1,278 ms. 28,292 fps y 18 descartados de 303 son el JSON del pull_request, no un redondeo. 1278 / 33333 ≈ 0,038: menos del 4 % de un cuadro de 33,3 ms. Es una cuenta sobre el p95 medido, no un timer aparte. `prepare` en estas corridas incluye la copia de 8 MiB (`to_vec`). En la peor, el p95 queda en 4951 µs. Sigue lejos de 33 ms. Esa copia ya no está: el `Vec` entra al `ImageBuffer` por move, y el `prepare_*` de la corrida de 60 s no mide lo mismo.
 
-La RAM de estas dos corridas es fin menos primer frame, no fin menos inicio. 23,9 MiB y 64,0 MiB (25092096 / 1048576 = 23,94 y 67121152 / 1048576 = 64,01). Una página de atlas por frame presentado serían 294 × 1920 × 1080 × 4 = 2438553600 bytes en la primera corrida, unos 2,3 GiB. Lo medido no es eso, y `drop_image` no registró errores. 64,0 MiB en 10 s son unos 8 frames BGRA de 1080p (8 × 1920 × 1080 × 4 = 66355200). Con un solo delta no se distingue una meseta (páginas del atlas que quedan reservadas) de una recta. Eso lo dice `ram_por_segundo` de la corrida de 60 s, más abajo, cuando el artifact exista. Hasta esa serie, la causa de los 23,9 MiB y 64,0 MiB no está identificada.
+La RAM de estas dos corridas es fin menos primer frame, no fin menos inicio. 23,9 MiB y 64,0 MiB (25092096 / 1048576 = 23,94 y 67121152 / 1048576 = 64,01). Una página de atlas por frame presentado serían 294 × 1920 × 1080 × 4 = 2438553600 bytes en la primera corrida, unos 2,3 GiB. Lo medido no es eso, y `drop_image` no registró errores. 64,0 MiB en 10 s son unos 8 frames BGRA de 1080p (8 × 1920 × 1080 × 4 = 66355200). Con un solo delta no se distingue una meseta de una recta. La serie de 60 s está en la sección siguiente.
+
+## Medido en Windows, 60 s
+
+Cuatro corridas de `--duration 60`, release, WARP, 1080p entero. Las dos de `8f29c736` liberan con `window.drop_image`. Las dos de `3b71197f` liberan con `cx.drop_image(image, Some(window))` y anotan el RSS justo antes y justo después. El binario de `3b71197f` es el de `8f29c736` más ese cambio de API. `prepare_p50_us` salió 0 y `prepare_p95_us` salió 1 en las cuatro: la copia de 8 MiB ya no está en ese timer.
+
+| | 8f29c736 push | 8f29c736 pull_request | 3b71197f push | 3b71197f pull_request |
+|---|---:|---:|---:|---:|
+| Run | [46220362221](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220362221) | [46220365961](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220365961) | [46220867956](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220867956) | [46220871832](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220871832) |
+| Segundos | 60,035 | 60,031 | 60,028 | 60,038 |
+| Decodificados / publicados | 1801 | 1800 | 1800 | 1796 |
+| Descartados | 101 | 96 | 99 | 107 |
+| Presentados | 1699 | 1704 | 1701 | 1688 |
+| fps | 28,300 | 28,385 | 28,337 | 28,115 |
+| `upload_p50_us` / `upload_p95_us` | 772 / 938 | 820 / 985 | 756 / 949 | 1341 / 2197 |
+| Errores de subida / drop | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| RSS a 0 s | 95477760 | 96169984 | 95490048 | 96034816 |
+| RSS a ~10 s | 129232896 | 129572864 | 127844352 | 121122816 |
+| RSS a ~30 s | 120975360 | 129617920 | 129343488 | 129499136 |
+| RSS a ~60 s | 137605120 | 107749376 | 129384448 | 154533888 |
+| 60 s − 0 s | +42127360 | +11579392 | +33894400 | +58499072 |
+
+Los `t_s` del punto usado son 0,000, y el más cercano a 10, 30 y 60: en el push de `8f29c736`, 10,120 / 30,331 / 60,035; en su pull_request, 10,153 / 30,343 / 60,031; en el push de `3b71197f`, 10,103 / 30,265 / 60,028; en su pull_request, 10,099 / 30,336 / 60,038. Cada serie tiene 61 puntos.
+
+En MiB (bytes / 1048576): el delta 60 s − 0 s es +40,18, +11,04, +32,32 y +55,79 (58499072 / 1048576 = 55,79). Si los 64,01 MiB de los 10 s fueran una recta, 60 s sumarían 384 MiB. Ninguna corrida llega a eso. Una queda plana entre 30 y 60 s: el push de `3b71197f` pasa de 129343488 a 129384448, 40960 bytes. Otra sigue subiendo (el pull_request de `3b71197f`, de 121122816 a los 10 s hasta 154533888 a los 60 s). El pull_request de `8f29c736` baja entre 30 y 60 s, de 129617920 a 107749376. No es una página por frame y tampoco es la misma curva en las cuatro.
+
+`cx.drop_image` no movió el RSS fuera de esa dispersión. Las dos corridas con `window.drop_image` cierran en +11,04 MiB y +40,18 MiB. Las dos con `cx.drop_image` cierran en +32,32 MiB y +55,79 MiB. El primer drop de las dos corridas nuevas midió lo mismo: 8290304 bytes menos (112422912 → 104132608 en el pull_request, 103837696 → 95547392 en el push). Un frame 1920×1080×4 son 8294400 bytes: el drop suelta cerca de un frame y le faltan 4096 bytes para cerrar la cuenta. El último drop del pull_request bajó 7122944 bytes (161656832 → 154533888) y el del push bajó 10141696 (129396736 → 119255040). `DirectXAtlas::remove` deja la textura en la free-list y no llama a `Release`. El working set igual baja en cada drop. El resto, esos 11 a 56 MiB, queda sin causa identificada.
+
+Artifacts de `8f29c736`: push [PNG](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220362221/artifacts/15293457646) (id 15293457646) y [JSON](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220362221/artifacts/15294200520) (id 15294200520); pull_request [PNG](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220365961/artifacts/15294195626) (id 15294195626) y [JSON](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220365961/artifacts/15293562276) (id 15293562276). Artifacts de `3b71197f`: push [PNG](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220867956/artifacts/15293567036) (id 15293567036) y [JSON](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220867956/artifacts/15293916438) (id 15293916438); pull_request [PNG](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220871832/artifacts/15293936408) (id 15293936408) y [JSON](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46220871832/artifacts/15293976455) (id 15293976455).
 
 ## Licencias
 
@@ -125,8 +153,8 @@ Eso bloquea la Etapa 3. No se acepta como riesgo. `openh264` compilado desde fue
 
 ## Recomendación
 
-En las dos corridas de `windows-latest` (release, WARP, 1080p) `paint_image` subió el frame entero: p95 595 µs y 1278 µs, 29,4 y 28,3 fps, 7 y 18 descartados de 303. Eso no se come el cuadro de 33 ms.
+En 60 s, WARP y 1080p entero, el p95 de `paint_image` fue 938, 985, 949 y 2197 µs, a 28,1–28,4 fps. Para una previa alcanza. Para el proyector no: sigue en el hilo de la consola, y el parche es `draw_surfaces` en el fork.
 
-Entre el primer frame y el final, en 10 s y en WARP, la RAM subió 23,9 MiB y 64,0 MiB. No es una página de atlas por frame y `drop_image` no falló. Esos 10 s no alcanzan para decir si se aplana o si es una recta: la serie de 60 s (`ram_por_segundo`) es la que lo dice, y esta nota la completa cuando el artifact de esa corrida está.
+El RSS no sigue la recta de los 64,0 MiB en 10 s. A los 60 s el delta contra el primer frame fue +11,0, +40,2, +32,3 y +55,8 MiB: una corrida queda plana entre 30 y 60 s (40 KiB) y otra sigue subiendo. `drop_image` baja el working set cerca de un frame por llamada y no explica ese resto.
 
-El H.264 compilado desde fuente bloquea la Etapa 3 (sección Licencias). No es un riesgo aceptado: en producto el decoder es el del sistema o el binario oficial de Cisco. La recomendación sobre el atlas sale cuando la serie de 60 s diga si el RSS se aplana.
+El H.264 compilado desde fuente bloquea la Etapa 3. El camino de producto es Media Foundation, VideoToolbox, o el binario oficial de Cisco en runtime.
