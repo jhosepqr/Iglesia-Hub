@@ -120,12 +120,18 @@ jobs:
       - name: Cache
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # El check de abajo escribe en `third_party/gpui/target`. En
+          # ubuntu-latest ese directorio no se genera.
+          workspaces: |
+            .
+            third_party/gpui
 
       # Un solo paso. Después del rebase sobre el #8 se fusiona con el de
       # ese PR, que además lee el Cargo.lock del workspace
       # (`check Cargo.lock libc 0.2.189` y `check Cargo.lock mio 1.2.4`).
-      # Cuando el job macOS pase a `cargo check -p ih-ui`, se borra
-      # `third_party/gpui/Cargo.lock` y este paso deja de leerlo.
+      # Cuando los pasos de macOS y de Windows pasen a `cargo check -p ih-ui`,
+      # se borra `third_party/gpui/Cargo.lock` y este paso deja de leerlo.
       - name: Pins de libc y mio
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
         shell: bash
@@ -151,6 +157,39 @@ jobs:
           }
           check third_party/gpui/Cargo.lock libc 0.2.189
           check third_party/gpui/Cargo.lock mio 1.2.4
+
+      # El workspace excluye `third_party/gpui`, así que fmt/clippy/test no
+      # compilan `windows/window.rs`, `display.rs` ni `events.rs`. Mismo
+      # comando y el mismo lock que el paso de macOS (`libc` 0.2.189,
+      # `mio` 1.2.4). `mod windows` solo entra con `target_os = windows`.
+      # Después del rebase sobre el #8, este paso y el de macOS pasan a
+      # `cargo check -p ih-ui` y se borra `third_party/gpui/Cargo.lock`.
+      - name: gpui en Windows
+        if: (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true') && matrix.os == 'windows-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo check --manifest-path third_party/gpui/Cargo.toml --locked
+          # El .d de rustc lista el archivo si entró en la unidad. En
+          # Windows el separador es `\`, y el formato makefile lo escapa.
+          found=""
+          while IFS= read -r dep; do
+            if grep -E -q 'platform.*windows.*window\.rs' "$dep"; then
+              found=$dep
+              break
+            fi
+          done < <(find third_party/gpui/target -name '*.d' -print)
+          if [ -z "$found" ]; then
+            echo "windows/window.rs no entró en la unidad de compilación de gpui" >&2
+            exit 1
+          fi
+          for src in display.rs events.rs; do
+            if ! grep -E -q "platform.*windows.*${src}" "$found"; then
+              echo "windows/${src} no entró en la unidad de compilación de gpui" >&2
+              exit 1
+            fi
+          done
+          echo "gpui del vendor compilado en ${found}: windows/window.rs windows/display.rs windows/events.rs"
 
       - name: fmt
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
@@ -198,11 +237,11 @@ jobs:
   # Barato a propósito: no corre fmt, clippy ni `cargo test --workspace`.
   # `ih-gpui-display` es puro. El vendor se chequea aparte para que
   # `mac/display.rs` pase por rustc. Después del rebase sobre el #8,
-  # el paso `gpui en macOS` pasa a ser `cargo check -p ih-ui` con el
-  # lock del workspace, más el test del marcador
-  # `el_binario_usa_el_gpui_vendorizado` (llama a `gpui::display_probe`).
-  # En ese rebase se borra `third_party/gpui/Cargo.lock`. Hoy `ih-ui`
-  # no está en el grafo.
+  # este paso y el `gpui en Windows` del job windows-latest pasan a
+  # `cargo check -p ih-ui` con el lock del workspace. Este job suma el
+  # test del marcador `el_binario_usa_el_gpui_vendorizado` (llama a
+  # `gpui::display_probe`). En ese rebase se borra
+  # `third_party/gpui/Cargo.lock`. Hoy `ih-ui` no está en el grafo.
   macos:
     name: macos-latest
     needs: changes

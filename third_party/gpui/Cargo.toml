@@ -22,8 +22,9 @@ categories = ["gui"]
 
 # Workspace propio. El de Iglesia Hub lo excluye: si este crate fuera
 # miembro, `cargo test --workspace` compilaría GPUI y el lock raíz
-# absorbería los git de Zed. El job de macOS lo chequea con
-# `--manifest-path`.
+# absorbería los git de Zed. Los jobs de macOS y de Windows lo chequean
+# con `--manifest-path`. Después del rebase sobre el #8 esos pasos pasan
+# a `cargo check -p ih-ui`.
 [workspace]
 resolver = "2"
 
