@@ -57,6 +57,7 @@ M6 queda cerrado para Windows y, en el job `macos-latest`, el archivo `mac/displ
 - `crates/gpui/src/platform/windows/display.rs:253`, `get_scale_factor_for_monitor`, `assert_eq!(dpi_x, dpi_y)`. M31: el factor sale de `dpi_x`, el call site loguea el par y el monitor sigue en la lista. Test: `scale_factor_sobrevive_si_el_dpi_no_es_cuadrado`.
 - `crates/gpui/src/platform/mac/display.rs:61`, `MacDisplay::all`, `panic!` si `CGGetActiveDisplayList` no devuelve 0. Test: `mac_all_sobrevive_si_cg_get_active_display_list_falla`.
 - Los `expect` de `App::displays()`, que entra por `new_with_handle_and_id`: línea 102 y línea 106. Un test por cada `expect`: `displays_sobrevive_si_get_monitor_info_falla` y `displays_sobrevive_si_el_scale_factor_falla`.
+- `windows/window.rs`, `WindowsWindow::new`: `WindowsDisplay::new(display_id).unwrap()` y `primary_monitor().unwrap()` al abrir la ventana. Los dos pasan por `display_for_new_window` y salen con `context("display no disponible")`. Test: `abrir_ventana_sin_monitor_no_paniquea`. En la misma función, `context.inner.take().unwrap()` y `get_module_handle().expect` también pasan a `Err`.
 
 No hay fork. `third_party/gpui` es el crate completo de ese rev, con el `Cargo.toml` normalizado (sin `workspace = true`) y estos parches. Las deps internas de Zed (`collections`, `gpui_macros`, `http_client`, `refineable`, `semantic_version`, `sum_tree`, `util`, `util_macros`, `media`, `reqwest_client`) quedan como git del mismo rev; no se vendorizan. `gpui_macros` y `reqwest_client` dependen de `gpui` solo como dev-dependency, así que `cargo build` no se cicla. El detalle y cómo regenerar el árbol están en `third_party/gpui/PATCHES.md`. `libc = "=0.2.189"` y `mio = "=1.2.4"` no se mueven. En el vendor, `libc` queda en `"0.2"`, el valor de Zed.
 
@@ -146,3 +147,9 @@ En `windows/events.rs`, al desconectarse una pantalla el pin llama `ShowWindow` 
 ## M34. Leak de `CFUUID` en `MacDisplay::uuid`
 
 `CGDisplayCreateUUIDFromDisplayID` sigue la regla Create y el `uuid()` de `mac/display.rs` no llama a `CFRelease`. Se llama en cada enumeración. Queda abierto. El job `macos-latest` ahora compila el archivo, pero el `CFRelease` pide un cast que no se adivina: no se cambia el leak en este PR.
+
+## M35. En Windows `DisplayId` es el índice de enumeración
+
+`WindowsDisplay::new(display_id)` hace `available_monitors().nth(display_id.0)`. Ese id es el índice de `EnumDisplayMonitors`, no un id estable. Si se desconecta un monitor, los índices se corren y el mismo id apunta a otra pantalla. La salida puede terminar en el monitor del operador sin error. Mac no tiene este corte: `CGDirectDisplayID` es estable.
+
+No se arregla en este PR. En la Etapa 3 hay que guardar el `uuid` del display elegido y resolverlo por uuid al abrir y al reconectar, no por índice. El `unwrap` de cuando el índice ya no existe es otro corte, y ese sí pasa a `Err` en `WindowsWindow::new`.

@@ -40,6 +40,9 @@ unsafe impl Sync for WindowsDisplay {}
 
 impl WindowsDisplay {
     pub(crate) fn new(display_id: DisplayId) -> Option<Self> {
+        // M35: este id es el índice de `EnumDisplayMonitors`, no un id
+        // estable. Si se desconecta un monitor, el mismo índice puede
+        // nombrar otra pantalla. La Etapa 3 lo resuelve por uuid.
         let screen = available_monitors().into_iter().nth(display_id.0 as _)?;
         let info = get_monitor_info(screen).log_err()?;
         let monitor_size = info.monitorInfo.rcMonitor;

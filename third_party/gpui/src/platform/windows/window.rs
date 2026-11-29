@@ -1,3 +1,9 @@
+// Copyright 2022 - 2025 Zed Industries, Inc. and contributors.
+// Licensed under the Apache License, Version 2.0. See LICENSE-APACHE.
+//
+// Modified by Iglesia Hub on 2026-11-29.
+// See PATCHES.md.
+
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use std::{
@@ -6,7 +12,7 @@ use std::{
     path::PathBuf,
     rc::{Rc, Weak},
     str::FromStr,
-    sync::{Arc, Once},
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -26,6 +32,7 @@ use windows::{
     core::*,
 };
 
+use super::super::display_probe::display_for_new_window;
 use crate::*;
 
 pub(crate) struct WindowsWindow(pub Rc<WindowsWindowInner>);
@@ -376,7 +383,7 @@ impl WindowsWindow {
             disable_direct_composition,
             directx_devices,
         } = creation_info;
-        register_window_class(icon);
+        register_window_class(icon)?;
         let hide_title_bar = params
             .titlebar
             .as_ref()
@@ -410,12 +417,16 @@ impl WindowsWindow {
             dwexstyle |= WS_EX_NOREDIRECTIONBITMAP;
         }
 
-        let hinstance = get_module_handle();
+        let hinstance = get_module_handle()?;
+        // Un id elegido por el operador puede desaparecer antes de este
+        // `new` (cable o proyector). `primary_monitor` también devuelve
+        // `None` si armar el primario falló. Los dos salen por `Err`.
         let display = if let Some(display_id) = params.display_id {
-            // if we obtain a display_id, then this ID must be valid.
-            WindowsDisplay::new(display_id).unwrap()
+            display_for_new_window(WindowsDisplay::new(display_id))
+                .with_context(|| format!("display no disponible ({display_id:?})"))?
         } else {
-            WindowsDisplay::primary_monitor().unwrap()
+            display_for_new_window(WindowsDisplay::primary_monitor())
+                .context("display no disponible")?
         };
         let appearance = system_appearance().unwrap_or_default();
         let mut context = WindowCreateContext {
@@ -455,7 +466,15 @@ impl WindowsWindow {
 
         // Failure to create a `WindowsWindowState` can cause window creation to fail,
         // so check the inner result first.
-        let this = context.inner.take().unwrap()?;
+        let this = match context.inner.take() {
+            Some(inner) => inner?,
+            None => {
+                return match creation_result.context("failed to create window") {
+                    Ok(_) => Err(anyhow::anyhow!("window creation did not produce a window")),
+                    Err(error) => Err(error),
+                };
+            }
+        };
         let hwnd = creation_result?;
 
         register_drag_drop(&this)?;
@@ -1146,20 +1165,29 @@ enum WindowOpenState {
 
 const WINDOW_CLASS_NAME: PCWSTR = w!("Zed::Window");
 
-fn register_window_class(icon_handle: HICON) {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
+fn register_window_class(icon_handle: HICON) -> Result<()> {
+    static REGISTERED: OnceLock<std::result::Result<(), String>> = OnceLock::new();
+    let registered = REGISTERED.get_or_init(|| {
+        let hinstance = match get_module_handle() {
+            Ok(module) => module,
+            Err(error) => return Err(error.to_string()),
+        };
         let wc = WNDCLASSW {
             lpfnWndProc: Some(window_procedure),
             hIcon: icon_handle,
             lpszClassName: PCWSTR(WINDOW_CLASS_NAME.as_ptr()),
             style: CS_HREDRAW | CS_VREDRAW,
-            hInstance: get_module_handle().into(),
+            hInstance: hinstance.into(),
             hbrBackground: unsafe { CreateSolidBrush(COLORREF(0x00000000)) },
             ..Default::default()
         };
         unsafe { RegisterClassW(&wc) };
+        Ok(())
     });
+    match registered {
+        Ok(()) => Ok(()),
+        Err(message) => Err(anyhow::anyhow!(message.clone())),
+    }
 }
 
 unsafe extern "system" fn window_procedure(
@@ -1220,7 +1248,7 @@ pub(crate) fn window_from_hwnd(hwnd: HWND) -> Option<Rc<WindowsWindowInner>> {
     }
 }
 
-fn get_module_handle() -> HMODULE {
+fn get_module_handle() -> Result<HMODULE> {
     unsafe {
         let mut h_module = std::mem::zeroed();
         GetModuleHandleExW(
@@ -1228,9 +1256,9 @@ fn get_module_handle() -> HMODULE {
             windows::core::w!("ZedModule"),
             &mut h_module,
         )
-        .expect("Unable to get module handle"); // this should never fail
+        .context("Unable to get module handle")?;
 
-        h_module
+        Ok(h_module)
     }
 }
 

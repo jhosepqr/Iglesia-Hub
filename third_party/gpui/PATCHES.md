@@ -70,12 +70,42 @@ Después, volver a aplicar los diffs de abajo (o copiar los archivos ya parchead
 
 Los números de línea de M6 son los del pin, antes del parche.
 
-- `src/platform/display_probe.rs` es nuevo. Funciones puras: `probe_monitor_info`, `probe_display_index`, `probe_scale_factor`, `new_with_handle_from_os` (líneas 67, 73 y 75), `new_with_handle_and_id_from_os` (líneas 102 y 106), `mac_active_display_list` (línea 61), `active_display_len` (no hace `set_len` por encima de la capacidad si Core Graphics reporta más de 32) y `display_change_from_os`. `ih-gpui-display` las incluye y las testea en Linux y Windows.
+- `src/platform/display_probe.rs` es nuevo. Funciones puras: `probe_monitor_info`, `probe_display_index`, `probe_scale_factor`, `new_with_handle_from_os` (líneas 67, 73 y 75), `new_with_handle_and_id_from_os` (líneas 102 y 106), `mac_active_display_list` (línea 61), `active_display_len` (no hace `set_len` por encima de la capacidad si Core Graphics reporta más de 32), `display_change_from_os` y `display_for_new_window` (el `unwrap` de `WindowsWindow::new` cuando el monitor no está). `ih-gpui-display` las incluye y las testea en Linux y Windows.
 - `src/platform.rs` declara `pub mod display_probe`. La raíz lo reexporta.
 - `src/platform/windows/display.rs`: `new_with_handle` y `new_with_handle_and_id` devuelven `anyhow::Result`. `GetMonitorInfo` en falso, el índice ausente y el DPI que no llega son `Err`. Si `dpi_x != dpi_y`, el factor sale de `dpi_x` y se loguea el par (M31); el monitor no se saca de la lista. `displays` hace `log_err` y sigue.
 - `src/platform/windows/events.rs`: `handle_move` y `handle_display_change_msg` usan `log_err`. La decisión del mensaje sale de `display_change_from_os`. El `bool` de `is_ok` se copia antes del `match` para que los brazos puedan mover el `Result`. `ShowWindow(SW_SHOWNORMAL)` queda como en el pin (M33).
+- `src/platform/windows/window.rs`: `WindowsWindow::new` ya devolvía `Result`. `WindowsDisplay::new(display_id).unwrap()` y `primary_monitor().unwrap()` pasan por `display_for_new_window` y `.context("display no disponible")?`. En la misma función, `context.inner.take().unwrap()` y `get_module_handle().expect` también devuelven `Err`. M35 (el índice que sigue existiendo y nombra otra pantalla) no se cambia: el comentario está en `WindowsDisplay::new`.
+- `src/platform/windows/display.rs`: el comentario de M35 junto a `nth(display_id)`.
 - `src/platform/mac/display.rs`: si `CGGetActiveDisplayList` no devuelve 0, `log_err` y la lista queda vacía. `set_len` usa `active_display_len`. `primary()` con cero pantallas queda abierto (M32). `uuid()` no llama a `CFRelease` (M34). El job `macos-latest` lo compila con `cargo check`.
 - `src/gpui.rs`: la constante `IH_M6_PATCHED` y el reexport de `display_probe`.
+
+## `unwrap` y `expect` revisados
+
+Camino de displays y de `open_window`. Lo que está en ese camino y paniqueaba, se cambió. El resto queda anotado.
+
+Arreglado, en `WindowsWindow::new`:
+
+- `WindowsDisplay::new(display_id).unwrap()`
+- `WindowsDisplay::primary_monitor().unwrap()`
+- `context.inner.take().unwrap()` si `CreateWindowExW` no llenó el `inner`
+- `get_module_handle().expect("Unable to get module handle")`, también desde `register_window_class`
+
+Anotado, no es el unplug de la ventana de salida:
+
+- `windows/platform.rs`: `context.inner.take().unwrap()` al crear el `HWND_MESSAGE` de la plataforma. Mismo patrón, no es `open_window`.
+- `windows/platform.rs`: `thread::Builder::spawn(...).unwrap()` del hilo de vsync.
+- `windows/platform.rs`: `directx_devices.take().unwrap()` y `main_receiver.take().unwrap()` en el init.
+- `windows/platform.rs`: `.position(...).unwrap()` al cerrar una ventana.
+- `windows/events.rs`: no queda `unwrap` ni `expect` en el camino de displays. El `unwrap_or(false)` no paniquea.
+- `windows/window.rs`: `unwrap_or` del titlebar y `system_appearance().unwrap_or_default()` no paniquean.
+- `clipboard.rs`, `direct_write.rs`, `directx_atlas.rs`, `directx_devices.rs`, `directx_renderer.rs`, `dispatcher.rs`, `keyboard.rs`, `vsync.rs`: GPU, input o portapapeles. No se tocan.
+- `mac/window.rs` `open`: `display_id.and_then(find_by_id).unwrap_or_else(MacDisplay::primary)`. Un id que ya no está cae al primario; no paniquea ahí. El panic es `primary()` con cero pantallas (M32, abierto). `open` devuelve `Self`, no `Result`.
+- `mac/window.rs`: `screen_frame.unwrap_or_else` usa `mainScreen`. No es un `unwrap` de `None`.
+- `mac/window.rs`: `assert!(!native_window.is_null())` y `assert!(!native_view.is_null())`. No son `unwrap`/`expect`. `open` no devuelve `Result`. No se cambian.
+- `mac/window.rs`: `ClassDecl::new(...).unwrap()` y `Protocol::get(...).unwrap()` al registrar clases ObjC. No es un monitor.
+- `mac/window.rs`: `answer.try_into().unwrap()` en un diálogo, no al abrir.
+- `mac/platform.rs`: `primary_display` hace `Some(Rc::new(MacDisplay::primary()))`. Es M32.
+- `mac/display_link.rs`, `metal_atlas.rs`, `metal_renderer.rs`, `keyboard.rs`, `dispatcher.rs`, `text_system.rs`, `screen_capture.rs`, `status_item.rs`, `events.rs`, `platform.rs` (el resto): GPU, input o captura. No se tocan.
 
 Los diffs de abajo son el parche contra el rev. M31 y el reexport están en los archivos; si un hunk de escala todavía muestra solo el `map_err`, el fuente manda: `log_uneven_dpi` y `scale.factor`.
 

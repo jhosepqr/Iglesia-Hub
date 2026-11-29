@@ -166,6 +166,13 @@ pub fn active_display_len(reported_count: u32, capacity: usize) -> usize {
     }
 }
 
+/// Monitor para `WindowsWindow::new`. `None` es un id que ya no está, o un
+/// primario que no se pudo armar. El call site lo pasa a `Err` con
+/// `context`: abrir la ventana no hace `unwrap`.
+pub fn display_for_new_window<T>(found: Option<T>) -> Result<T, DisplayFault> {
+    found.ok_or(DisplayFault::MonitorNotEnumerated)
+}
+
 /// Qué hace `handle_display_change_msg` con el resultado del sistema.
 ///
 /// Si el monitor anterior sigue, no mira el resto: es el retorno temprano
@@ -192,8 +199,9 @@ pub fn display_change_from_os(
 mod tests {
     use super::{
         DisplayChange, DisplayFault, DisplayParts, ScaleFactor, active_display_len,
-        display_change_from_os, mac_active_display_list, new_with_handle_and_id_from_os,
-        new_with_handle_from_os, probe_display_index, probe_scale_factor,
+        display_change_from_os, display_for_new_window, mac_active_display_list,
+        new_with_handle_and_id_from_os, new_with_handle_from_os, probe_display_index,
+        probe_scale_factor,
     };
 
     fn survives<T>(body: impl FnOnce() -> T + std::panic::UnwindSafe) -> T {
@@ -272,8 +280,8 @@ mod tests {
         assert_eq!(fallback, Err(DisplayFault::ScaleFactorUnavailable));
     }
 
-    /// Línea 61 de `mac/display.rs`. No hay job de macOS: esta función corre
-    /// en `ubuntu-latest` y en `windows-latest`.
+    /// Línea 61 de `mac/display.rs`. La función corre en Linux y en Windows.
+    /// El archivo lo compila el job `macos-latest`.
     #[test]
     fn mac_all_sobrevive_si_cg_get_active_display_list_falla() {
         let failed = survives(|| mac_active_display_list(1001, 4));
@@ -316,6 +324,17 @@ mod tests {
                 non_square: None,
             })
         );
+    }
+
+    /// `WindowsWindow::new` hacía `unwrap` si `new(display_id)` o
+    /// `primary_monitor()` devolvían `None`.
+    #[test]
+    fn abrir_ventana_sin_monitor_no_paniquea() {
+        let missing = survives(|| display_for_new_window::<u32>(None));
+        assert_eq!(missing, Err(DisplayFault::MonitorNotEnumerated));
+
+        let found = survives(|| display_for_new_window(Some(2)));
+        assert_eq!(found, Ok(2));
     }
 
     /// `handle_display_change_msg` con un monitor que ya no está.
