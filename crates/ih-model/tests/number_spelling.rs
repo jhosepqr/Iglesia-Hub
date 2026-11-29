@@ -45,7 +45,9 @@ fn duplicate_key_keeps_u64_tokens_outside_that_key() {
         panic!("la clave repetida tenía que rescatarse, fue {recovered:?}");
     };
     assert_eq!(warning, CompatWarning::DuplicateKeys);
-    let group = file.show.slides.as_ref().unwrap()["roto"]
+    let group = file.show.slides.as_ref().unwrap().as_valid().unwrap()["roto"]
+        .as_valid()
+        .unwrap()
         .group
         .as_ref()
         .and_then(Lenient::as_str);
@@ -70,7 +72,9 @@ fn duplicate_key_in_one_slide_keeps_number_spelling_everywhere_else() {
         panic!("la clave repetida tenía que rescatarse, fue {recovered:?}");
     };
     assert_eq!(warning, CompatWarning::DuplicateKeys);
-    let group = file.show.slides.as_ref().unwrap()["roto"]
+    let group = file.show.slides.as_ref().unwrap().as_valid().unwrap()["roto"]
+        .as_valid()
+        .unwrap()
         .group
         .as_ref()
         .and_then(Lenient::as_str);
