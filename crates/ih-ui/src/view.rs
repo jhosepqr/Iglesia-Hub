@@ -657,11 +657,12 @@ fn fader_track(index: usize, level: f32, color: u32, view: Entity<Console>) -> A
                 .child(div().w_full().h(px(TRACK * clamped)).bg(rgb(color))),
         )
         .child(
+            // on_mouse_event solo vale en paint. En prepaint GPUI aborta.
             canvas(
-                move |bounds, window, _| {
-                    watch_fader(index, bounds, view.clone(), window);
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    watch_fader(index, bounds, view, window);
                 },
-                |_, _, _, _| {},
             )
             .absolute()
             .top_0()
