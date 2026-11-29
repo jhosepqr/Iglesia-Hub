@@ -38,8 +38,18 @@ allow = [
 # Su SPDX es `Apache-2.0 WITH LLVM-exception`: Apache-2.0 más la excepción
 # LLVM, un identificador distinto de `Apache-2.0`. No se abre esa variante
 # en la allowlist global para que otro crate no la use sin revisión.
+# `libfuzzer-sys` llega por `rav1e` → `ravif` → `image`, que GPUI usa para
+# decodificar. La expresión es `(MIT OR Apache-2.0) AND NCSA`. MIT y
+# Apache-2.0 ya están arriba. NCSA es la University of Illinois/NCSA Open
+# Source License: OSI, libre para la FSF y compatible con GPL-3.0. No se
+# abre NCSA en la allowlist global.
 exceptions = [
     { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "ar_archive_writer" },
+    # `target-lexicon` 0.12.16 publica la misma expresión. Entra por
+    # `image` → `ravif` → `rav1e` → `system-deps` → `cfg-expr`. Tampoco
+    # se abre en la allowlist global.
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
+    { allow = ["NCSA"], crate = "libfuzzer-sys" },
 ]
 
 [bans]
@@ -54,7 +64,16 @@ highlight = "all"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Solo crates.io. GPUI, si la UI lo elige, no está en crates.io: el PR que
-# lo agregue suma acá la URL git exacta, con rev fijo, y no abre otros git.
-allow-git = []
+# GPUI 0.2.2 no está en crates.io. El rev es el del spike
+# (`69e2130295c2649963eb639fc70b4f2ee8ea1624`). Las otras URLs son git
+# transitivos de ese mismo pin (cada una con su rev). No abre otros git.
+# La feature `screen-capture` queda apagada: el git de `scap` no entra
+# en el grafo. Si se prende, hay que sumar su URL con rev.
+allow-git = [
+    "https://github.com/zed-industries/zed?rev=69e2130295c2649963eb639fc70b4f2ee8ea1624",
+    "https://github.com/zed-industries/async-tar?rev=a307f6bf3e4219c3a457bea0cab198b6d7c36e25",
+    "https://github.com/zed-industries/font-kit?rev=110523127440aefb11ce0cf280ae7c5071337ec5",
+    "https://github.com/zed-industries/reqwest.git?rev=c15662463bda39148ba154100dd44d3fba5873a4",
+    "https://github.com/zed-industries/xim-rs.git?rev=16f35a2c881b815a2b6cdfd6687988e84f8447d8",
+]
 required-git-spec = "rev"

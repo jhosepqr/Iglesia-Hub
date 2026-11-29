@@ -20,13 +20,17 @@ repository = "https://github.com/jhosepqr/Iglesia-Hub"
 # de fmt/clippy/test y el `rust-version` del job cargo-deny. Clippy tiene
 # que quedar verde con `-D warnings`.
 #
-# libc y mio todavía no están en el grafo, así que acá no hay un pin.
-# Cuando GPUI entre, el mismo PR fija su `rev` de git y esas dos versiones.
-# El pin `=` de este archivo no basta solo: el crate de UI tiene que
-# declararlas como dependencia directa (`libc.workspace = true`,
-# `mio.workspace = true`) o el CI tiene que leer `Cargo.lock` y fallar
-# si no son exactamente esas versiones. Si no, `cargo update` mueve el
-# lock. Esos pins se mueven juntos con el rev de GPUI.
+# libc 0.2.190 sacó `ENOATTR` en Linux. `xattr` y `nix` del rev de GPUI
+# `69e2130295c2649963eb639fc70b4f2ee8ea1624` todavía lo nombran. `mio` 1.2.5
+# pide `libc ^0.2.190`, así que `mio` queda en 1.2.4. El `=` de acá no
+# alcanza solo: `ih-video-spike` los declara (`libc.workspace = true`,
+# `mio.workspace = true`) y el workflow lee `Cargo.lock`. Estos dos se
+# mueven juntos con el `rev` de GPUI, que vive en
+# `crates/ih-video-spike/Cargo.toml`.
+
+[workspace.dependencies]
+libc = "=0.2.189"
+mio = "=1.2.4"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
