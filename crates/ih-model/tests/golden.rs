@@ -1,0 +1,134 @@
+//! Golden de §16. Texto inventado o el de `createDefaultShow` ("Welcome").
+
+mod common;
+
+use common::{fixture, round_trip};
+use ih_model::Presence;
+use serde_json::Value;
+
+fn show_object(text: &str) -> serde_json::Map<String, Value> {
+    let value: Value = serde_json::from_str(text).unwrap();
+    value.get(1).unwrap().as_object().unwrap().clone()
+}
+
+#[test]
+fn golden_show_files_round_trip() {
+    for name in [
+        "show-empty.show",
+        "show-welcome.show",
+        "show-song.show",
+        "show-unicode.show",
+        "show-unknown.show",
+        "show-missing.show",
+        "show-bom.show",
+    ] {
+        let _ = round_trip(&fixture(name));
+    }
+}
+
+#[test]
+fn show_empty_matches_show_obj() {
+    // `ShowObj`: name vacío, private false, category null, quickAccess {},
+    // meta {}, slides {}, un layout con slides vacíos, media {}. El id del
+    // layout y `created` están fijos: el constructor usa `uid()` y `Date.now()`.
+    // `template` queda en "default" cuando existe el template de fábrica.
+    let (file, text) = round_trip(&fixture("show-empty.show"));
+    assert_eq!(file.show.name.as_ref().map(String::as_str), Some(""));
+    assert_eq!(file.show.private, Presence::Value(false));
+    assert_eq!(file.show.category, Presence::Null);
+    assert!(text.contains("\"private\":false"), "{text}");
+    assert!(text.contains("\"category\":null"), "{text}");
+    assert!(text.contains("\"quickAccess\":{}"), "{text}");
+    assert!(text.contains("\"meta\":{}"), "{text}");
+    assert!(text.contains("\"slides\":{}"), "{text}");
+    assert!(text.contains("\"media\":{}"), "{text}");
+    let layout = &file.show.layouts.as_ref().unwrap()["layout-1"];
+    assert_eq!(layout.name.as_ref().map(String::as_str), Some("Default"));
+    assert_eq!(layout.slides.as_ref().map(Vec::len), Some(0));
+}
+
+#[test]
+fn show_welcome_matches_create_default_show() {
+    // Textos de `createDefaultShow`: `example.welcome` → "Welcome",
+    // `example.welcome!` → "Welcome!", `example.default` → "Default".
+    let (file, _) = round_trip(&fixture("show-welcome.show"));
+    assert_eq!(file.id, "default");
+    assert_eq!(file.show.name.as_ref().map(String::as_str), Some("Welcome"));
+    assert_eq!(
+        file.show.category.as_ref().map(String::as_str),
+        Some("presentation")
+    );
+    let settings = file.show.settings.as_ref().unwrap();
+    assert_eq!(
+        settings.active_layout.as_ref().map(String::as_str),
+        Some("default")
+    );
+    assert_eq!(
+        settings.template.as_ref().map(String::as_str),
+        Some("header")
+    );
+    let item = &file.show.slides.as_ref().unwrap()["one"]
+        .items
+        .as_ref()
+        .unwrap()[0];
+    let value = item.lines.as_ref().unwrap()[0].text.as_ref().unwrap()[0]
+        .value
+        .as_ref()
+        .unwrap();
+    assert_eq!(value, "Welcome!");
+    assert_eq!(
+        item.style.as_ref().map(String::as_str),
+        Some("top:428.50px;left:208.50px;height:220px;width:1500px;")
+    );
+}
+
+#[test]
+fn unknown_field_roundtrip() {
+    let (file, text) = round_trip(&fixture("show-unknown.show"));
+    assert_eq!(file.show.extra["futureField"]["note"], "ñ");
+    let slide = &file.show.slides.as_ref().unwrap()["one"];
+    assert_eq!(slide.extra["futureField"], "desde-el-futuro");
+    let item = &slide.items.as_ref().unwrap()[0];
+    assert_eq!(item.extra["futureField"]["n"], 1);
+    assert!(text.contains("\"futureField\""), "{text}");
+}
+
+#[test]
+fn missing_key_is_not_invented() {
+    let (file, text) = round_trip(&fixture("show-missing.show"));
+    assert_eq!(file.show.meta, Presence::Absent);
+    assert_eq!(file.show.quick_access, Presence::Absent);
+    let show = show_object(&text);
+    assert!(!show.contains_key("meta"), "{text}");
+    assert!(!show.contains_key("quickAccess"), "{text}");
+}
+
+#[test]
+fn show_song_has_two_groups_chords_and_ccli() {
+    let (file, text) = round_trip(&fixture("show-song.show"));
+    let slides = file.show.slides.as_ref().unwrap();
+    assert_eq!(
+        slides["verso"].group.as_ref().map(String::as_str),
+        Some("Verso")
+    );
+    assert_eq!(
+        slides["estribillo"].group.as_ref().map(String::as_str),
+        Some("Estribillo")
+    );
+    let ccli = file.show.meta.as_ref().unwrap().ccli.as_ref().unwrap();
+    assert_eq!(ccli, "7654321");
+    assert!(text.contains("\"CCLI\":\"7654321\""), "{text}");
+    let pos = slides["verso"].items.as_ref().unwrap()[0]
+        .lines
+        .as_ref()
+        .unwrap()[0]
+        .chords
+        .as_ref()
+        .unwrap()[0]
+        .pos
+        .as_ref()
+        .unwrap();
+    assert_eq!(pos.as_u64(), Some(0));
+    assert!(text.contains("\"pos\":0"), "{text}");
+    assert!(!text.contains("\"pos\":0.0"), "{text}");
+}

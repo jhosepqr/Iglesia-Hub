@@ -1,0 +1,253 @@
+//! Tests de números de TESTING.md §1.2. Entran en `rust/1-model-show`.
+
+use ih_model::{
+    Item, Presence, ShowFile, U64Field, parse_show, semantic_eq, utf16_len, write_show,
+};
+use serde_json::{Number, Value};
+
+fn envelope(body: &str) -> Vec<u8> {
+    format!(r#"["num-1",{body}]"#).into_bytes()
+}
+
+fn show_of(bytes: &[u8]) -> ShowFile {
+    let original = bytes.to_vec();
+    let file = parse_show(bytes).unwrap_or_else(|error| panic!("parse: {error}"));
+    assert_eq!(
+        bytes,
+        original.as_slice(),
+        "el parser no escribe ni muta el buffer"
+    );
+    file
+}
+
+fn timestamps_created(file: &ShowFile) -> &U64Field {
+    file.show
+        .timestamps
+        .as_ref()
+        .unwrap()
+        .created
+        .as_ref()
+        .unwrap()
+}
+
+fn first_pos(file: &ShowFile) -> &U64Field {
+    file.show
+        .slides
+        .as_ref()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .items
+        .as_ref()
+        .unwrap()[0]
+        .lines
+        .as_ref()
+        .unwrap()[0]
+        .chords
+        .as_ref()
+        .unwrap()[0]
+        .pos
+        .as_ref()
+        .unwrap()
+}
+
+#[test]
+fn f64_roundtrip_timestamps_and_pos() {
+    let bytes = envelope(
+        r#"{"timestamps":{"created":1700000000000,"modified":1700000000001,"used":null},"slides":{"s":{"items":[{"volume":1.5,"lines":[{"chords":[{"pos":4}]}]}]}}}"#,
+    );
+    let file = show_of(&bytes);
+    let timestamps = file.show.timestamps.as_ref().unwrap();
+    assert_eq!(
+        timestamps.created.as_ref().unwrap().as_u64(),
+        Some(1_700_000_000_000)
+    );
+    assert_eq!(
+        timestamps.modified.as_ref().unwrap().as_u64(),
+        Some(1_700_000_000_001)
+    );
+    assert_eq!(timestamps.used, Presence::Null);
+    assert_eq!(first_pos(&file).as_u64(), Some(4));
+
+    let item = &file.show.slides.as_ref().unwrap()["s"]
+        .items
+        .as_ref()
+        .unwrap()[0];
+    assert_eq!(item.volume, Presence::Value(1.5));
+
+    let written = write_show(&file).unwrap();
+    let text = String::from_utf8(written).unwrap();
+    assert!(text.contains("\"created\":1700000000000"), "{text}");
+    assert!(text.contains("\"modified\":1700000000001"), "{text}");
+    assert!(text.contains("\"pos\":4"), "{text}");
+    assert!(!text.contains("1700000000000.0"), "{text}");
+    assert!(!text.contains("1700000000001.0"), "{text}");
+    assert!(!text.contains("\"pos\":4.0"), "{text}");
+    assert!(text.contains("\"used\":null"), "{text}");
+
+    let again = show_of(text.as_bytes());
+    let volume = again.show.slides.as_ref().unwrap()["s"]
+        .items
+        .as_ref()
+        .unwrap()[0]
+        .volume
+        .as_ref()
+        .copied()
+        .unwrap();
+    assert_eq!(volume.to_bits(), 1.5_f64.to_bits());
+}
+
+#[test]
+fn f64_roundtrip_float_bits() {
+    // `0.1` no es un entero. Sin `float_roundtrip` el parseo puede quedar a
+    // 1 ULP aunque ryu, al escribir, elija la grafía corta del valor que haya
+    // quedado. Se comparan bits, no la grafía.
+    let bytes = envelope(r#"{"slides":{"s":{"items":[{"volume":0.1,"speed":2.5}]}}}"#);
+    let file = show_of(&bytes);
+    let item = &file.show.slides.as_ref().unwrap()["s"]
+        .items
+        .as_ref()
+        .unwrap()[0];
+    let volume = item.volume.as_ref().copied().unwrap();
+    let speed = item.speed.as_ref().copied().unwrap();
+    assert_eq!(volume.to_bits(), 0.1_f64.to_bits());
+    assert_eq!(speed.to_bits(), 2.5_f64.to_bits());
+
+    let written = write_show(&file).unwrap();
+    let again = show_of(&written);
+    let item = &again.show.slides.as_ref().unwrap()["s"]
+        .items
+        .as_ref()
+        .unwrap()[0];
+    assert_eq!(
+        item.volume.as_ref().copied().unwrap().to_bits(),
+        0.1_f64.to_bits()
+    );
+    assert_eq!(
+        item.speed.as_ref().copied().unwrap().to_bits(),
+        2.5_f64.to_bits()
+    );
+}
+
+#[test]
+fn u64_above_mantissa_stays_exact() {
+    let big = 9_007_199_254_740_993_u64;
+    let bytes = envelope(&format!(
+        r#"{{"timestamps":{{"created":{big}}},"futureField":{big}}}"#
+    ));
+    let file = show_of(&bytes);
+    assert_eq!(timestamps_created(&file).as_u64(), Some(big));
+    let extra = file.show.extra.get("futureField").unwrap();
+    assert_eq!(extra.as_u64(), Some(big));
+    assert_ne!(extra.as_u64(), Some(9_007_199_254_740_992));
+
+    let written = String::from_utf8(write_show(&file).unwrap()).unwrap();
+    assert!(written.contains("9007199254740993"), "{written}");
+    assert!(!written.contains("9007199254740992"), "{written}");
+    assert!(!written.contains("9007199254740993.0"), "{written}");
+
+    let as_u64 = Value::Number(Number::from(big));
+    let as_f64 = Value::Number(Number::from_f64(big as f64).unwrap());
+    assert_eq!(big as f64 as u64, 9_007_199_254_740_992);
+    assert!(
+        semantic_eq(&as_u64, &as_f64),
+        "el cruce u64/f64 convierte los dos a f64"
+    );
+    let neighbor = Value::Number(Number::from(big - 1));
+    assert!(
+        !semantic_eq(&as_u64, &neighbor),
+        "dos enteros distintos siguen siendo distintos"
+    );
+}
+
+/// Decisión de `rust/1-model-show` (ARCHITECTURE §1.3): un `1.5` o un `-1` en
+/// un campo `u64` NO es `ParseError` del documento. El token original se
+/// conserva y al serializar se reescribe igual. No se trunca a `1` ni pasa
+/// a `0`. El nombre del test queda el que fijó QA.
+#[test]
+fn u64_rejects_fraction_and_negative() {
+    let bytes = envelope(
+        r#"{"timestamps":{"created":1.5,"modified":-1},"slides":{"s":{"items":[{"lines":[{"chords":[{"pos":-1}]}]}]}}}"#,
+    );
+    let owned = bytes.clone();
+    let file = show_of(&bytes);
+    assert_eq!(bytes, owned.as_slice());
+    assert_eq!(timestamps_created(&file).raw_json(), Some("1.5"));
+    assert_eq!(
+        file.show
+            .timestamps
+            .as_ref()
+            .unwrap()
+            .modified
+            .as_ref()
+            .unwrap()
+            .raw_json(),
+        Some("-1")
+    );
+    assert_eq!(first_pos(&file).raw_json(), Some("-1"));
+    assert!(timestamps_created(&file).as_u64().is_none());
+
+    let text = String::from_utf8(write_show(&file).unwrap()).unwrap();
+    assert!(text.contains("\"created\":1.5"), "{text}");
+    assert!(text.contains("\"modified\":-1"), "{text}");
+    assert!(text.contains("\"pos\":-1"), "{text}");
+    let again = show_of(text.as_bytes());
+    assert_eq!(timestamps_created(&again).raw_json(), Some("1.5"));
+    assert_eq!(
+        again
+            .show
+            .timestamps
+            .as_ref()
+            .unwrap()
+            .modified
+            .as_ref()
+            .unwrap()
+            .raw_json(),
+        Some("-1")
+    );
+    assert_eq!(first_pos(&again).raw_json(), Some("-1"));
+    assert_ne!(timestamps_created(&again).as_u64(), Some(1));
+    assert_ne!(first_pos(&again).as_u64(), Some(0));
+
+    // La grafía no canónica también vuelve byte a byte (`1.50` no pasa a `1.5`).
+    let odd = envelope(r#"{"timestamps":{"created":1.50}}"#);
+    let odd_file = show_of(&odd);
+    assert_eq!(timestamps_created(&odd_file).raw_json(), Some("1.50"));
+    let odd_text = String::from_utf8(write_show(&odd_file).unwrap()).unwrap();
+    assert!(odd_text.contains("\"created\":1.50"), "{odd_text}");
+}
+
+#[test]
+fn typed_f64_beside_flatten_deserializes() {
+    // El mismo JSON que `flatten_plus_arbitrary_precision_fails` rechaza cuando
+    // la feature prohibida está prendida. Acá `ih-model` no la pide.
+    let item: Item = serde_json::from_str(r#"{"volume":0.5,"other":1.25}"#).unwrap();
+    assert_eq!(item.volume, Presence::Value(0.5));
+    assert_eq!(item.extra.get("other").and_then(Value::as_f64), Some(1.25));
+}
+
+#[test]
+fn u64_field_rejects_non_numbers() {
+    let bytes = envelope(r#"{"timestamps":{"created":"no"}}"#);
+    let error = parse_show(&bytes).unwrap_err();
+    assert!(
+        matches!(error, ih_model::ParseError::Shape { .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn emoji_offset_is_utf16_not_chars() {
+    let text = "Ñandú 🎶 canta";
+    let mut prefix = String::new();
+    for ch in text.chars() {
+        prefix.push(ch);
+        if ch == '🎶' {
+            break;
+        }
+    }
+    assert_eq!(utf16_len(&prefix), 8);
+    assert_eq!(prefix.chars().count(), 7);
+    assert_ne!(utf16_len(&prefix), prefix.chars().count());
+}
