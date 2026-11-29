@@ -12,14 +12,14 @@ Máquina: Linux 6.12.113+ x86_64, 4 vCPU, Intel Xeon bajo KVM, `MemTotal` 16 387
 
 | | |
 | --- | --- |
-| Commit del código | `cd31f2158b4371141de29cb7d2ee52cddee347f1` |
+| Commit medido | `04a2d4c721068c0f2b5c1a844040f7a610787b0c` |
 | Archivo | 5 426 804 bytes |
 | Versículos leídos | 30 888, 0 diagnósticos |
-| Primera | 59.4 ms |
-| Mediana | 43.9 ms |
-| p95 | 45.4 ms |
-| Mín / máx | 43.6 ms / 51.5 ms |
-| RSS antes de parsear | 7 588 KiB |
-| RSS pico | 48 256 KiB |
+| Primera | 62.2 ms |
+| Mediana | 44.3 ms |
+| p95 | 44.8 ms |
+| Mín / máx | 44.0 ms / 52.1 ms |
+| RSS antes de parsear | 7 700 KiB |
+| RSS pico | 48 320 KiB |
 
-Queda debajo de 300 ms. El parser no se tocó para bajar este tiempo. Este archivo no entra en el binario: la corrida sobre el commit que lo agrega mide el mismo `parse_bible`.
+Queda debajo de 300 ms. El parser no se tocó para bajar este tiempo. Este archivo no entra en el binario. La corrida de la tabla es `04a2d4c7`, que ya incluye el bench y el diagnóstico de M19. Una corrida posterior, si solo cambia este markdown, mide el mismo `parse_bible`.
