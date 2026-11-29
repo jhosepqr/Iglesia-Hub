@@ -351,6 +351,7 @@ class IhVideoShot
             psi.UseShellExecute = false;
             psi.EnvironmentVariables["IH_VIDEO_SIZE"] = logicalW + "x" + logicalH;
             psi.EnvironmentVariables["IH_VIDEO_REPORT"] = json;
+            psi.Arguments = "--duration 60";
             psi.EnvironmentVariables["IH_VIDEO_SECONDS"] = "60";
             psi.EnvironmentVariables["IH_VIDEO_HOLD"] = "30";
             psi.EnvironmentVariables["IH_VIDEO_FPS"] = "30";

@@ -22,7 +22,7 @@ use crate::frame::VideoFrame;
 use crate::mailbox::{ArcSwapMailbox, FrameMailbox};
 use crate::options::Options;
 use crate::ram::rss_bytes;
-use crate::report::{DRAW_SURFACES_NOTE, GPUI_REV, RamSample, SpikeReport, write_json};
+use crate::report::{DRAW_SURFACES_NOTE, DropRam, GPUI_REV, RamSample, SpikeReport, write_json};
 
 const CANVAS: u32 = 0x12141a;
 const PANEL: u32 = 0x1c1f27;
@@ -78,6 +78,8 @@ pub struct Player {
     drop_errors: u64,
     first_drop_error: Option<String>,
     images_released: u64,
+    primer_drop: Option<DropRam>,
+    ultimo_drop: Option<DropRam>,
     presented: u64,
     upload_factor: u32,
     uploaded_width: u32,
@@ -144,6 +146,8 @@ pub fn run(options: Options) -> Result<(), String> {
             drop_errors: 0,
             first_drop_error: None,
             images_released: 0,
+            primer_drop: None,
+            ultimo_drop: None,
             presented: 0,
             upload_factor: 1,
             uploaded_width: 0,
@@ -188,7 +192,7 @@ fn install_panic_hook() {
 }
 
 impl Player {
-    fn harvest(&mut self, window: &mut Window) {
+    fn harvest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let note = {
             let mut guard = self
                 .uploads
@@ -219,14 +223,21 @@ impl Player {
             generation: note.generation,
             image: note.image,
         }) {
-            match window.drop_image(previous.image) {
-                Ok(()) => self.images_released += 1,
-                Err(error) => {
-                    self.drop_errors += 1;
-                    if self.first_drop_error.is_none() {
-                        self.first_drop_error = Some(error.to_string());
-                    }
+            // `App::drop_image` es lo que `cx` expone. Durante el render la
+            // ventana no está en `App.windows`, así que hay que pasarla.
+            // En este pin `Window::drop_image` siempre vuelve `Ok(())`:
+            // saca el tile y, si la textura queda sin usos, la deja en la
+            // free-list. No llama a Release.
+            let antes = rss_bytes();
+            cx.drop_image(previous.image, Some(window));
+            let despues = rss_bytes();
+            self.images_released += 1;
+            if let (Some(antes), Some(despues)) = (antes, despues) {
+                let sample = DropRam { antes, despues };
+                if self.primer_drop.is_none() {
+                    self.primer_drop = Some(sample.clone());
                 }
+                self.ultimo_drop = Some(sample);
             }
         }
         self.uploaded_width = note.width;
@@ -392,6 +403,8 @@ impl Player {
             primer_error_de_subida: self.first_upload_error.clone(),
             imagenes_liberadas: self.images_released,
             errores_de_drop: self.drop_errors,
+            primer_drop: self.primer_drop.clone(),
+            ultimo_drop: self.ultimo_drop.clone(),
             ram_inicio_bytes: self.ram_start,
             ram_primer_frame_bytes: self.ram_first,
             ram_fin_bytes: rss_bytes(),
@@ -445,7 +458,7 @@ impl Player {
 impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.request_animation_frame();
-        self.harvest(window);
+        self.harvest(window, cx);
         self.poll_clock(cx);
         let job = self.prepare_job();
         let video_w = job.as_ref().map(|job| job.width).unwrap_or(16);

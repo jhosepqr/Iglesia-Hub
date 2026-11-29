@@ -69,8 +69,13 @@ impl Options {
                 "--self-test" => options.self_test = true,
                 "--no-pace" => options.pace = false,
                 "--pace" => options.pace = true,
-                "--seconds" => {
-                    options.seconds = parse_u64(&required(&mut args, "--seconds")?, 1, 120)?;
+                "--seconds" | "--duration" => {
+                    let flag = if arg == "--duration" {
+                        "--duration"
+                    } else {
+                        "--seconds"
+                    };
+                    options.seconds = parse_u64(&required(&mut args, flag)?, 1, 120)?;
                 }
                 "--hold" => {
                     options.hold_secs = parse_u64(&required(&mut args, "--hold")?, 0, 120)?;
@@ -201,6 +206,12 @@ mod tests {
         assert_eq!(options.seconds, 10);
         assert!(options.pace);
         assert!(!options.self_test);
+    }
+
+    #[test]
+    fn duration_es_la_ventana_de_medicion() {
+        let options = Options::parse(["--duration", "60"], &[]).unwrap();
+        assert_eq!(options.seconds, 60);
     }
 
     #[test]
