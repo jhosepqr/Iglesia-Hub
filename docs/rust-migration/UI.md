@@ -377,7 +377,7 @@ El proyecto usa rustc 1.100.1 y edition 2024. Es el pin de ARCHITECTURE §1.1 y 
 
 En esta máquina, con rustc 1.100.1, serde 1.0.229 y serde_json 1.0.154, se releyeron los casos que distinguen la feature. Con `arbitrary_precision`, un `#[serde(flatten)] HashMap<String, f64>` sobre `{"key":1.0}` falla con `invalid type: map, expected f64`. El mismo JSON con `float_roundtrip` deserializa. El `u32` aplanado (`{"out":1,"inner":2}`) y los hermanos `u64`/`f64` deserializan con las dos features. El token `9007199254740993` queda en `u64` y `as_f64()` da `9007199254740992.0`. Un `1.5` o un `-1` en un campo `u64` es error de todo el valor. La fila del enum `untagged` de §1.3 no se reprodujo con la forma que se probó acá (un campo enum `untagged` más un `flatten` a `Map` deserializó con las dos features), así que esa fila sigue pendiente de la repetición en el PR de arquitectura. La documentación de `OpenOptionsExt::share_mode` en el tag `1.100.1` de Rust sigue diciendo que el default es `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`. No se llamó a `CreateFile` desde esta máquina.
 
-Antes de `rust/3-*` hay que decidir quién es dueño del event loop de las ventanas de salida. GPUI se queda con el loop de la plataforma en el hilo principal. Un segundo loop de winit en ese mismo hilo se cuelga en Windows. Las salidas pueden ser ventanas de GPUI, o `ih-output` puede abrir las suyas en otro hilo (`EventLoopBuilderExtWindows::with_any_thread`). La elección no está hecha ([BUGS.md](./BUGS.md) M2).
+Antes de `rust/3-*` hay que decidir quién es dueño del event loop de las ventanas de salida. GPUI se queda con el loop de la plataforma en el hilo principal. Un segundo loop de winit en ese mismo hilo se cuelga en Windows. Las salidas pueden ser ventanas de GPUI, o `ih-output` puede abrir las suyas en otro hilo (`EventLoopBuilderExtWindows::with_any_thread`). La propuesta de Frontend está en §8. [BUGS.md](./BUGS.md) M2 sigue abierto hasta que Backend escriba la postura de ese apartado.
 
 ### Qué se midió en Linux, en esta máquina
 
@@ -421,3 +421,136 @@ Si GPUI no pasa la checklist, la consola va con Slint.
 Hipótesis de layout, no un pasa de QA: la consola se dibuja con **GPUI**. La pantalla es un layout a medida y el spike ya habla el canal del actor. El pin es un commit, como pide ARCHITECTURE §1.5. Slint, con el exe de femtovg, es la otra columna de la checklist.
 
 Si GPUI no pasa, se va con Slint. El verde de `windows-latest` no elige. La decisión la cierra la planilla, con la Parte B dejada en abierto si no hay segundo monitor.
+
+## 8. Propuesta: el loop de la ventana de salida
+
+Propuesta de Frontend, antes de la Etapa 3. No cierra [BUGS.md](./BUGS.md) M2 ni reescribe ARCHITECTURE. El comportamiento de FreeShow que hay que conservar está en ARCHITECTURE §10: una `BrowserWindow` por salida, sin marco, `alwaysOnTop`, `skipTaskbar`, en las coordenadas del escritorio virtual (`outputOptions` en `src/electron/utils/windowOptions.ts`). `fullscreen: true` está comentado. En Windows el nivel es `screen-saver` (`setOutputAlwaysOnTop`). En macOS, si queda arriba y no es offscreen, el tipo es `panel` (`useOutputPanel`). Al desconectar, `restoreAllOutputBounds` conserva los bounds si el centro sigue cayendo en un display, y no recrea una ventana destruida. Esta sección propone quién corre el loop y cómo llega el cuadro a la segunda pantalla.
+
+Pin leído: GPUI `69e2130295c2649963eb639fc70b4f2ee8ea1624`, árbol `crates/gpui`. No se compiló un ejemplo de dos ventanas. Lo que sigue es el código de ese commit.
+
+### 8.1 Restricciones del pin
+
+| Pregunta | Qué hace el pin | Dónde |
+| --- | --- | --- |
+| Varias ventanas en un `App` | `Application::run` entrega un solo `App`. `App::open_window` se puede llamar otra vez: cada ventana entra en `cx.windows` y `App::windows` las lista. Un solo `Platform::run`. | `app.rs` `Application::run`, `App::open_window`, `App::windows` |
+| Elegir monitor | `WindowOptions.display_id`. En Windows, `WindowsWindow::new` toma ese id y, si falta, el primario. En macOS, `MacWindow::open` busca el `NSScreen` con ese id. | `platform.rs` `WindowOptions`; `windows/window.rs` `WindowsWindow::new`; `mac/window.rs` `MacWindow::open` |
+| Pantalla completa sin bordes en un display | En Windows, `WindowBounds::Fullscreen` llama `toggle_fullscreen`: saca `WS_CAPTION` y el marco, y pone el rect físico del display de esa ventana. Sigue compuesta por el DWM. En macOS, `toggle_fullscreen` es `toggleFullScreen:` y entra a un Space. La ventana sin marco de Electron, en macOS, es el tipo `panel`, no ese Space. | `window.rs` `Window::new`; `windows/window.rs` `WindowsWindowInner::toggle_fullscreen`; `mac/window.rs` `MacWindow::toggle_fullscreen` |
+| Loop en el hilo principal | `App::new_app` afirma `executor.is_main_thread()` (`"must construct App on main thread"`). En macOS esa pregunta es `NSThread::isMainThread` y `MacPlatform::run` llama `NSApplication::run()`. En Windows el hilo es el que construyó el dispatcher, y `WindowsPlatform::run` se queda en `GetMessageW`. | `app.rs` `App::new_app`; `mac/dispatcher.rs` `MacDispatcher::is_main_thread`; `mac/platform.rs` `MacPlatform::run`; `windows/platform.rs` `WindowsPlatform::run` |
+| Vsync por ventana | En Windows hay un solo hilo: `DwmFlush` y después `RedrawWindow` de todos los `HWND`. `Present(0, …)` usa intervalo 0. El default es DirectComposition (se apaga con la env `DISABLE_DIRECT_COMPOSITION`). En macOS cada ventana arma un `CVDisplayLink` con el `CGDirectDisplayID` de su pantalla y lo rearma en `windowDidChangeScreen`. En Wayland el `wl_callback` de frame es por surface. En X11, un timer de calloop por ventana, con el modo RandR. | `windows/platform.rs` `begin_vsync_thread`; `windows/vsync.rs` `VSyncProvider::wait_for_vsync`; `windows/directx_renderer.rs` `DirectXRenderer::present`; `mac/window.rs` `MacWindowState::start_display_link`; `linux/wayland/client.rs` `Dispatch<WlCallback>`; `linux/x11/client.rs` `X11ClientState::start_refresh_loop` |
+
+El id de display no se puede guardar crudo. En Windows `DisplayId` es el índice de `EnumDisplayMonitors` (`WindowsDisplay::displays`). Lo persistible es `PlatformDisplay::uuid()`, armado con el nombre `szDevice`. En macOS el id es el `CGDirectDisplayID` y el uuid sale de `CGDisplayCreateUUIDFromDisplayID`. En X11 el uuid está en cero y hay un display por screen de X, no por monitor RandR. En Wayland `WindowOptions.display_id` no se lee (`wayland/window.rs` no lo nombra) y `toggle_fullscreen` hace `set_fullscreen(None)`.
+
+Tres huecos del pin, leídos en el mismo código:
+
+- No hay `HWND_TOPMOST` ni un nivel `screen-saver`. En macOS, `WindowKind::PopUp` usa `NSPopUpWindowLevel` y el resto `NSNormalWindowLevel`.
+- No hay `hide` de una ventana. `WindowsPlatform::hide` está vacío. Para sacar la salida de la vista, el camino público es `Window::remove_window`, que la baja del mapa del `App`.
+- En Windows una textura de afuera no se compone: `paint_surface` está detrás de `cfg(target_os = "macos")` y recibe un `CVPixelBuffer`. `DirectXRenderer::draw_surfaces` vuelve `Ok(())` sin dibujar. El camino de Windows es D3D11 (`ID3D11Device`), el mismo que ya nombra §7. Blade (`DisplaySync::Recent`) es el renderer de Linux y de la feature `macos-blade`, no el de la Iris Xe.
+
+`MacDisplay::bounds` descarta el origen de `CGDisplayBounds` y deja `(0, 0)`. La ventana igual se crea en el `NSScreen` del `display_id`. No hay que posicionar la salida con `display.bounds().origin`.
+
+### 8.2 Opciones
+
+La notebook de referencia es la de Antony: Windows, i5 con Iris Xe. La meta de RAM del plan es menos de 300 MB. macOS viene después. El corte es un cambio de estado chico (slide, negro o fundido), no un bitmap.
+
+**(A) La UI es dueña.** Consola y salida son ventanas del mismo `App`. El motor publica el estado y no abre un loop.
+
+- El corte llega en el cuadro siguiente: la ventana lee el estado y dibuja. `WindowsPlatform::new` crea un `DirectXDevices` y todas las ventanas lo usan. Es el D3D11 del spike en Windows.
+- El reloj de Windows es un `DwmFlush` para todas las ventanas. No se midió si ese reloj sigue al monitor de la salida cuando el primario va a otra frecuencia. El fullscreen del pin queda compuesto por DirectComposition. En macOS el `CVDisplayLink` va por pantalla. Tearing en la Iris Xe: supuesto, no se midió.
+- Una pantalla que se va no tiene un loop propio que tumbar. El `Present` que falla se traga con `log_err` (`WindowsWindow::draw`). El proceso es uno: un panic del hilo de UI se lleva la consola.
+- El video pesado no entra a la ventana de Windows: `draw_surfaces` está vacío. Subir cada frame al atlas, en el hilo de UI, traba la consola. La letra de un slide no tiene ese problema.
+- La RAM es la de un solo toolkit. El spike de la consola, con lavapipe, quedó en 130,6 MiB de RSS (§7). Esa cifra no es la Iris Xe ni incluye video.
+- La complejidad es la menor de las tres, con el hueco del video y el del `alwaysOnTop` de Electron.
+
+**(B) El motor es dueño de un loop propio** (`winit` + `wgpu`) en otro hilo. En Windows, `EventLoopBuilderExtWindows::with_any_thread`, que es la otra punta de M2. En macOS AppKit no acepta la ventana fuera del hilo principal, y ese hilo ya lo tiene GPUI.
+
+- El corte es un store del estado y un present en la cadena de la salida. El vsync puede ser el de esa cadena.
+- El hilo de la consola sigue si el de la salida se atasca. Un panic no atrapado, o un TDR del driver, igual puede llevarse el proceso. No está medido en la Iris Xe.
+- El video cabe: `ih-render` ya está pensado con `wgpu` (ARCHITECTURE §1.4 y §10) y la ventana no pasa por GPUI.
+- Son dos stacks de GPU en la misma iGPU (D3D11 de GPUI y el backend de `wgpu`). Eso empuja la meta de 300 MB y no hay medición.
+- En macOS hay que rehacerlo. La complejidad queda a mitad de camino y no cierra las dos plataformas.
+
+**(C) Un proceso de salida, con IPC.** El proceso de salida tiene su propio hilo principal. Sirve en Windows y en macOS.
+
+- El corte es un mensaje chico. Si el frame de video viaja por la cola, la latencia y la RAM se van. El frame tiene que ser un slot de memoria compartida, de un solo lugar.
+- Una pantalla desconectada, o un panic del present, deja la consola viva: se entera porque el canal se cerró.
+- El video queda aislado del hilo de la UI. El costo es otro runtime, otra device y el código del slot. Es el que más se aleja de los 300 MB.
+- Es el más largo de escribir, y duplica el arranque que la Etapa 7 quiere debajo de 1,5 s.
+
+### 8.3 Recomendación y contrato
+
+La UI es dueña del loop. El mapa de §4 le deja las ventanas de salida a `ih-output`. Con esta propuesta, `ih-output` publica el `OutputState` y la ventana GPUI lo dibuja. NDI, DeckLink y OMT siguen en `ih-output`, sin una ventana de GPUI. La salida de la Etapa 3, la del proyector, es otra ventana GPUI del mismo `App`. En Windows se abre con `WindowBounds::Fullscreen`: sin marco, del tamaño físico de ese display. El `display_id` que recibe `open_window` es el índice de la enumeración de ese momento: se busca el uuid guardado en `App::displays()` y se usa el id de esa entrada. El motor no crea un event loop. B no cierra macOS, porque AppKit se queda con el hilo que ya ocupa GPUI. C suma otro proceso y otro arranque, y el `Present` de este pin ya loguea el fallo sin tumbar el mensaje.
+
+El motor publica, por salida, un `arc_swap::ArcSwap<OutputState>`. El que escribe hace `store` del estado nuevo. El que lee hace `load_full` en el cuadro y sigue. El `broadcast` queda para el hecho chico (`SlideChanged`, §3.2): un fundido a 60 Hz ahí dispararía `Lagged`. El `store` pisa el anterior. El último valor gana. La ventana no hace `.await`.
+
+```rust
+pub struct OutputState {
+    pub generation: u64,
+    pub displaced: bool,
+    pub current: FrameContent,
+    pub fade: Option<FadeSpec>,
+}
+
+pub struct FadeSpec {
+    pub from: FrameContent,
+    pub to: FrameContent,
+    pub started_ms: u64,
+    pub duration_ms: u64,
+}
+
+pub enum FrameContent {
+    Empty,
+    Black,
+    Slide { title: String, lines: Vec<String> },
+}
+```
+
+`started_ms` es un `u64` del reloj del motor, en milisegundos. La consola y el proyector leen el mismo número.
+
+La letra la dibuja la ventana GPUI, con el texto de `FrameContent::Slide`. `cosmic-text` / `parley` siguen en `ih-render` para el bitmap del día que exista (ARCHITECTURE §14). Hasta ese día las dos ventanas muestran las mismas líneas. El raster de GPUI y el de `ih-render` pueden diferir. Queda en la pregunta 6.
+
+El fundido de 300 ms ya está en el prototipo `crates/ih-ui` de `rust/1-ui-layout` (punta `f87ff1b3` al escribir esto): `FADE_MS` y `ConsoleState::picture` en `src/state.rs`. Mezcla dos capas, opacidad `1 - t` y `t`, y a los 300 ms queda el destino. Esa cuenta se queda pura, sin GPUI. La ventana de salida y el monitor PROGRAMA la evalúan con el `started_ms` del `FadeSpec`. `duration_ms` sale en 300 para coincidir con `FADE_MS`. Nadie duerme 300 ms. Mientras `t < 1` la ventana pide `request_animation_frame`. Cuando termina, deja de pedirlo ([BUGS.md](./BUGS.md) M1). `Take` y `Fade` siguen sin ser API (este archivo, §5). El `OutputState` es el tipo que ese PR tiene que llenar. Hasta entonces el reloj vive en `ConsoleState`, como hoy.
+
+El video, cuando exista, va por el otro `ArcSwap<Frame>` de ARCHITECTURE §1.4. En este pin la ventana de Windows no lo puede muestrear. La Etapa 3 no abre un segundo loop para ese hueco.
+
+### 8.4 Casos borde
+
+**1. Se desconecta la pantalla de salida, en vivo.**
+
+- A, la recomendada. No se mueve la ventana al primario y no se deja ahí. En el cuadro siguiente la vista compara el uuid de `Window::display` con el de la salida. Si no está, `remove_window` y el motor pone `displaced: true`. El contenido queda. Al volver el mismo uuid, se abre la ventana de nuevo, que es el replug de ARCHITECTURE §10. No hay API para esconderla: `WindowsPlatform::hide` está vacío. El camino de GPUI, si no se cierra, hace lo contrario de lo que queremos: `handle_display_change_msg` dice que el SO mueve y minimiza la ventana, y el código llama `ShowWindow(SW_SHOWNORMAL)` en el monitor que `MonitorFromWindow` devuelva. Hay que cerrarla en ese cuadro. El proceso sigue en el caso leído: sin monitores, la función loguea `"No monitor detected!"` y vuelve; un `Present` fallido es `log_err`. Dos panic sí están en el código y no se probaron: `WindowsDisplay::new_with_handle` hace `expect` si `GetMonitorInfo` falla, y `MacDisplay::all` hace `panic!` si `CGGetActiveDisplayList` no devuelve 0. Supuesto, sin monitor desenchufado: el SO alcanza a mostrar un frame en la otra pantalla antes de que la vista cierre la ventana.
+- B. El hilo de winit esconde o destruye su ventana y el de GPUI no entra a ese mensaje. La consola sigue. Supuesto: no se releyó winit en este pin. M2 ya nombra `with_any_thread` para Windows. En macOS ese hilo no puede ser dueño de la ventana.
+- C. Muere o se cierra la ventana del otro proceso. La consola ve el canal cerrado, marca `displaced` y sigue. Supuesto: no hay código de ese proceso.
+
+**2. Se conecta una pantalla, o cambia la resolución o el DPI, con la ventana abierta.**
+
+- A. Una pantalla nueva: `WM_DISPLAYCHANGE` le llega también a la ventana que sigue en su monitor, y `handle_display_change_msg` vuelve sin moverla si `WindowsDisplay::is_connected` sigue siendo cierto. El alta se ve en el próximo `App::displays`. No hay callback de «cambiaron los displays» en el `App`. En Windows el hilo de vsync invalida todos los `HWND` en cada `DwmFlush`, así que la vista puede mirar la lista en ese cuadro. Un cambio de resolución del mismo monitor no lo redimensiona esa función: si el monitor sigue conectado, sale sin tocar el tamaño. Supuesto: no está leído que Windows mande `WM_SIZE` en ese caso para una ventana sin marco. El contrato es releer `PlatformDisplay::bounds` y llamar `Window::resize` cuando el uuid coincide y el tamaño no. El DPI por ventana sí está: `WM_DPICHANGED` guarda `dpi / 96` en el `scale_factor` de esa ventana y `Window::bounds_changed` lo copia. El manifest del pin pide `PerMonitorV2` (`resources/windows/gpui.manifest.xml`), y el binario lo embebe si prende la feature `windows-manifest`, que ya está en el spike (§7). 100 % y 150 % son dos `scale_factor`. El swapchain sale de los píxeles físicos (`lógico * scale`). En macOS, `viewDidChangeBackingProperties` actualiza el scale del layer y `windowDidChangeScreen` rearma el `CVDisplayLink`. Supuesto: no se corrió con dos escalas. Es la Parte B de la checklist.
+- B. Cada ventana recibe su scale y rearma el swapchain. Supuesto: no se leyó el código de winit de esa versión.
+- C. Lo recalcula el proceso de salida. La consola solo recibe el estado, sin píxeles. Supuesto: no hay código.
+
+**3. Un frame de video tarda más que un cuadro.**
+
+- A. El decoder escribe el `ArcSwap<Frame>` y pisa el anterior. No hay cola. La ventana, en el cuadro, hace `load_full` y vuelve. Si el paint va atrasado, los frames del medio ya no están: los tiró el `store`. Quien descarta es el productor. El hilo de UI no espera al decoder. Con el pin de Windows ese load no se puede dibujar (`draw_surfaces` vacío), así que la Etapa 3 no sube el frame al atlas para «aprovecharlo»: eso sí trabaría la consola. La letra y el fundido no pasan por ese slot.
+- B. El hilo de la salida presenta el último frame y descarta el resto. La consola no lo ve. Supuesto el modo de present de `wgpu`, que no está pinneado en este repo.
+- C. Un solo slot de memoria compartida. El proceso de salida samplea el último. La consola no espera. Un `mpsc` de frames queda prohibido por la misma razón que en A. Supuesto: no hay código.
+
+**4. Windows con escala distinta por monitor (100 % y 150 %).**
+
+- A. Cada ventana tiene su `scale_factor`, leído con `GetDpiForWindow` al crearla y actualizado en `WM_DPICHANGED`. El monitor se lee con `GetDpiForMonitor(MDT_EFFECTIVE_DPI)`. La salida al 150 % y la consola al 100 % no comparten el número. El texto se layouta en píxeles lógicos de esa ventana. `get_scale_factor_for_monitor` hace `assert_eq!(dpi_x, dpi_y)`: un monitor que reporte dos DPI distintos paniquea. No apareció en el código un caso de prueba. Supuesto: no se midió en la Iris Xe ni en un escritorio al 100 % y al 150 %. En X11, este pin tiene un solo `scale_factor` por screen (`X11Display::new`), no por monitor.
+- B. El scale llega por la ventana de winit, una por monitor. Supuesto: no se leyó ese crate.
+- C. Cada proceso ve el scale de sus ventanas. No hay un DPI global que repartir. Supuesto: no hay código.
+
+### 8.5 Spike
+
+No se agregó un ejemplo de dos ventanas. Compilarlo en el CI de `rust-migration` mete a GPUI en el workspace. `deny.toml` tiene `allow-git` vacío: el git de Zed hay que abrirlo en ese PR, con el rev fijo. El spike de la Etapa 0 ya tardó 11 min en `windows-latest` solo para linkear GPUI, y un runner de GitHub no tiene escritorio: el binario no abriría las dos ventanas. El costo es el de una dependencia nueva, no el de un ejemplo corto. El API de §8.1 alcanza para decir que el `App` acepta la segunda ventana.
+
+### 8.6 Postura de Backend
+
+La completa Iglesia Backend.
+
+### 8.7 Preguntas abiertas
+
+1. ¿El uuid de `szDevice` (Windows) y el de `CGDisplayCreateUUIDFromDisplayID` (macOS) alcanzan para el replug de ARCHITECTURE §10, o settings.json de FreeShow guarda otro id? No se compararon.
+2. Cuando llegue el video, ¿se parchea `draw_surfaces` en Windows, se sube un frame ya decodificado al atlas con tope de uno, o se reabre C? Esta propuesta no abre B.
+3. ¿Hace falta un fork para frenar el `ShowWindow(SW_SHOWNORMAL)` del unplug, o alcanza con `remove_window` en el cuadro siguiente?
+4. ¿El `alwaysOnTop` de Electron (`screen-saver` en Windows, `panel` en macOS) se puede pedir en este pin? En el código leído no está.
+5. La Parte B de [WINDOWS-CHECKLIST.md](./WINDOWS-CHECKLIST.md) (100 % y 150 % en la máquina de Antony) sigue sin correrse.
+6. Cuando `ih-render` dibuje el bitmap, ¿la ventana de salida sigue pintando las líneas con GPUI o pasa a mostrar ese bitmap? Hebreo, árabe y emoji son el caso que los puede separar (ARCHITECTURE §14).
