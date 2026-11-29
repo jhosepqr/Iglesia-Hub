@@ -1032,18 +1032,22 @@ fn note_name_collisions<T>(
 #[cfg(test)]
 mod tests {
     use super::open_root;
-    use crate::error::{EntryKind, FileFailure, ShowId, StoreError};
+    use crate::error::{FileFailure, ShowId, StoreError};
     use crate::paths::{self, open_shared};
     use crate::{BIBLES_FOLDER, SHOWS_FOLDER};
     use camino::{Utf8Path, Utf8PathBuf};
     use ih_model::{DiagnosticKind, ParseError, parse_bible, parse_show_compat};
     use std::io::Write;
-    use unicode_normalization::UnicodeNormalization;
 
-    #[cfg(unix)]
+    // En macOS estos tests no se compilan: APFS no deja los dos nombres.
+    #[cfg(not(target_os = "macos"))]
+    use crate::error::EntryKind;
+    #[cfg(all(unix, not(target_os = "macos")))]
     use std::ffi::OsString;
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     use std::os::unix::ffi::OsStringExt;
+    #[cfg(not(target_os = "macos"))]
+    use unicode_normalization::UnicodeNormalization;
 
     fn mkdir_all(path: &Utf8Path) {
         std::fs::create_dir_all(paths::path_for_os(path))
