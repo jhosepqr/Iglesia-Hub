@@ -2,7 +2,7 @@
 
 Bench `open_root`. No suma dependencias. Arma 3000 `.show` con Unicode, tres slides y el `name` antes de `slides`, y 5 `.fsb` del tamaño del bench de `ih-model` (66 libros, 18 capítulos, 26 versículos). El texto es un ensayo, no una biblia publicada. Cada biblia tiene su id.
 
-El proceso que mide no genera los archivos: así el `VmHWM` es el de la lectura. `open_root` corta en el primer `name`, así que las biblias no entran enteras al índice. Después se mide un `load_show` y un `load_bible`. En Windows el bench compila y imprime los tiempos; sin `/proc/self/status` el RSS sale `-`.
+El proceso que mide no genera los archivos: así el `VmHWM` es el de la lectura. `open_root` corta en el primer `name` no vacío, así que las biblias no entran enteras al índice. Después se mide un `load_show` y un `load_bible`. En Windows el bench compila y imprime los tiempos; sin `/proc/self/status` el RSS sale `-`.
 
 ```text
 cargo bench -p ih-store --bench open_root --locked

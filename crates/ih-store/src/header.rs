@@ -1,19 +1,21 @@
 //! Id y `name` sin armar el árbol del show o de la biblia.
 //!
 //! El id está adentro del JSON, así que hay que leer el archivo. Se corta
-//! en el primer `name` que es un string, en el objeto de arriba (el show, o
+//! en el primer `name` string no vacío del objeto de arriba (el show, o
 //! el cuerpo de la biblia). Un `name` adentro de `slides`, `books` u otro
 //! valor no cuenta: ese valor se saltea entero. No se construyen slides ni
-//! books. Si `name`
-//! viene después de un valor grande, esos bytes se saltean igual: el costo
+//! books. Si `name` viene después de un valor grande, esos bytes se
+//! saltean igual: el costo
 //! es lineal en lo leído y la memoria extra es el id y el nombre.
 //!
 //! La lectura es de a 8 KiB y se frena cuando el encabezado cierra. Una
 //! biblia con `name` antes de `books` no entra entera al índice.
 //!
-//! Acá gana el primer `name` string. [`crate::DataRoot::load_show`] y
-//! [`crate::DataRoot::load_bible`] usan el parser completo, donde la última
-//! clave gana. Un string vacío no es nombre: queda el tallo del archivo.
+//! Un `name` `""` no corta: `JSON.parse` se queda con la última clave, así
+//! que se sigue hasta un `name` no vacío. Si no aparece, queda el tallo.
+//! Dos `name` no vacíos: acá gana el primero y FreeShow el último (M24).
+//! [`crate::DataRoot::load_show`] y [`crate::DataRoot::load_bible`] usan el
+//! parser completo, donde la última clave gana.
 
 use crate::error::FileFailure;
 use crate::paths::{self, MAX_DOCUMENT_BYTES};
@@ -514,9 +516,14 @@ impl Scan {
                 Ok(Step::Continue)
             }
             Dest::Name => {
-                if !text.is_empty() {
-                    self.name = Some(text);
+                // `""` no es el nombre que muestra FreeShow si después hay
+                // otro `name`. `JSON.parse` (`files.ts:1377`) se queda con
+                // el último. Se sigue; el corte es el primer string no vacío.
+                if text.is_empty() {
+                    self.phase = Phase::AfterValue;
+                    return Ok(Step::Continue);
                 }
+                self.name = Some(text);
                 self.phase = Phase::Done;
                 Ok(Step::Done)
             }
@@ -783,6 +790,18 @@ mod tests {
         let mut scan = Scan::new(DocKind::Show);
         let error = scan.finish(br#"{"name":"X"}"#).expect_err("tupla");
         assert!(matches!(error, ih_model::ParseError::NotTuple { .. }));
+    }
+
+    #[test]
+    fn un_name_vacio_no_corta_y_sigue_el_real() {
+        let bytes = r#"["id",{"name":"","slides":{"a":{"name":"anidado"}},"name":"Real"}]"#;
+        let header = de_a_un_byte(bytes.as_bytes(), DocKind::Show);
+        assert_eq!(header.id.as_deref(), Some("id"));
+        assert_eq!(header.name.as_deref(), Some("Real"));
+        assert!(!header.name_rejected);
+        let solo = de_a_un_byte(br#"["id",{"name":""}]"#, DocKind::Show);
+        assert_eq!(solo.id.as_deref(), Some("id"));
+        assert!(solo.name.is_none());
     }
 
     #[test]

@@ -57,8 +57,8 @@ impl DataRoot {
     /// Shows, incluidos los que no se pudieron indexar. Ordenados por path.
     ///
     /// Estar en esta lista no quiere decir que [`Self::load_show`] cierre.
-    /// El índice corta en el primer `name` de la raíz: un archivo truncado
-    /// después, o con un JSON que el parser completo rechaza, igual aparece
+    /// El índice corta en el primer `name` no vacío de la raíz: un archivo
+    /// truncado después, o con un JSON que el parser completo rechaza, igual aparece
     /// acá y falla recién al cargarlo (M28).
     #[must_use]
     pub fn list_shows(&self) -> &[ShowRecord] {
@@ -1588,6 +1588,21 @@ mod tests {
             "el path no tiene que expandir la tilde: {path}"
         );
         assert!(path.as_str().ends_with("ih-store-no-expandir-674e"));
+    }
+
+    #[test]
+    fn un_name_vacio_no_deja_el_tallo() {
+        let (_dir, root) = temp_root("name-vacio");
+        write_bytes(
+            &root.join(SHOWS_FOLDER).join("canto.show"),
+            br#"["id",{"name":"","slides":{"a":{"name":"anidado"}},"name":"Real"}]"#,
+        );
+        let data = open_root(&root).expect("abrir");
+        let show = data.read_show(&ShowId::new("id").expect("id")).expect("id");
+        assert_eq!(show.name.as_deref(), Some("Real"));
+        assert_eq!(show.file_name, "canto.show");
+        assert!(show.error.is_none());
+        assert!(show.diagnostics.is_empty());
     }
 
     fn con_bom(json: &[u8]) -> Vec<u8> {

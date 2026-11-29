@@ -111,6 +111,14 @@ QA pidió un target para el parseo de `.fsb` y de la biblioteca (proyectos, ajus
 - `parse_fsb` entra en ese test y en `fuzz/fuzz_targets/parse_fsb.rs`. No se pide igualdad al reparsear el body: `importFSB` hace `bible[1] || bible`, así que `[[1,2],[3,4]]` deja el body en `[3,4]` y un segundo parse devolvería `4`. El test `un_array_anidado_no_se_reparsea_como_fsb` afirma ese corte.
 - `fuzz/fuzz_targets/parse_library.rs` hace el mismo round-trip con libFuzzer. `fuzz/` es un workspace aparte: pide nightly y no entra en los cuatro jobs ni en `cargo deny` del producto. En CI corre el proptest.
 
+### M24. Dos `name` no vacíos: el índice se queda con el primero
+
+`parseJSON` (`src/electron/utils/files.ts:1373-1390`, `main`) hace `JSON.parse` en `files.ts:1377`. Una clave repetida se queda con el último valor: si la raíz trae `"name": "Primero"` y después `"name": "Segundo"`, FreeShow muestra `Segundo`. El índice de `ih-store` corta en el primer `name` string no vacío y se queda con `Primero`. `load_show` / `load_bible` sí usan el parser completo, que es last-wins.
+
+Un `name` `""` no entra en este caso: no corta, y se sigue hasta un `name` con texto. Si el único `name` está vacío, el índice usa el tallo del archivo.
+
+No se cambia el corte del primer `name` no vacío en este PR.
+
 ### M25. La sigma final no entra en la clave de colisión
 
 `collision_key` hace NFC y después `to_lowercase` del nombre entero. `to_lowercase` aplica la sigma final según el contexto: `ΟΔΟΣ.show` baja a `οδοσ.show` (después sigue `.show`, así que la sigma no es final) y `οδος.show` se queda con `ς`. No colisionan. En NTFS la comparación es en mayúsculas y sí serían el mismo archivo. `shows_named("οδος")` cae en el mismo caso.
@@ -131,7 +139,7 @@ No se toca en este PR. La propuesta del Revisor: comparar por `GetFileInformatio
 
 ### M28. Un show listado puede fallar al cargar
 
-`open_root` corta en el primer `name` de la raíz. Un `.show` truncado después de ese nombre entra al índice sin error y `load_show` falla recién ahí. Lo mismo si el resto del JSON es inválido, o si el `name` tenía un surrogate suelto: el índice conserva el id (y en ese caso usa el tallo, con `NameFallback`) y el parser completo rechaza el archivo.
+`open_root` corta en el primer `name` no vacío de la raíz. Un `.show` truncado después de ese nombre entra al índice sin error y `load_show` falla recién ahí. Lo mismo si el resto del JSON es inválido, o si el `name` tenía un surrogate suelto: el índice conserva el id (y en ese caso usa el tallo, con `NameFallback`) y el parser completo rechaza el archivo.
 
 Es el costo de no armar el árbol al abrir. La UI tiene que mostrar el error de `load_show` y no asumir que listado es cargable. Quedó en el doc de `list_shows`, `load_show` y `open_root`. Que FreeShow sí abra ese surrogate suelto es M29.
 

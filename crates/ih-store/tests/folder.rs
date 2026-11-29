@@ -1,10 +1,10 @@
 //! Carpeta con la forma de FreeShow. Los fixtures viven en `ih-model`.
 
 use camino::{Utf8Path, Utf8PathBuf};
-use ih_model::{CompatWarning, Project};
+use ih_model::{CompatWarning, DiagnosticKind, Project};
 use ih_store::{
-    BIBLES_FOLDER, CONFIG_FOLDER, Document, FileFailure, SHOWS_FOLDER, ShowId, StoreError,
-    open_root,
+    BIBLES_FOLDER, CONFIG_FOLDER, DataRoot, Document, FileFailure, FolderDiagnostic, SHOWS_FOLDER,
+    ShowId, StoreError, open_root,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -599,6 +599,166 @@ fn un_symlink_roto_queda_en_la_lista() {
         .read_show(&ShowId::new("real").expect("id"))
         .expect_err("el alias y el archivo tienen el mismo id");
     assert!(matches!(error, StoreError::DuplicateShowId { .. }));
+}
+
+/// Copia de `qa-fixtures/freeshow-real/FreeShow` (rama
+/// `qa/freeshow-real-folder`, `3eb0ba59`). Cada caso muta su copia.
+#[test]
+fn reproducciones_de_qa_sobre_la_carpeta_real() {
+    bom_sobre_welcome();
+    seccion_como_archivo(CONFIG_FOLDER);
+    seccion_como_archivo(SHOWS_FOLDER);
+    seccion_como_archivo(BIBLES_FOLDER);
+    #[cfg(unix)]
+    shows_sin_permisos();
+}
+
+fn copia_arbol(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).expect("mkdir");
+    for entry in fs::read_dir(src).expect("leer") {
+        let entry = entry.expect("entrada");
+        let to = dst.join(entry.file_name());
+        let kind = entry.file_type().expect("tipo");
+        if kind.is_dir() {
+            copia_arbol(&entry.path(), &to);
+        } else if kind.is_file() {
+            fs::copy(entry.path(), &to).expect("copiar");
+        }
+    }
+}
+
+fn copia_fixture() -> (tempfile::TempDir, Utf8PathBuf) {
+    let src =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../qa-fixtures/freeshow-real/FreeShow");
+    assert!(
+        src.is_dir(),
+        "falta el fixture de FreeShow en {}",
+        src.display()
+    );
+    let dir = tempfile::tempdir().expect("temp");
+    let root = Utf8PathBuf::from_path_buf(dir.path().join("FreeShow")).expect("utf-8");
+    copia_arbol(&src, root.as_std_path());
+    // `X.SHOW` y `B.FSB` son los mismos bytes con la extensión en mayúsculas.
+    // En Windows el índice los abre y chocan de id con `Welcome.show` y el
+    // `.fsb` real. Esos dos casos ya tienen test propio.
+    let _ = fs::remove_file(root.join(SHOWS_FOLDER).join("X.SHOW").as_std_path());
+    let _ = fs::remove_file(root.join(BIBLES_FOLDER).join("B.FSB").as_std_path());
+    (dir, root)
+}
+
+fn poner_archivo(path: &Utf8Path) {
+    fs::remove_dir_all(path.as_std_path()).expect("sacar carpeta");
+    fs::write(path.as_std_path(), b"no es carpeta").expect("archivo");
+}
+
+fn nota_de_carpeta<'a>(data: &'a DataRoot, nombre: &str) -> &'a FolderDiagnostic {
+    data.diagnostics()
+        .iter()
+        .find(|note| note.path.file_name() == Some(nombre))
+        .unwrap_or_else(|| panic!("{nombre} no está en {:?}", data.diagnostics()))
+}
+
+fn assert_welcome(data: &DataRoot) {
+    let id = ShowId::new("default").expect("id");
+    let show = data.read_show(&id).expect("Welcome");
+    assert!(show.path.as_str().ends_with("Welcome.show"));
+    assert_eq!(show.name.as_deref(), Some("Welcome"));
+    let loaded = data.load_show(&id).expect("carga Welcome");
+    assert_eq!(loaded.file.id.as_str(), "default");
+}
+
+fn assert_biblia(data: &DataRoot) {
+    let bible = data.read_bible("ba68940aaa8").expect("RV1909");
+    assert!(bible.path.as_str().ends_with("RV1909 muestra.fsb"));
+    data.load_bible("ba68940aaa8").expect("carga la biblia");
+}
+
+fn assert_proyectos(data: &DataRoot) {
+    let example = data.read_project("default").expect("Example");
+    assert_eq!(example.name, Some("Example"));
+    let culto = data.read_project("96815fc992d").expect("culto");
+    assert_eq!(culto.name, Some("Culto de prueba"));
+}
+
+fn bom_sobre_welcome() {
+    let (_dir, root) = copia_fixture();
+    let welcome =
+        fs::read(root.join(SHOWS_FOLDER).join("Welcome.show").as_std_path()).expect("Welcome.show");
+    let mut bytes = vec![0xEF, 0xBB, 0xBF];
+    bytes.extend_from_slice(&welcome);
+    escribe(&root.join(SHOWS_FOLDER).join("bom.show"), &bytes);
+    let data = open_root(&root).expect("el BOM no tira la carpeta");
+    let bom = data
+        .list_shows()
+        .iter()
+        .find(|show| show.file_name == "bom.show")
+        .expect("bom.show está en la lista");
+    assert!(bom.id.is_none());
+    assert!(bom.error.is_none());
+    assert_eq!(bom.name.as_deref(), Some("bom"));
+    assert!(
+        bom.diagnostics.iter().any(|note| {
+            note.kind == DiagnosticKind::LeadingBom && note.message.contains("files.ts:1377")
+        }),
+        "{:?}",
+        bom.diagnostics
+    );
+    assert_welcome(&data);
+    assert_biblia(&data);
+    assert_proyectos(&data);
+    assert!(data.diagnostics().is_empty());
+}
+
+fn seccion_como_archivo(nombre: &str) {
+    let (_dir, root) = copia_fixture();
+    poner_archivo(&root.join(nombre));
+    let data = open_root(&root).expect("una sección que es archivo no tira la raíz");
+    let nota = nota_de_carpeta(&data, nombre);
+    assert_eq!(nota.failure.kind, ErrorKind::NotADirectory);
+    assert_eq!(nota.failure.message, "no es una carpeta");
+    match nombre {
+        SHOWS_FOLDER => {
+            assert!(data.list_shows().is_empty());
+            assert_biblia(&data);
+            assert_proyectos(&data);
+        }
+        BIBLES_FOLDER => {
+            assert!(data.list_bibles().is_empty());
+            assert_welcome(&data);
+            assert_proyectos(&data);
+        }
+        CONFIG_FOLDER => {
+            assert!(matches!(data.projects(), Document::Missing));
+            assert_welcome(&data);
+            assert_biblia(&data);
+        }
+        _ => panic!("sección {nombre}"),
+    }
+}
+
+#[cfg(unix)]
+fn shows_sin_permisos() {
+    use std::os::unix::fs::PermissionsExt;
+    if corre_como_root() {
+        return;
+    }
+    let (_dir, root) = copia_fixture();
+    let shows = root.join(SHOWS_FOLDER);
+    let _restaurar = Restaurar(shows.clone());
+    let mut perms = fs::metadata(shows.as_std_path())
+        .expect("meta")
+        .permissions();
+    perms.set_mode(0o000);
+    fs::set_permissions(shows.as_std_path(), perms).expect("chmod");
+    if fs::read_dir(shows.as_std_path()).is_ok() {
+        return;
+    }
+    let data = open_root(&root).expect("Shows sin permisos no tira la raíz");
+    assert!(data.list_shows().is_empty());
+    let nota = nota_de_carpeta(&data, SHOWS_FOLDER);
+    assert_eq!(nota.failure.kind, ErrorKind::PermissionDenied);
+    assert_biblia(&data);
+    assert_proyectos(&data);
 }
 
 /// Carpeta real de FreeShow. `IH_FREESHOW_DATA` es el data path, sin pasos

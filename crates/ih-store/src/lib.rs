@@ -98,10 +98,13 @@
 //! # Ids y nombres
 //!
 //! `open_root` no arma el árbol. De cada show y cada biblia lee hasta el
-//! `id` y el primer `name` string del objeto de arriba (bloques de 8 KiB,
-//! y corta ahí). Un `name` adentro de `slides` o de `books` no cuenta.
-//! Si el objeto trae dos `name` en la raíz, el índice se queda con el
-//! primero; el parseo completo, en `load_show` / `load_bible`, es last-wins.
+//! `id` y el primer `name` string no vacío del objeto de arriba (bloques de
+//! 8 KiB, y corta ahí). Un `name` `""` no corta: se sigue, porque
+//! `JSON.parse` (`files.ts:1377`) se queda con la última clave. Un `name`
+//! adentro de `slides` o de `books` no cuenta. Si el objeto trae dos `name`
+//! no vacíos en la raíz, el índice se queda con el primero y FreeShow con
+//! el último (M24). El parseo completo, en `load_show` / `load_bible`, es
+//! last-wins.
 //! Un par `\uD83D\uDE4C` se lee igual que el parser completo. Un surrogate
 //! suelto en el `name` no tira el id: el nombre del registro es el tallo y
 //! queda un [`ih_model::DiagnosticKind::NameFallback`].
