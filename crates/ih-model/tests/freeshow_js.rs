@@ -202,16 +202,17 @@ fn f64_fields_match_json_stringify() {
 #[test]
 fn integer_above_mantissa_in_extra_matches_json_stringify_and_u64_stays_exact() {
     // Medido en Node: `JSON.stringify(JSON.parse("9007199254740993"))` es
-    // `9007199254740992`. En `extra` sale así. El campo `u64` se queda con
-    // todos los dígitos. JS también lo escribe como entero, así que los dos
-    // documentos no son `semantic_eq`: son enteros distintos. El cruce
-    // u64/f64, aparte, sí los considera el mismo número.
+    // `9007199254740992`. El entero entró en `u64`, así que `extra` y el
+    // campo tipado salen con `to_string()`, no con esa grafía. JS también lo
+    // escribe como entero, así que los dos documentos no son `semantic_eq`:
+    // son enteros distintos. El cruce u64/f64, aparte, sí los considera el
+    // mismo número.
     let input =
         r#"["id",{"futureField":9007199254740993,"timestamps":{"created":9007199254740993}}]"#;
     let js = r#"["id",{"futureField":9007199254740992,"timestamps":{"created":9007199254740992}}]"#;
     let rust = rewrite(input.as_bytes());
     assert!(rust.contains("\"created\":9007199254740993"), "{rust}");
-    assert!(rust.contains("\"futureField\":9007199254740992"), "{rust}");
+    assert!(rust.contains("\"futureField\":9007199254740993"), "{rust}");
     assert_ne!(rust, js);
     let rust_value: Value = serde_json::from_str(&rust).unwrap();
     let js_value: Value = serde_json::from_str(js).unwrap();

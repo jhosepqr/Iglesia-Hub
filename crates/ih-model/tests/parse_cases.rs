@@ -175,7 +175,12 @@ fn tuple_extra_elements() {
     let bytes = br#"["id-1",{"name":"con cola"},{"keep":true},"nota"]"#;
     let (file, _) = round_trip(bytes);
     assert_eq!(file.extra_elements.len(), 2);
-    assert_eq!(file.extra_elements[0]["keep"], true);
+    assert_eq!(
+        file.extra_elements[0]
+            .get("keep")
+            .and_then(|value| value.as_bool()),
+        Some(true)
+    );
     assert_eq!(file.extra_elements[1], "nota");
 }
 

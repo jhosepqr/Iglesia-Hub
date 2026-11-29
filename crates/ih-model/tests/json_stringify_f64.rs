@@ -89,7 +89,6 @@ fn exact_powers_of_two_keep_every_digit() {
 }
 
 #[test]
-#[ignore = "falla: extra y Value guardan 9007199254740993 como 9007199254740992; el u64 no exacto en f64 pasa por ryu-js"]
 fn two_to_the_53_plus_one_keeps_every_digit() {
     let token = "9007199254740993";
     let extra = format!(r#"["id",{{"zz":{token}}}]"#);
@@ -130,7 +129,6 @@ fn integers_outside_u64_follow_json_stringify() {
 }
 
 #[test]
-#[ignore = "falla: Index<&str> de JsonValue paniquea si la clave no está"]
 fn json_value_index_missing_key_does_not_panic() {
     let value = JsonValue::from(serde_json::json!({"presente": 1}));
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -5,7 +5,7 @@
 //! Node escribe, no los bytes de entrada. `34000e0040000` es la excepción:
 //! no entra en `f64`, el subárbol queda en crudo y sale byte a byte.
 
-use ih_model::{DiagnosticKind, parse_show, write_show};
+use ih_model::{DiagnosticKind, JsonValue, parse_show, write_show};
 
 fn saved(input: &str) -> String {
     let bytes = input.as_bytes();
@@ -47,6 +47,53 @@ fn saved_numbers_match_json_stringify_in_f64_extra_and_value() {
             format!(r#"["id",{{"slides":{{"s":{{"items":[{{"fromTime":{expected}}}]}}}}}}]"#);
         assert_eq!(saved(&value), value_expected, "value {input}");
     }
+}
+
+/// Bytes guardados, no el valor parseado. El token esperado es `to_string()`
+/// del entero: 2^53+1, 2^60, `u64::MAX` e `i64::MIN`.
+#[test]
+fn saved_integer_bytes_stay_exact_in_extra_value_and_timestamps() {
+    let tokens = [
+        ((1_u64 << 53) + 1).to_string(),
+        (1_u64 << 60).to_string(),
+        u64::MAX.to_string(),
+        i64::MIN.to_string(),
+    ];
+    for token in &tokens {
+        let extra = format!(r#"["id",{{"zz":{token}}}]"#);
+        assert_eq!(saved(&extra), extra, "extra {token}");
+
+        let value = format!(r#"["id",{{"slides":{{"s":{{"items":[{{"fromTime":{token}}}]}}}}}}]"#);
+        let value_expected =
+            format!(r#"["id",{{"slides":{{"s":{{"items":[{{"fromTime":{token}}}]}}}}}}]"#);
+        assert_eq!(saved(&value), value_expected, "value {token}");
+
+        let timestamps = format!(r#"["id",{{"timestamps":{{"created":{token}}}}}]"#);
+        assert_eq!(saved(&timestamps), timestamps, "timestamps {token}");
+    }
+}
+
+#[test]
+fn json_value_get_missing_key_is_none() {
+    let nested = parse_show(br#"["id",{"zz":{"a":1,"b":{"c":2}}}]"#).unwrap();
+    let zz = nested.show.extra.get("zz").unwrap();
+    assert_eq!(zz.get("a").and_then(JsonValue::as_i64), Some(1));
+    assert_eq!(
+        zz.get("b")
+            .and_then(|value| value.get("c"))
+            .and_then(JsonValue::as_i64),
+        Some(2)
+    );
+    assert!(zz.get("no-esta").is_none());
+
+    let scalar = parse_show(br#"["id",{"zz":1}]"#).unwrap();
+    assert!(scalar.show.extra.get("zz").unwrap().get("a").is_none());
+
+    let split = parse_show(br#"["id",{"zz":{"a":1,"b":34000e0040000}}]"#).unwrap();
+    let zz = split.show.extra.get("zz").unwrap();
+    assert_eq!(zz.get("a").and_then(JsonValue::as_i64), Some(1));
+    assert!(matches!(zz.get("b"), Some(JsonValue::Raw(_))));
+    assert!(zz.get("no-esta").is_none());
 }
 
 #[test]

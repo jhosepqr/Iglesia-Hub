@@ -1,8 +1,9 @@
 //! JSON de `extra` y de los campos `any`.
 //!
-//! Al guardar, cada número sale como `JSON.stringify`. Si el token no entra
-//! en `f64` (`34000e0040000`), el subárbol que lo contiene queda en crudo y
-//! se reescribe byte a byte. `#[serde(flatten)]` no sirve para eso: bufferiza
+//! Al guardar, un entero que entró en `u64` o `i64` sale con `to_string()`.
+//! Un `f64` sale como `JSON.stringify`. Si el token no entra en `f64`
+//! (`34000e0040000`), el subárbol que lo contiene queda en crudo y se
+//! reescribe byte a byte. `#[serde(flatten)]` no sirve para eso: bufferiza
 //! el número y rechaza el archivo antes de que este tipo lo vea. El objeto se
 //! lee aparte, campo por campo, desde tokens crudos.
 
@@ -68,11 +69,21 @@ impl JsonValue {
             Self::Raw(_) | Self::Array(_) | Self::Object(_) => None,
         }
     }
+
+    /// La clave en un objeto, si está. Un escalar, un array, un crudo o una
+    /// clave que no está devuelven `None`. No entra en pánico.
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<&JsonValue> {
+        match self {
+            Self::Object(map) => map.get(key),
+            Self::Value(_) | Self::Raw(_) | Self::Array(_) => None,
+        }
+    }
 }
 
 impl From<Value> for JsonValue {
     fn from(value: Value) -> Self {
-        Self::Value(value)
+        promote(value)
     }
 }
 
@@ -162,22 +173,23 @@ impl PartialEq<bool> for JsonValue {
     }
 }
 
-impl PartialEq<i32> for JsonValue {
-    fn eq(&self, other: &i32) -> bool {
-        self.as_i64() == Some(i64::from(*other))
-    }
-}
-
 impl Index<&str> for JsonValue {
     type Output = Value;
 
-    fn index(&self, index: &str) -> &Self::Output {
-        match self {
-            Self::Value(Value::Object(map)) => &map[index],
-            Self::Value(_) | Self::Raw(_) | Self::Array(_) | Self::Object(_) => {
-                panic!("este JSON no es un objeto de valores")
-            }
+    /// Una clave que no está, o un valor que no es un objeto de escalares,
+    /// devuelve `null`. No entra en pánico. `get` es el que distingue ausencia.
+    fn index(&self, index: &str) -> &Value {
+        static NULL: Value = Value::Null;
+        match self.get(index) {
+            Some(Self::Value(value)) => value,
+            Some(Self::Raw(_) | Self::Array(_) | Self::Object(_)) | None => &NULL,
         }
+    }
+}
+
+impl PartialEq<i32> for JsonValue {
+    fn eq(&self, other: &i32) -> bool {
+        self.as_i64() == Some(i64::from(*other))
     }
 }
 
@@ -197,11 +209,29 @@ where
 
 fn parse_json_value(token: &str) -> Result<JsonValue, serde_json::Error> {
     match serde_json::from_str::<Value>(token) {
-        Ok(value) => Ok(JsonValue::Value(value)),
+        Ok(value) => Ok(promote(value)),
         Err(error) if error.to_string().contains("number out of range") => {
             recover_out_of_range(token)
         }
         Err(error) => Err(error),
+    }
+}
+
+/// Objetos y arrays quedan en las variantes que `get` puede recorrer. Un
+/// `Value::Object` no puede prestar un `&JsonValue`.
+fn promote(value: Value) -> JsonValue {
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
+            JsonValue::Value(value)
+        }
+        Value::Array(items) => JsonValue::Array(items.into_iter().map(promote).collect()),
+        Value::Object(map) => {
+            let mut object = IndexMap::with_capacity(map.len());
+            for (key, child) in map {
+                object.insert(key, promote(child));
+            }
+            JsonValue::Object(object)
+        }
     }
 }
 

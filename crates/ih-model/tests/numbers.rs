@@ -199,7 +199,7 @@ fn u64_above_mantissa_stays_exact() {
         "{written}"
     );
     assert!(
-        has_field_token(&written, "futureField", "9007199254740992"),
+        has_field_token(&written, "futureField", "9007199254740993"),
         "{written}"
     );
     assert!(!written.contains("9007199254740993.0"), "{written}");

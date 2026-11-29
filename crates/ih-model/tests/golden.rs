@@ -115,7 +115,12 @@ fn show_welcome_matches_create_default_show() {
 #[test]
 fn unknown_field_roundtrip() {
     let (file, text) = round_trip(&fixture("show-unknown.show"));
-    assert_eq!(file.show.extra["futureField"]["note"], "ñ");
+    assert_eq!(
+        file.show.extra["futureField"]
+            .get("note")
+            .and_then(|value| value.as_str()),
+        Some("ñ")
+    );
     let slide = file.show.slides.as_ref().unwrap().as_valid().unwrap()["one"]
         .as_valid()
         .unwrap();
@@ -123,7 +128,12 @@ fn unknown_field_roundtrip() {
     let item = slide.items.as_ref().unwrap().as_valid().unwrap()[0]
         .as_valid()
         .unwrap();
-    assert_eq!(item.extra["futureField"]["n"], 1);
+    assert_eq!(
+        item.extra["futureField"]
+            .get("n")
+            .and_then(|value| value.as_i64()),
+        Some(1)
+    );
     assert!(text.contains("\"futureField\""), "{text}");
 }
 

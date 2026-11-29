@@ -1,8 +1,11 @@
-//! Grafía de `JSON.stringify` / `Number.prototype.toString`.
+//! Grafía al guardar.
 //!
-//! `ryu-js` implementa ese algoritmo. Un cero con signo sale `0`. Un
-//! `f64` no finito no es JSON: sale `null`, que es lo que FreeShow
-//! escribe si el valor ya era Infinity.
+//! Un entero que serde_json guardó como `u64` o `i64` sale con
+//! `to_string()`, con todos los dígitos. No se mira si entra exacto en
+//! `f64`: ese chequeo satura (`u64::MAX as f64 as u64` vuelve a ser
+//! `u64::MAX`) y además no es la grafía de JS. `ryu-js` queda solo para
+//! los `f64`. Un cero con signo sale `0`. Un `f64` no finito no es JSON:
+//! sale `null`, que es lo que FreeShow escribe si el valor ya era Infinity.
 
 use serde_json::Number;
 use serde_json::ser::Formatter;
@@ -11,6 +14,20 @@ use std::io;
 pub(crate) struct JsFormatter;
 
 impl Formatter for JsFormatter {
+    fn write_i64<W>(&mut self, writer: &mut W, value: i64) -> io::Result<()>
+    where
+        W: ?Sized + io::Write,
+    {
+        writer.write_all(value.to_string().as_bytes())
+    }
+
+    fn write_u64<W>(&mut self, writer: &mut W, value: u64) -> io::Result<()>
+    where
+        W: ?Sized + io::Write,
+    {
+        writer.write_all(value.to_string().as_bytes())
+    }
+
     fn write_f32<W>(&mut self, writer: &mut W, value: f32) -> io::Result<()>
     where
         W: ?Sized + io::Write,
@@ -37,33 +54,20 @@ pub(crate) fn format_f64(value: f64) -> String {
     buffer.format_finite(value).to_owned()
 }
 
-/// Entero exacto en `f64` con todos sus dígitos. Si no entra exacto, la
-/// grafía es la del `f64` (lo que hace `JSON.stringify`).
+/// Entero (`u64`/`i64`) con `to_string()`. Un `f64` con `JSON.stringify`.
+///
+/// `as_u64` / `as_i64` solo responden si el número quedó guardado como
+/// entero. `18446744073709552000` no entra en `u64`, queda en `f64` y
+/// sigue por `ryu-js`.
 pub(crate) fn js_number_token(number: &Number) -> String {
     if let Some(value) = number.as_u64() {
-        if u64_exact_in_f64(value) {
-            return value.to_string();
-        }
-        return format_f64(value as f64);
+        return value.to_string();
     }
     if let Some(value) = number.as_i64() {
-        if i64_exact_in_f64(value) {
-            return value.to_string();
-        }
-        return format_f64(value as f64);
+        return value.to_string();
     }
     match number.as_f64() {
         Some(value) => format_f64(value),
         None => number.to_string(),
     }
-}
-
-fn u64_exact_in_f64(value: u64) -> bool {
-    let as_float = value as f64;
-    as_float.is_finite() && as_float as u64 == value
-}
-
-fn i64_exact_in_f64(value: i64) -> bool {
-    let as_float = value as f64;
-    as_float.is_finite() && as_float as i64 == value
 }
