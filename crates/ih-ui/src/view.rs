@@ -579,7 +579,7 @@ impl Console {
         });
         div()
             .id("audio")
-            .w(px(320.))
+            .w(px(420.))
             .flex_shrink_0()
             .flex()
             .flex_col()
