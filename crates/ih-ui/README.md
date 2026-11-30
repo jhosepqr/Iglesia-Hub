@@ -36,3 +36,19 @@ En Windows el binario no abre consola. Si se cae, el panic queda en `%TEMP%\ih-u
 ## Proyección de texto
 
 «Proyección» abre una ventana independiente. Puedes moverla a otra pantalla y usar F11 para alternar pantalla completa. «Mandar a programa» actualiza el texto proyectado y «Negro/Limpiar» vuelve a negro. Por ahora esta ventana presenta texto y aplica los cambios por corte.
+
+## Proyectos y edición
+
+«Proyectos» lista los proyectos de la carpeta FreeShow. Al abrir uno, la consola usa `ih-core` para recorrer sus ítems y diapositivas con las flechas o los botones Anterior y Siguiente. Seleccionar una tarjeta de la biblioteca vuelve a la vista individual. Los proyectos se cargan en memoria al abrirlos. Vuelve a abrir el proyecto para incorporar cambios externos o una edición guardada durante la sesión.
+
+Al cargar una presentación desde la biblioteca, «Editar presentación» abre su título y sus fragmentos de texto en una ventana adicional. Ctrl+A selecciona el contenido del campo. Usa Anterior y Siguiente para cambiar de campo, Deshacer y Rehacer para recorrer el historial y Guardar o Ctrl+S para escribir. Guardar actualiza la biblioteca y la previa. El contenido que ya está en programa se cambia con un nuevo envío.
+
+## Medios y control local
+
+Los ítems de imagen se muestran en la previa y pasan a programa al enviarlos. Para los ítems de video locales, instala FFmpeg. El video se decodifica una vez en segundo plano a 640×360 y se muestra en las ventanas de proyección con la proporción original. Esta salida de video es silenciosa. Los clips de audio independientes se reproducen con FFplay al enviarlos a programa y se detienen al limpiar o cambiar de fuente. Los faders de la consola siguen siendo demostrativos. Se puede elegir la ruta de los ejecutables con `IH_FFMPEG` e `IH_FFPLAY`.
+
+«Otra salida» abre otra ventana con el mismo programa y usa los mismos cuadros del video. Puedes moverlas manualmente a pantallas distintas. Todavía falta validar monitores físicos y DPI mixto en Windows.
+
+Configura `IH_REMOTE_PORT=8765` al iniciar para habilitar el control en un navegador de la **misma computadora**. La consola indica la dirección local. Desde allí se pueden ver la previa y el programa y enviar los comandos Anterior, Siguiente, Enviar y Negro.
+
+Al cargar una Biblia, «Consultar Biblia» abre una búsqueda por referencia completa o por texto. Haz clic en un resultado para enviarlo a la previa y usa «Mandar a programa» cuando quieras proyectarlo.

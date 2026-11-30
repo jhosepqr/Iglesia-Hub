@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 use std::io::Write;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use camino::Utf8PathBuf;
@@ -23,11 +23,16 @@ use gpui::{
 use ih_store::SearchIndex;
 
 use crate::library::{Apply, Choice, ItemKind, Library, Phase};
+mod bible;
+mod editor;
+mod projects;
 use crate::size::{WindowMode, WindowSize};
 use crate::state::{
     ConsoleState, Layer, METER_BAR_PX, METER_TICK, Mixer, Monitor, Picture, drag_follows,
     format_db, grab_after, meter_bar_px, meter_bars_moved, meter_is_live, meter_levels,
 };
+use editor::EditorWindow;
+use projects::ProjectPanel;
 
 const CANVAS: u32 = 0x12141a;
 const PANEL: u32 = 0x1c1f27;
@@ -48,14 +53,26 @@ const FADER_COL_H: f32 = 18.0 + 8.0 + 18.0 + 8.0 + TRACK + 8.0 + 44.0;
 
 pub struct Console {
     state: ConsoleState,
+    projects: ProjectPanel,
     library: Library,
     focus: FocusHandle,
-    output: Option<WindowHandle<Projection>>,
+    outputs: Vec<WindowHandle<Projection>>,
+    editor: Option<WindowHandle<EditorWindow>>,
+    scripture: Option<WindowHandle<bible::ScriptureWindow>>,
+    editor_error: Option<String>,
     output_error: Option<String>,
+    video: Option<gpui::Task<()>>,
+    video_frame: Option<Arc<gpui::RenderImage>>,
+    video_error: Option<String>,
+    audio: Option<gpui::Task<()>>,
+    remote: Option<ih_net::Remote>,
+    remote_error: Option<String>,
+    audio_error: Option<String>,
     search_focus: FocusHandle,
     search_text: String,
     search_index: Option<SearchIndex>,
     search_pending: bool,
+    search_epoch: u64,
     search_result: Option<Result<HashSet<String>, String>>,
     armed: bool,
     started: Instant,
@@ -197,6 +214,7 @@ impl Console {
     fn new(cx: &mut Context<Self>, muted: bool, data: Option<Utf8PathBuf>) -> Self {
         let library = open_library(data);
         let folder = library.folder_label();
+        let projects = ProjectPanel::new(library.project_choices());
         let console = cx.weak_entity();
         let header = cx.new(|_| Header { folder });
         let board = cx.new(|_| Board {
@@ -208,16 +226,58 @@ impl Console {
         if muted {
             state.mute_all();
         }
+        let (remote, remote_error) = match std::env::var("IH_REMOTE_PORT") {
+            Ok(port) => match port
+                .parse()
+                .map_err(|error: std::num::ParseIntError| error.to_string())
+                .and_then(|port| ih_net::Remote::start(port).map_err(|error| error.to_string()))
+            {
+                Ok((remote, actions)) => {
+                    Self::listen_remote(actions, cx);
+                    remote.update(remote_stage(&state));
+                    (Some(remote), None)
+                }
+                Err(error) => (
+                    None,
+                    Some(format!("No se pudo iniciar el control local: {error}")),
+                ),
+            },
+            Err(_) => (None, None),
+        };
+        cx.on_release(|console, cx| {
+            for handle in console.outputs.drain(..) {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            }
+            if let Some(editor) = console.editor.take() {
+                let _ = editor.update(cx, |_, window, _| window.remove_window());
+            }
+            if let Some(scripture) = console.scripture.take() {
+                let _ = scripture.update(cx, |_, window, _| window.remove_window());
+            }
+        })
+        .detach();
         Self {
             state,
+            projects,
             library,
             focus: cx.focus_handle(),
-            output: None,
+            outputs: Vec::new(),
+            video: None,
+            video_frame: None,
+            video_error: None,
+            editor: None,
+            scripture: None,
+            editor_error: None,
             output_error: None,
+            audio: None,
+            remote,
+            remote_error,
+            audio_error: None,
             search_focus: cx.focus_handle(),
             search_text: String::new(),
             search_index: None,
             search_pending: false,
+            search_epoch: 0,
             search_result: None,
             armed: false,
             started: Instant::now(),
@@ -227,6 +287,45 @@ impl Console {
             faders,
             meter,
         }
+    }
+
+    fn listen_remote(
+        mut actions: tokio::sync::mpsc::Receiver<ih_net::Action>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            while let Some(action) = actions.recv().await {
+                if this
+                    .update(cx, |console, cx| {
+                        match action {
+                            ih_net::Action::Previous | ih_net::Action::Next => {
+                                let previous = action == ih_net::Action::Previous;
+                                if console.projects.is_active() {
+                                    let direction = if previous {
+                                        ih_core::Direction::Previous
+                                    } else {
+                                        ih_core::Direction::Next
+                                    };
+                                    console.step_project(direction, cx);
+                                } else if previous {
+                                    console.state.preview_prev();
+                                } else {
+                                    console.state.preview_next();
+                                }
+                            }
+                            ih_net::Action::Take => console.take_preview(cx),
+                            ih_net::Action::Black => console.clear_program(),
+                        }
+                        console.wake_stage(cx);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn elapsed(&self) -> Duration {
@@ -270,6 +369,17 @@ impl Console {
         }
         if event.keystroke.modifiers.modified() {
             return;
+        }
+        if self.projects.is_active() {
+            let direction = match key.key.as_str() {
+                "left" => Some(ih_core::Direction::Previous),
+                "right" => Some(ih_core::Direction::Next),
+                _ => None,
+            };
+            if let Some(direction) = direction {
+                self.step_project(direction, cx);
+                return;
+            }
         }
         let moved = match event.keystroke.key.as_str() {
             "left" => self.state.preview_prev(),
@@ -327,6 +437,7 @@ impl Console {
         self.search_pending = true;
         self.search_result = None;
         let index = self.search_index.take();
+        let epoch = self.search_epoch;
         self.wake_stage(cx);
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -345,9 +456,11 @@ impl Console {
             let (index, result, query) = task.await;
             this.update(cx, |console, cx| {
                 console.search_pending = false;
-                console.search_index = index;
-                if console.search_text.trim() == query {
-                    console.search_result = Some(result);
+                if console.search_epoch == epoch {
+                    console.search_index = index;
+                    if console.search_text.trim() == query {
+                        console.search_result = Some(result);
+                    }
                 }
                 console.wake_stage(cx);
                 cx.notify();
@@ -364,6 +477,10 @@ impl Console {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.projects.is_pending() {
+            return;
+        }
+        self.projects.leave();
         let take = clicks >= 2;
         match self.library.select(index, take) {
             Choice::Ignored | Choice::Kept => {}
@@ -372,9 +489,7 @@ impl Console {
                 self.spawn_load(job, cx);
             }
             Choice::TakeNow => {
-                if self.state.take_at(self.elapsed()) {
-                    self.library.mark_on_air();
-                }
+                self.take_preview(cx);
             }
             Choice::Unloadable => {
                 self.state.clear_preview();
@@ -403,8 +518,8 @@ impl Console {
             Apply::Loaded { take } => {
                 if let Some(piece) = self.library.playback() {
                     self.state.install_preview(piece);
-                    if take && self.state.take_at(self.elapsed()) {
-                        self.library.mark_on_air();
+                    if take {
+                        self.take_preview(cx);
                     }
                 }
                 self.wake_stage(cx);
@@ -419,35 +534,154 @@ impl Console {
     }
 
     fn on_take(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.take_at(self.elapsed()) {
+        self.take_preview(cx);
+        self.focus.focus(window);
+        self.wake_stage(cx);
+        cx.notify();
+    }
+
+    fn take_preview(&mut self, cx: &mut Context<Self>) {
+        if self.projects.is_pending() || !self.state.take_at(self.elapsed()) {
+            return;
+        }
+        if self.projects.is_active() {
+            self.library.clear_aired();
+        } else {
             self.library.mark_on_air();
         }
-        self.focus.focus(window);
+
+        self.video = None;
+        self.video_frame = None;
+        self.video_error = None;
+        if let Monitor::Video(path) = self.state.program_monitor() {
+            self.video = Some(cx.spawn(async move |this, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { ih_media::VideoPlayback::open(&path) })
+                    .await;
+                let (_playback, mut updates) = match result {
+                    Ok(result) => result,
+                    Err(error) => {
+                        let _ = this.update(cx, |console, cx| {
+                            console.video_failed(error.to_string(), cx)
+                        });
+                        return;
+                    }
+                };
+                while updates.changed().await.is_ok() {
+                    let update = updates.borrow_and_update().clone();
+                    if this
+                        .update(cx, |console, cx| match update {
+                            Some(ih_media::VideoUpdate::Frame(bytes)) => {
+                                if let Some(image) = image::RgbaImage::from_raw(
+                                    ih_media::WIDTH,
+                                    ih_media::HEIGHT,
+                                    bytes.to_vec(),
+                                ) {
+                                    console.video_frame = Some(Arc::new(gpui::RenderImage::new([
+                                        image::Frame::new(image),
+                                    ])));
+                                    console.wake_outputs(cx);
+                                }
+                            }
+                            Some(ih_media::VideoUpdate::Failed(error)) => {
+                                console.video_failed(error, cx)
+                            }
+                            Some(ih_media::VideoUpdate::Finished) | None => {}
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            }));
+        }
+        self.audio = None;
+        self.audio_error = None;
+        if let Monitor::Audio(path) = self.state.program_monitor() {
+            self.audio = Some(cx.spawn(async move |this, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { ih_media::AudioPlayback::open(&path) })
+                    .await;
+                let mut player = match result {
+                    Ok(player) => player,
+                    Err(error) => {
+                        let _ = this.update(cx, |console, cx| {
+                            console.audio_failed(error.to_string(), cx)
+                        });
+                        return;
+                    }
+                };
+                loop {
+                    match player.status() {
+                        Ok(Some(status)) if status.success() => return,
+                        Ok(Some(status)) => {
+                            let _ = this.update(cx, |console, cx| {
+                                console.audio_failed(status.to_string(), cx)
+                            });
+                            return;
+                        }
+                        Err(error) => {
+                            let _ = this.update(cx, |console, cx| {
+                                console.audio_failed(error.to_string(), cx)
+                            });
+                            return;
+                        }
+                        Ok(None) => {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(100))
+                                .await
+                        }
+                    }
+                }
+            }));
+        }
+    }
+
+    fn video_failed(&mut self, error: String, cx: &mut Context<Self>) {
+        self.video_error = Some(format!("No se pudo reproducir el video: {error}"));
+        self.video_frame = None;
+        self.wake_stage(cx);
+        cx.notify();
+    }
+
+    fn audio_failed(&mut self, error: String, cx: &mut Context<Self>) {
+        self.audio_error = Some(format!("No se pudo reproducir el audio: {error}"));
         self.wake_stage(cx);
         cx.notify();
     }
 
     fn on_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.state.clear_at(self.elapsed());
-        self.library.clear_aired();
+        self.clear_program();
         self.focus.focus(window);
         self.wake_stage(cx);
         cx.notify();
     }
 
-    fn open_output(&mut self, cx: &mut Context<Self>) {
-        if let Some(handle) = self.output
-            && handle
-                .update(cx, |projection, window, _| {
-                    window.activate_window();
-                    projection.focus.focus(window);
-                })
-                .is_ok()
-        {
+    fn clear_program(&mut self) {
+        self.video = None;
+        self.video_frame = None;
+        self.video_error = None;
+        self.audio = None;
+        self.audio_error = None;
+        self.state.clear_at(self.elapsed());
+        self.library.clear_aired();
+    }
+
+    fn open_output(&mut self, another: bool, cx: &mut Context<Self>) {
+        self.outputs
+            .retain(|handle| handle.update(cx, |_, _, _| ()).is_ok());
+        if !another && let Some(handle) = self.outputs.first() {
+            let _ = handle.update(cx, |projection, window, _| {
+                window.activate_window();
+                projection.focus.focus(window);
+            });
             return;
         }
 
         let monitor = self.state.program_monitor();
+        let frame = self.video_frame.clone();
         let mut options = window_options(
             WindowSize {
                 width: 960,
@@ -456,22 +690,31 @@ impl Console {
             cx,
         );
         if let Some(titlebar) = &mut options.titlebar {
-            titlebar.title = Some("Iglesia Hub · Proyección".into());
+            let title = if self.outputs.is_empty() {
+                "Iglesia Hub · Proyección".to_owned()
+            } else {
+                format!("Iglesia Hub · Proyección {}", self.outputs.len() + 1)
+            };
+            titlebar.title = Some(title.into());
         }
         match cx.open_window(options, |window, cx| {
             cx.new(|cx| {
                 let focus = cx.focus_handle();
                 focus.focus(window);
-                Projection { monitor, focus }
+                Projection {
+                    monitor,
+                    focus,
+                    frame,
+                    painted: None,
+                }
             })
         }) {
             Ok(handle) => {
-                self.output = Some(handle);
+                self.outputs.push(handle);
                 self.output_error = None;
             }
             Err(error) => {
-                self.output = None;
-                self.output_error = Some(format!("No se pudo abrir la proyección: {error}"));
+                self.output_error = Some(format!("No se pudo abrir la proyección: {error}"))
             }
         }
         self.wake_stage(cx);
@@ -480,11 +723,19 @@ impl Console {
 
     fn wake_stage(&self, cx: &mut Context<Self>) {
         self.board.update(cx, |_, cx| cx.notify());
-        if let Some(handle) = self.output {
-            let monitor = self.state.program_monitor();
+        if let Some(remote) = &self.remote {
+            remote.update(remote_stage(&self.state));
+        }
+        self.wake_outputs(cx);
+    }
+
+    fn wake_outputs(&self, cx: &mut Context<Self>) {
+        let monitor = self.state.program_monitor();
+        for handle in &self.outputs {
             let _ = handle.update(cx, |projection, _, cx| {
-                if projection.monitor != monitor {
-                    projection.monitor = monitor;
+                if projection.monitor != monitor || projection.frame != self.video_frame {
+                    projection.monitor.clone_from(&monitor);
+                    projection.frame.clone_from(&self.video_frame);
                     cx.notify();
                 }
             });
@@ -496,13 +747,40 @@ impl Console {
     }
 }
 
+fn remote_stage(state: &ConsoleState) -> ih_net::Stage {
+    fn describe(monitor: Monitor) -> String {
+        match monitor {
+            Monitor::Slide { lines, .. } => lines.join("\n"),
+            Monitor::Black => "Negro".to_owned(),
+            Monitor::Empty => String::new(),
+            Monitor::Image(path) | Monitor::Video(path) | Monitor::Audio(path) => path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+        }
+    }
+    ih_net::Stage {
+        preview: describe(state.preview_monitor()),
+        program: describe(state.program_monitor()),
+    }
+}
+
 struct Projection {
     monitor: Monitor,
     focus: FocusHandle,
+    frame: Option<Arc<gpui::RenderImage>>,
+    painted: Option<Arc<gpui::RenderImage>>,
 }
 
 impl Render for Projection {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.painted != self.frame {
+            if let Some(previous) = self.painted.take() {
+                let _ = window.drop_image(previous);
+            }
+            self.painted.clone_from(&self.frame);
+        }
         let mut output = div()
             .id("proyeccion")
             .track_focus(&self.focus)
@@ -533,6 +811,14 @@ impl Render for Projection {
                         line.clone()
                     })
                 }));
+        } else if let Monitor::Image(path) = &self.monitor {
+            output = output.child(projected_image(path));
+        } else if let Some(frame) = &self.frame {
+            output = output.child(
+                gpui::img(frame.clone())
+                    .size_full()
+                    .object_fit(gpui::ObjectFit::Contain),
+            );
         }
         output
     }
@@ -640,7 +926,22 @@ impl Console {
                     .text_color(rgb(MUTED))
                     .child("← y → cambian la diapositiva de la previa"),
             );
-        if let Some(error) = &self.output_error {
+        if let Some(error) = self
+            .output_error
+            .as_ref()
+            .or(self.editor_error.as_ref())
+            .or(self.audio_error.as_ref())
+            .or(self.video_error.as_ref())
+        {
+            column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
+        }
+        if let Some(remote) = &self.remote {
+            column = column.child(div().text_color(rgb(MUTED)).child(format!(
+                "Control local · http://127.0.0.1:{}",
+                remote.port()
+            )));
+        }
+        if let Some(error) = &self.remote_error {
             column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
         }
         if let Some(banner) = self.banner(cx) {
@@ -648,6 +949,27 @@ impl Console {
         }
         if self.library.data_path().is_some() {
             column = column.child(self.search_bar(cx));
+        }
+        if self.library.loaded_show_id().is_some() {
+            column = column.child(action_button(
+                "editar-show",
+                "Editar presentación",
+                CARD,
+                TEXT,
+                cx.listener(|console, _: &MouseDownEvent, _, cx| console.open_editor(cx)),
+            ));
+        }
+        if self.library.loaded_bible().is_some() {
+            column = column.child(action_button(
+                "consulta-biblia",
+                "Consultar Biblia",
+                CARD,
+                TEXT,
+                cx.listener(|console, _: &MouseDownEvent, _, cx| console.open_scripture(cx)),
+            ));
+        }
+        if let Some(panel) = self.project_panel(cx) {
+            column = column.child(panel);
         }
         column.child(cards).into_any_element()
     }
@@ -715,9 +1037,10 @@ impl Console {
     }
 
     fn actions(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
+        let row = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap(px(16.))
             .child(action_button(
@@ -734,7 +1057,7 @@ impl Console {
                 "Proyección",
                 CARD,
                 TEXT,
-                cx.listener(|console, _: &MouseDownEvent, _, cx| console.open_output(cx)),
+                cx.listener(|console, _: &MouseDownEvent, _, cx| console.open_output(false, cx)),
             ))
             .child(action_button(
                 "negro",
@@ -744,8 +1067,19 @@ impl Console {
                 cx.listener(|console, _: &MouseDownEvent, window, cx| {
                     console.on_clear(window, cx);
                 }),
+            ));
+        if self.outputs.is_empty() {
+            row.into_any_element()
+        } else {
+            row.child(action_button(
+                "otra-proyeccion",
+                "Otra salida",
+                CARD,
+                TEXT,
+                cx.listener(|console, _: &MouseDownEvent, _, cx| console.open_output(true, cx)),
             ))
             .into_any_element()
+        }
     }
 
     fn search_bar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1028,7 +1362,7 @@ fn program_frame(picture: &Picture) -> gpui::Div {
 
 fn program_layer(layer: &Layer) -> AnyElement {
     let fill = match &layer.monitor {
-        Monitor::Black => CANVAS,
+        Monitor::Black | Monitor::Image(_) | Monitor::Video(_) | Monitor::Audio(_) => CANVAS,
         Monitor::Empty | Monitor::Slide { .. } => PANEL,
     };
     div()
@@ -1053,7 +1387,7 @@ fn widescreen(mut frame: gpui::Div) -> gpui::Div {
 
 fn frame(accent: u32, content: &Monitor) -> gpui::Div {
     let fill = match content {
-        Monitor::Black => CANVAS,
+        Monitor::Black | Monitor::Image(_) | Monitor::Video(_) | Monitor::Audio(_) => CANVAS,
         Monitor::Empty | Monitor::Slide { .. } => PANEL,
     };
     div()
@@ -1067,8 +1401,35 @@ fn frame(accent: u32, content: &Monitor) -> gpui::Div {
         .child(frame_body(content))
 }
 
+fn projected_image(path: &std::path::Path) -> gpui::Img {
+    gpui::img(path)
+        .size_full()
+        .object_fit(gpui::ObjectFit::Contain)
+}
+
 fn frame_body(content: &Monitor) -> AnyElement {
     match content {
+        Monitor::Image(path) => projected_image(path).into_any_element(),
+        Monitor::Audio(path) => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(format!(
+                "Audio · {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ))
+            .into_any_element(),
+        Monitor::Video(path) => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(format!(
+                "Video · {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ))
+            .into_any_element(),
         Monitor::Empty => div()
             .size_full()
             .flex()

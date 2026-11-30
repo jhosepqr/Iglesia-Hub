@@ -56,6 +56,9 @@ pub enum Monitor {
     Empty,
     /// Programa en negro, después de limpiar o antes del primer envío.
     Black,
+    Image(std::path::PathBuf),
+    Video(std::path::PathBuf),
+    Audio(std::path::PathBuf),
     /// Una diapositiva del show.
     Slide {
         title: String,
@@ -285,8 +288,11 @@ struct Fade {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConsoleState {
     shows: Vec<Show>,
+    initial_shows: usize,
     preview: Option<Slot>,
     program: Option<Slot>,
+    preview_media: Option<Monitor>,
+    program_media: Option<Monitor>,
     fade: Option<Fade>,
     mixer: Mixer,
 }
@@ -295,9 +301,12 @@ impl ConsoleState {
     #[must_use]
     pub fn new(shows: Vec<Show>) -> Self {
         Self {
+            initial_shows: shows.len(),
             shows,
             preview: None,
             program: None,
+            preview_media: None,
+            program_media: None,
             fade: None,
             mixer: Mixer::demo(),
         }
@@ -325,19 +334,23 @@ impl ConsoleState {
 
     #[must_use]
     pub fn preview_monitor(&self) -> Monitor {
-        paint(&self.shows, self.preview, false)
+        self.preview_media
+            .clone()
+            .unwrap_or_else(|| paint(&self.shows, self.preview, false))
     }
 
     #[must_use]
     pub fn program_monitor(&self) -> Monitor {
-        paint(&self.shows, self.program, true)
+        self.program_media
+            .clone()
+            .unwrap_or_else(|| paint(&self.shows, self.program, true))
     }
 
     /// Agrega la pieza cargada y la pone en la previa, en la primera diapositiva.
     ///
-    /// El programa sigue apuntando al índice anterior. Reemplazar el vec
-    /// movería lo que está al aire.
+    /// Reutiliza un slot dinámico libre y conserva el slot al aire.
     pub fn install_preview(&mut self, piece: Piece) {
+        self.preview_media = None;
         let slides = piece
             .slides
             .iter()
@@ -347,18 +360,40 @@ impl ConsoleState {
                 slide(&format!("pieza-{index}"), &slide_piece.group, &lines)
             })
             .collect();
-        self.shows
-            .push(show(&piece.title, &piece.title, &piece.artist, slides));
-        let index = self.shows.len() - 1;
+        let piece = show(&piece.title, &piece.title, &piece.artist, slides);
+        let index = (self.initial_shows..self.shows.len())
+            .find(|&index| self.program.is_none_or(|slot| slot.show != index))
+            .unwrap_or(self.shows.len());
+        if index == self.shows.len() {
+            self.shows.push(piece);
+        } else {
+            self.shows[index] = piece;
+        }
         self.preview = Some(Slot {
             show: index,
             slide: 0,
         });
     }
 
+    pub fn preview_image(&mut self, path: std::path::PathBuf) {
+        self.preview = None;
+        self.preview_media = Some(Monitor::Image(path));
+    }
+
+    pub fn preview_video(&mut self, path: std::path::PathBuf) {
+        self.preview = None;
+        self.preview_media = Some(Monitor::Video(path));
+    }
+
+    pub fn preview_audio(&mut self, path: std::path::PathBuf) {
+        self.preview = None;
+        self.preview_media = Some(Monitor::Audio(path));
+    }
+
     /// Saca la previa. El programa no se toca.
     pub fn clear_preview(&mut self) {
         self.preview = None;
+        self.preview_media = None;
     }
 
     /// Pone el show en la previa, en la primera diapositiva.
@@ -372,17 +407,19 @@ impl ConsoleState {
         if self.preview.is_some_and(|slot| slot.show == show) {
             return true;
         }
+        self.preview_media = None;
         self.preview = Some(Slot { show, slide: 0 });
         true
     }
 
     /// Copia la previa al programa y arranca el fundido. Sin previa, no cambia nada.
     pub fn take_at(&mut self, now: Duration) -> bool {
-        let Some(preview) = self.preview else {
+        if self.preview.is_none() && self.preview_media.is_none() {
             return false;
-        };
+        }
         let from = self.picture(now).layers;
-        self.program = Some(preview);
+        self.program = self.preview;
+        self.program_media.clone_from(&self.preview_media);
         self.fade_to(from, self.program_monitor(), now);
         true
     }
@@ -396,6 +433,7 @@ impl ConsoleState {
     pub fn clear_at(&mut self, now: Duration) {
         let from = self.picture(now).layers;
         self.program = None;
+        self.program_media = None;
         self.fade_to(from, self.program_monitor(), now);
     }
 
@@ -626,7 +664,13 @@ mod tests {
     fn slide_de(monitor: &Monitor) -> (usize, Vec<String>) {
         match monitor {
             Monitor::Slide { index, lines, .. } => (*index, lines.clone()),
-            Monitor::Empty | Monitor::Black => panic!("se esperaba una diapositiva"),
+            Monitor::Empty
+            | Monitor::Black
+            | Monitor::Image(_)
+            | Monitor::Video(_)
+            | Monitor::Audio(_) => {
+                panic!("se esperaba una diapositiva")
+            }
         }
     }
 
@@ -832,7 +876,11 @@ mod tests {
         assert_eq!(
             match estado.preview_monitor() {
                 Monitor::Slide { title, .. } => title,
-                Monitor::Empty | Monitor::Black => String::new(),
+                Monitor::Empty
+                | Monitor::Black
+                | Monitor::Image(_)
+                | Monitor::Video(_)
+                | Monitor::Audio(_) => String::new(),
             },
             "suelto"
         );
@@ -880,7 +928,14 @@ mod tests {
     fn linea(picture: &Picture, index: usize) -> Option<&str> {
         match picture.layers.get(index).map(|layer| &layer.monitor) {
             Some(Monitor::Slide { lines, .. }) => lines.first().map(String::as_str),
-            Some(Monitor::Empty | Monitor::Black) | None => None,
+            Some(
+                Monitor::Empty
+                | Monitor::Black
+                | Monitor::Image(_)
+                | Monitor::Video(_)
+                | Monitor::Audio(_),
+            )
+            | None => None,
         }
     }
 
@@ -1153,10 +1208,48 @@ mod tests {
                 assert_eq!(title, "Uno");
                 assert_eq!(lines, ["hola".to_owned(), String::new(), "chau".to_owned()]);
             }
-            Monitor::Empty | Monitor::Black => panic!("el programa se vació"),
+            Monitor::Empty
+            | Monitor::Black
+            | Monitor::Image(_)
+            | Monitor::Video(_)
+            | Monitor::Audio(_) => {
+                panic!("el programa se vació")
+            }
         }
         estado.clear_preview();
         assert!(estado.preview_slot().is_none());
         assert_eq!(estado.program_slot().map(|slot| slot.show), Some(0));
+    }
+}
+
+#[cfg(test)]
+mod media_tests {
+    use super::{ConsoleState, Monitor};
+    use crate::library::{Piece, PieceSlide};
+    use std::path::PathBuf;
+
+    #[test]
+    fn cambiar_previa_no_reemplaza_programa_y_la_memoria_de_piezas_no_crece() {
+        let mut console = ConsoleState::new(Vec::new());
+        for index in 0..50 {
+            console.install_preview(Piece {
+                title: index.to_string(),
+                artist: String::new(),
+                slides: vec![PieceSlide {
+                    group: String::new(),
+                    lines: vec![index.to_string()],
+                }],
+            });
+            assert!(console.take());
+        }
+        assert_eq!(console.shows().len(), 2);
+        let before = console.program_monitor();
+        let path = PathBuf::from("clip.mp4");
+        console.preview_video(path.clone());
+        assert_eq!(console.program_monitor(), before);
+        assert!(console.take());
+        assert_eq!(console.program_monitor(), Monitor::Video(path));
+        console.clear();
+        assert_eq!(console.program_monitor(), Monitor::Black);
     }
 }

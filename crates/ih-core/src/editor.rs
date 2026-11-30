@@ -52,6 +52,55 @@ impl ShowEditor {
         self.document.file.show.name.typed().map(String::as_str)
     }
 
+    /// Fragmentos editables en orden de archivo.
+    pub fn text_addresses(&self) -> Vec<TextAddress> {
+        let mut addresses = Vec::new();
+        let Some(slides) = self.document.file.show.slides.typed() else {
+            return addresses;
+        };
+        for (id, slide) in slides {
+            let Some(items) = slide.as_valid().and_then(|slide| slide.items.typed()) else {
+                continue;
+            };
+            for (item, value) in items.iter().enumerate() {
+                let Some(lines) = value.as_valid().and_then(|value| value.lines.typed()) else {
+                    continue;
+                };
+                for (line, value) in lines.iter().enumerate() {
+                    let Some(runs) = value.as_valid().and_then(|value| value.text.typed()) else {
+                        continue;
+                    };
+                    for (run, value) in runs.iter().enumerate() {
+                        if value.as_valid().is_some() {
+                            addresses.push(TextAddress {
+                                slide: id.clone(),
+                                item,
+                                line,
+                                run,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        addresses
+    }
+
+    pub fn text(&self, address: &TextAddress) -> Option<&str> {
+        let slide = self
+            .document
+            .file
+            .show
+            .slides
+            .typed()?
+            .get(&address.slide)?
+            .as_valid()?;
+        let item = slide.items.typed()?.get(address.item)?.as_valid()?;
+        let line = item.lines.typed()?.get(address.line)?.as_valid()?;
+        let run = line.text.typed()?.get(address.run)?.as_valid()?;
+        run.value.typed().map(String::as_str)
+    }
+
     pub fn rename(&mut self, title: String) {
         self.edit(Field::Title, title);
     }

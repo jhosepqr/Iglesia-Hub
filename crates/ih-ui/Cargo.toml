@@ -10,7 +10,13 @@ repository.workspace = true
 
 [dependencies]
 camino = "1.2.6"
+ih-core = { path = "../ih-core" }
+ih-bible = { path = "../ih-bible" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync"] }
 ih-model = { path = "../ih-model" }
+ih-media = { path = "../ih-media" }
+ih-net = { path = "../ih-net" }
+image = { version = "0.25.10", default-features = false }
 ih-store = { path = "../ih-store" }
 # Pins del rev de GPUI. El comentario del workspace dice por qué son estas
 # dos versiones y no las de crates.io de hoy.

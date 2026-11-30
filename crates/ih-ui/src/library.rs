@@ -117,7 +117,7 @@ pub struct PieceSlide {
 #[derive(Debug)]
 pub enum LoadedBody {
     Show(Box<LoadedShow>),
-    Bible(Box<LoadedBible>),
+    Bible(Arc<LoadedBible>),
 }
 
 /// Pedido que la ventana manda al executor de fondo.
@@ -210,6 +210,36 @@ impl Library {
     #[must_use]
     pub fn cards(&self) -> &[Card] {
         &self.cards
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
+    pub(crate) fn project_choices(&self) -> Vec<(String, String)> {
+        self.root
+            .as_ref()
+            .into_iter()
+            .flat_map(|root| root.list_projects())
+            .filter(|project| project.project.deleted.typed() != Some(&true))
+            .map(|project| {
+                (
+                    project.id.to_owned(),
+                    project.name.unwrap_or(project.id).to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
+    pub(crate) fn clear_selection(&mut self) {
+        self.generation = self.generation.saturating_add(1);
+        self.loaded = None;
+        self.selected = None;
+        self.pending_take = false;
+        for card in &mut self.cards {
+            if matches!(card.phase, Phase::Loading | Phase::Loaded) {
+                card.phase = Phase::Ready;
+                card.slides = None;
+            }
+        }
     }
 
     pub fn data_path(&self) -> Option<&Utf8Path> {
@@ -446,6 +476,22 @@ impl Library {
     }
 
     #[must_use]
+    pub fn loaded_bible(&self) -> Option<&Arc<LoadedBible>> {
+        match self.loaded.as_ref()? {
+            LoadedBody::Bible(bible) => bible.file.bible().as_valid().map(|_| bible),
+            LoadedBody::Show(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn loaded_show_id(&self) -> Option<&str> {
+        match self.loaded.as_ref()? {
+            LoadedBody::Show(show) => Some(&show.file.id),
+            LoadedBody::Bible(_) => None,
+        }
+    }
+
+    #[must_use]
     pub fn loaded_id(&self) -> Option<&str> {
         match self.loaded.as_ref()? {
             LoadedBody::Show(show) => Some(show.file.id.as_str()),
@@ -545,7 +591,7 @@ fn attempt(root: &DataRoot, kind: ItemKind, id: &str) -> Attempt {
         },
         ItemKind::Bible => root
             .load_bible(id)
-            .map(|loaded| LoadedBody::Bible(Box::new(loaded))),
+            .map(|loaded| LoadedBody::Bible(Arc::new(loaded))),
     };
     match result {
         Ok(body) => Attempt::Ok(body),

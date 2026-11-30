@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control local de Iglesia Hub</title>
+<style>
+:root { color-scheme: dark; font-family: system-ui, sans-serif; }
+body { max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+nav { display: flex; gap: .75rem; flex-wrap: wrap; }
+button { padding: .8rem 1rem; font: inherit; }
+pre { white-space: pre-wrap; padding: 1rem; background: #21252c; min-height: 3rem; }
+</style>
+</head>
+<body>
+<h1>Control local</h1>
+<nav aria-label="Control de presentación">
+<button data-action="previous">Anterior</button>
+<button data-action="next">Siguiente</button>
+<button data-action="take">Enviar a programa</button>
+<button data-action="black">Negro</button>
+</nav>
+<h2>Programa</h2><pre id="program"></pre>
+<h2>Previa</h2><pre id="preview"></pre>
+<p id="status" role="status"></p>
+<script>
+const status = document.querySelector('#status');
+async function refresh() {
+  try {
+    const response = await fetch('/stage', {cache: 'no-store'});
+    if (!response.ok) throw new Error();
+    const stage = await response.json();
+    for (const key of ['program', 'preview']) document.getElementById(key).textContent = stage[key];
+  } catch {
+    status.textContent = 'La consola está desconectada.';
+  } finally {
+    setTimeout(refresh, 350);
+  }
+}
+for (const button of document.querySelectorAll('button')) button.addEventListener('click', async () => {
+  try {
+    const response = await fetch('/action', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(button.dataset.action)
+    });
+    if (!response.ok) throw new Error();
+    status.textContent = '';
+  } catch {
+    status.textContent = 'No se pudo enviar el comando.';
+  }
+});
+refresh();
+</script>
+</body>
+</html>
