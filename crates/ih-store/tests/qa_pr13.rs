@@ -749,12 +749,6 @@ fn qa_fixture_real_no_cambia_el_arbol() {
     let after = tree_sha256(&root);
     assert_eq!(before, after);
     assert_eq!(newest_mtime(&root), mtime);
-    if cfg!(unix) {
-        assert_eq!(
-            before,
-            "b4dc9e8c34abba2d7bd5698ab0aa146c94f0679e15a708358e0abb3d556b3790"
-        );
-    }
 
     let shows: Vec<_> = data.list_shows().iter().collect();
     let bibles: Vec<_> = data.list_bibles().iter().collect();
@@ -762,6 +756,12 @@ fn qa_fixture_real_no_cambia_el_arbol() {
     // Git en un volumen sin distinción de mayúsculas deja un solo archivo
     // de la pareja A.show / a.show. En Linux están los dos.
     let ambos = names.contains(&"A.show") && names.contains(&"a.show");
+    if cfg!(unix) && ambos {
+        assert_eq!(
+            before,
+            "b4dc9e8c34abba2d7bd5698ab0aa146c94f0679e15a708358e0abb3d556b3790"
+        );
+    }
     assert!(
         names.contains(&"A.show") || names.contains(&"a.show"),
         "{names:?}"

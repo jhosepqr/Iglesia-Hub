@@ -23,7 +23,7 @@ pub struct SearchHit {
 #[derive(Debug, thiserror::Error)]
 pub enum SearchIndexError {
     #[error(transparent)]
-    Store(#[from] StoreError),
+    Store(#[from] Box<StoreError>),
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
     #[error("no se pudo listar {path}: {message}")]
@@ -73,7 +73,7 @@ impl SearchIndex {
             _ => return Err(SearchIndexError::ForeignDatabase),
         }
 
-        let root = open_root(data_path)?;
+        let root = open_root(data_path).map_err(Box::new)?;
         let shows_path = root.path().join(SHOWS_FOLDER);
         if let Some(diagnostic) = root.diagnostics().iter().find(|diagnostic| {
             (diagnostic.path == shows_path || diagnostic.path == root.path())
