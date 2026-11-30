@@ -16,7 +16,6 @@ use ih_model::{
 };
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::Read;
 use std::path::PathBuf;
 
 /// Carpeta de datos ya indexada. No tiene métodos de escritura.
@@ -62,9 +61,10 @@ impl DataRoot {
     /// Shows, incluidos los que no se pudieron indexar. Ordenados por path.
     ///
     /// Estar en esta lista no quiere decir que [`Self::load_show`] cierre.
-    /// El índice corta en el primer `name` no vacío de la raíz: un archivo
-    /// truncado después, o con un JSON que el parser completo rechaza, igual aparece
-    /// acá y falla recién al cargarlo (M28).
+    /// El índice recorre las claves de la raíz y se queda con el último
+    /// `name` (`JSON.parse`, `files.ts:1377`). Un archivo truncado después
+    /// de un valor, o con un JSON que el parser completo rechaza, igual
+    /// aparece acá y falla recién al cargarlo (M28).
     #[must_use]
     pub fn list_shows(&self) -> &[ShowRecord] {
         &self.shows
@@ -136,6 +136,20 @@ impl DataRoot {
     }
 
     /// Biblias, incluidas las que no se pudieron indexar. Ordenadas por path.
+    ///
+    /// Decisión aprobada. El listado usa el último `name` string de la raíz
+    /// que aparece antes de `books`, y no lee el valor de `books`. FreeShow
+    /// tampoco parsea la biblia para listarla: `readBiblesFolder`
+    /// (`src/electron/IPC/responsesMain.ts:338-345`, `main`) devuelve
+    /// `{ path, name }` y el nombre es `name.replace(/\.fsb$/i, "")` en la
+    /// línea 343. Si no hay un `name` antes de `books`, este registro usa
+    /// el tallo del archivo. Un `name` que venga después de `books` no
+    /// entra acá.
+    ///
+    /// [`Self::load_bible`] parsea el archivo entero y se queda con el
+    /// último `name`, como `JSON.parse`. Es `loadScripture`
+    /// (`responsesMain.ts:311-319`) → `loadFile` (`files.ts:447-459`) →
+    /// `parseJSON` (`files.ts:1373-1390`, `JSON.parse` en `files.ts:1377`).
     #[must_use]
     pub fn list_bibles(&self) -> &[BibleRecord] {
         &self.bibles
@@ -303,14 +317,25 @@ impl DataRoot {
         &self.non_utf8
     }
 
-    /// Secciones que no se pudieron listar. El resto de la raíz igual cargó.
-    /// `open_root` solo falla si no se puede leer la raíz misma.
+    /// Carpetas que no se pudieron listar. El resto de la raíz igual cargó.
+    ///
+    /// Incluye la raíz misma cuando esa carpeta no se puede listar
+    /// (`chmod 000`). `open_root` igual devuelve `Ok`: `readFolder`
+    /// (`files.ts:60-68`) devuelve `[]`. Ese diagnóstico es este slice,
+    /// con el path de la raíz.
     ///
     /// `failure.kind` distingue «no está» de «no se pudo leer».
     /// [`std::io::ErrorKind::NotFound`] es que `Shows/`, `Bibles/` o
     /// `Config/` no existe: en una carpeta nueva es lo esperable y la
     /// sección queda vacía. Otro kind es un error de lectura. La UI los
     /// distingue por `failure.kind`.
+    ///
+    /// `open_root` devuelve `Err` solo si la raíz no existe
+    /// ([`StoreError::NotFound`]), no es una carpeta
+    /// ([`StoreError::NotADirectory`]), `metadata` falla por otro motivo
+    /// o no se puede resolver el path ([`StoreError::Io`]), o el path
+    /// absoluto no es UTF-8 ([`StoreError::PathNotUtf8`]). No poder
+    /// listarla no es `Err`.
     #[must_use]
     pub fn diagnostics(&self) -> &[FolderDiagnostic] {
         &self.folders
@@ -420,7 +445,19 @@ fn paths_of_bibles(records: &[BibleRecord], indexes: &[usize]) -> Vec<Utf8PathBu
 /// leerse. `readFolder` (`files.ts:60-68`) y `readFolderAsync`
 /// (`files.ts:133-139`) devuelven `[]` en esos casos. Acá la sección queda
 /// vacía, [`DataRoot::diagnostics`] trae el path y el error, y el resto
-/// carga. `Err` solo si no se puede leer la raíz misma.
+/// carga.
+///
+/// `Ok` también si la raíz existe, es una carpeta y `metadata` cierra, pero
+/// no se puede listar. `readFolder` devuelve `[]` ante ese error. El fallo
+/// queda en [`DataRoot::diagnostics`] con el path de la raíz. `chmod 000`
+/// es ese caso: `stat` cierra y `read_dir` no.
+///
+/// `Err` es exactamente:
+/// - el path no existe: [`StoreError::NotFound`];
+/// - el path existe y no es una carpeta: [`StoreError::NotADirectory`];
+/// - no se puede resolver el path, o `metadata` de la raíz falla por otro
+///   motivo: [`StoreError::Io`];
+/// - el path absoluto no es UTF-8: [`StoreError::PathNotUtf8`].
 pub fn open_root(path: &Utf8Path) -> Result<DataRoot, StoreError> {
     let path = paths::absolute_utf8(path)?;
     match paths::metadata(&path) {
@@ -437,6 +474,9 @@ pub fn open_root(path: &Utf8Path) -> Result<DataRoot, StoreError> {
 
     let mut non_utf8 = Vec::new();
     let mut folders = Vec::new();
+    if let Err(error) = paths::read_dir(&path) {
+        note_folder(&mut folders, path.clone(), IoFailure::new(&error));
+    }
     let shows = load_shows(&path, &mut non_utf8, &mut folders);
     let bibles = load_bibles(&path, &mut non_utf8, &mut folders);
     let config = load_config(&path.join(CONFIG_FOLDER), &mut non_utf8, &mut folders);
@@ -510,10 +550,11 @@ fn read_show_file(candidate: Candidate) -> ShowRecord {
             file_name,
         };
     }
-    match utf8_bom(&candidate.path) {
-        BomCheck::Absent => {}
-        check => return stopped_show(candidate, stem, check),
-    }
+    let read = match header::read_header(&candidate.path, DocKind::Show) {
+        Ok(header::HeaderRead::LeadingBom) => return stopped_show(candidate, stem),
+        Ok(header::HeaderRead::Parsed(header)) => Ok(header),
+        Err(failure) => Err(failure),
+    };
     let mut record = ShowRecord {
         id: None,
         name: stem.clone(),
@@ -523,7 +564,7 @@ fn read_show_file(candidate: Candidate) -> ShowRecord {
         error: None,
         same_id: Vec::new(),
     };
-    match header::read_header(&record.path, DocKind::Show) {
+    match read {
         Ok(header) => {
             record.id = header.id.as_deref().and_then(ShowId::new);
             apply_name(
@@ -555,10 +596,11 @@ fn read_bible_file(candidate: Candidate) -> BibleRecord {
             file_name,
         };
     }
-    match utf8_bom(&candidate.path) {
-        BomCheck::Absent => {}
-        check => return stopped_bible(candidate, stem, check),
-    }
+    let read = match header::read_header(&candidate.path, DocKind::Bible) {
+        Ok(header::HeaderRead::LeadingBom) => return stopped_bible(candidate, stem),
+        Ok(header::HeaderRead::Parsed(header)) => Ok(header),
+        Err(failure) => Err(failure),
+    };
     let mut record = BibleRecord {
         id: None,
         name: stem.clone(),
@@ -568,7 +610,7 @@ fn read_bible_file(candidate: Candidate) -> BibleRecord {
         error: None,
         same_id: Vec::new(),
     };
-    match header::read_header(&record.path, DocKind::Bible) {
+    match read {
         Ok(header) => {
             record.id = header.id.clone().filter(|id| !id.is_empty());
             apply_name(
@@ -628,68 +670,27 @@ fn starts_with_utf8_bom(bytes: &[u8]) -> bool {
     bytes.starts_with(&UTF8_BOM)
 }
 
-enum BomCheck {
-    Present,
-    Absent,
-    Failed(FileFailure),
-}
-
-/// El BOM se mira antes del parser. `ih-model` lo quita y el archivo
-/// parsearía; FreeShow no lo abre.
-fn utf8_bom(path: &Utf8Path) -> BomCheck {
-    match paths::metadata(path) {
-        Ok(meta) if meta.len() > paths::MAX_DOCUMENT_BYTES => {
-            return BomCheck::Failed(FileFailure::TooLarge {
-                len: meta.len(),
-                limit: paths::MAX_DOCUMENT_BYTES,
-            });
-        }
-        Ok(_) => {}
-        Err(error) => return BomCheck::Failed(FileFailure::io(&error)),
-    }
-    let mut file = match paths::open_shared(path) {
-        Ok(file) => file,
-        Err(error) => return BomCheck::Failed(FileFailure::io(&error)),
-    };
-    let mut buf = [0u8; 3];
-    match file.read(&mut buf) {
-        Ok(3) if buf == UTF8_BOM => BomCheck::Present,
-        Ok(_) => BomCheck::Absent,
-        Err(error) => BomCheck::Failed(FileFailure::io(&error)),
-    }
-}
-
-fn stopped_show(candidate: Candidate, stem: Option<String>, check: BomCheck) -> ShowRecord {
-    let (diagnostics, error) = bom_fields(&candidate.file_name, check);
+fn stopped_show(candidate: Candidate, stem: Option<String>) -> ShowRecord {
     ShowRecord {
         id: None,
         name: stem,
         path: candidate.path,
-        diagnostics,
-        error,
+        diagnostics: vec![leading_bom(&candidate.file_name)],
+        error: None,
         same_id: Vec::new(),
         file_name: candidate.file_name,
     }
 }
 
-fn stopped_bible(candidate: Candidate, stem: Option<String>, check: BomCheck) -> BibleRecord {
-    let (diagnostics, error) = bom_fields(&candidate.file_name, check);
+fn stopped_bible(candidate: Candidate, stem: Option<String>) -> BibleRecord {
     BibleRecord {
         id: None,
         name: stem,
         path: candidate.path,
-        diagnostics,
-        error,
+        diagnostics: vec![leading_bom(&candidate.file_name)],
+        error: None,
         same_id: Vec::new(),
         file_name: candidate.file_name,
-    }
-}
-
-fn bom_fields(file_name: &str, check: BomCheck) -> (Vec<Diagnostic>, Option<FileFailure>) {
-    match check {
-        BomCheck::Present => (vec![leading_bom(file_name)], None),
-        BomCheck::Failed(failure) => (Vec::new(), Some(failure)),
-        BomCheck::Absent => (Vec::new(), None),
     }
 }
 
@@ -1613,6 +1614,67 @@ mod tests {
     }
 
     #[test]
+    fn el_indice_se_queda_con_el_ultimo_name() {
+        let (_dir, root) = temp_root("ultimo-name");
+        write_bytes(
+            &root.join(SHOWS_FOLDER).join("canto.show"),
+            br#"["id",{"name":"Primero","slides":{"a":{"name":"anidado"}},"name":"Segundo"}]"#,
+        );
+        write_bytes(
+            &root.join(BIBLES_FOLDER).join("libro.fsb"),
+            br#"["b1",{"name":"Uno","name":"Dos","books":[{"name":"Genesis"}]}]"#,
+        );
+        write_bytes(
+            &root.join(BIBLES_FOLDER).join("tarde.fsb"),
+            br#"["b2",{"name":"Uno","books":[{"name":"Genesis"}],"name":"Tarde"}]"#,
+        );
+        let data = open_root(&root).expect("abrir");
+        let show = data
+            .read_show(&ShowId::new("id").expect("id"))
+            .expect("show");
+        assert_eq!(show.name.as_deref(), Some("Segundo"));
+        assert!(show.error.is_none());
+        assert!(show.diagnostics.is_empty());
+        let biblia = data.read_bible("b1").expect("biblia");
+        assert_eq!(biblia.name.as_deref(), Some("Dos"));
+        assert!(biblia.error.is_none());
+        let tarde = data.read_bible("b2").expect("después de books");
+        assert_eq!(tarde.name.as_deref(), Some("Uno"));
+        let cargada = data.load_bible("b2").expect("load");
+        assert_eq!(
+            cargada
+                .file
+                .bible()
+                .as_valid()
+                .expect("biblia")
+                .name
+                .typed()
+                .map(String::as_str),
+            Some("Tarde"),
+            "load_bible se queda con el último name; el índice, con el de antes de books"
+        );
+        write_bytes(
+            &root.join(BIBLES_FOLDER).join("tardia.fsb"),
+            br#"["b3",{"copyright":"x","books":[],"name":"Tardia"}]"#,
+        );
+        let data = open_root(&root).expect("reabrir");
+        let tardia = data.read_bible("b3").expect("sin name antes de books");
+        assert_eq!(tardia.name.as_deref(), Some("tardia"));
+        let cargada = data.load_bible("b3").expect("load tardia");
+        assert_eq!(
+            cargada
+                .file
+                .bible()
+                .as_valid()
+                .expect("biblia")
+                .name
+                .typed()
+                .map(String::as_str),
+            Some("Tardia")
+        );
+    }
+
+    #[test]
     fn un_name_vacio_no_deja_el_tallo() {
         let (_dir, root) = temp_root("name-vacio");
         write_bytes(
@@ -1625,6 +1687,45 @@ mod tests {
         assert_eq!(show.file_name, "canto.show");
         assert!(show.error.is_none());
         assert!(show.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn un_name_vacio_al_final_gana_y_el_indice_usa_el_tallo() {
+        let (_dir, root) = temp_root("name-vacio-final");
+        write_bytes(
+            &root.join(SHOWS_FOLDER).join("canto.show"),
+            br#"["id",{"name":"Real","slides":{"a":{"name":"anidado"}},"name":""}]"#,
+        );
+        let data = open_root(&root).expect("abrir");
+        let show = data.read_show(&ShowId::new("id").expect("id")).expect("id");
+        assert_eq!(show.name.as_deref(), Some("canto"));
+        assert!(show.error.is_none());
+        assert!(show.diagnostics.is_empty());
+        let cargado = data
+            .load_show(&ShowId::new("id").expect("id"))
+            .expect("load");
+        assert_eq!(
+            cargado.file.show.name.typed().map(String::as_str),
+            Some(""),
+            "JSON.parse se queda con el vacío; el índice usa el tallo"
+        );
+    }
+
+    #[test]
+    fn un_corte_entre_dos_name_lista_el_primero_y_load_falla() {
+        let (_dir, root) = temp_root("corte-name");
+        write_bytes(
+            &root.join(SHOWS_FOLDER).join("canto.show"),
+            br#"["id",{"name":"Primero","name":"#,
+        );
+        let data = open_root(&root).expect("abrir");
+        let show = data.read_show(&ShowId::new("id").expect("id")).expect("id");
+        assert_eq!(show.name.as_deref(), Some("Primero"));
+        assert!(show.error.is_none());
+        assert!(matches!(
+            data.load_show(&ShowId::new("id").expect("id")),
+            Err(StoreError::ShowLoad { .. })
+        ));
     }
 
     fn con_bom(json: &[u8]) -> Vec<u8> {

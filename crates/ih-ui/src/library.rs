@@ -1100,9 +1100,9 @@ mod tests {
         }
     }
 
-    /// El índice corta en el primer `name` no vacío. `load_show` y
-    /// `load_bible` se quedan con el último. La tarjeta tiene que seguir
-    /// a la carga.
+    /// El índice del show conserva el último `name` de la raíz. El de
+    /// la biblia corta antes de `books`; su tarjeta toma el nombre
+    /// definitivo al cargar el archivo completo.
     #[test]
     fn el_titulo_pasa_al_nombre_cargado() {
         let (dir, root) = temp_root();
@@ -1122,7 +1122,7 @@ mod tests {
             .iter()
             .position(|card| card.kind == ItemKind::Show)
             .unwrap_or_else(|| panic!("falta el show"));
-        assert_eq!(library.cards()[show].name, "Primero");
+        assert_eq!(library.cards()[show].name, "Segundo");
         let job = pedir(&mut library, show, false);
         assert_eq!(
             library.apply(Library::fetch(job)),
