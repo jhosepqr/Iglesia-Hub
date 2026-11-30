@@ -1,79 +1,53 @@
-<p align='center'>
- <a href='https://freeshow.app/'>
-  <img src='https://github.com/ChurchApps/FreeShow/assets/17619496/02ac9807-1f47-47fc-b895-b35f857c2b57' width=150 />
- </a>
-</p>
+# Iglesia Hub
 
-<h1 align='center'>
-  FreeShow
-</h1>
+Iglesia Hub es una aplicación de código abierto para preparar y proyectar letras, textos bíblicos y medios durante cultos y otros eventos. El proyecto deriva de [FreeShow](https://github.com/ChurchApps/FreeShow), desarrollado por ChurchApps y su comunidad.
 
-<p align='center'>
-  FreeShow is a free software with a user-friendly interface that offers powerful features for creating and editing slideshows. 
-</p>
+## Estado del proyecto
 
-<p align='center'>
-  <a href="https://github.com/ChurchApps/freeshow/releases"><img alt="Download" src="https://img.shields.io/github/downloads/ChurchApps/FreeShow/total?style=for-the-badge" /></a>
-  &nbsp;
-  <a href="https://github.com/ChurchApps/freeshow/blob/main/LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL-blue.svg?style=for-the-badge" /></a>
-  &nbsp;
-  <a href="https://github.com/ChurchApps/FreeShow/"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/ChurchApps/FreeShow?style=for-the-badge" /></a>
-</p>
-<br />
+La aplicación de escritorio en `main` usa Electron, TypeScript y Svelte.
+El [plan de migración](docs/rust-migration/PLAN.md) está en `rust-migration`.
+La rama `rust/4-portable-windows` reúne los cambios de Rust que aguardaban
+integración al actualizar esta guía.
 
-## Get Started Using FreeShow
+| Hito | Estado en la rama de trabajo |
+| --- | --- |
+| Biblioteca y búsqueda por título o letra | Lectura de carpetas FreeShow e índice SQLite |
+| Consola nativa GPUI | Proyectos, vista previa, programa, editor y consulta bíblica |
+| Importación | TXT, ChordPro y OpenLyrics desde la consola. Base OpenLP desde la CLI |
+| Proyección y reproducción | Texto, imágenes y varias ventanas de salida. Video sin audio sincronizado y pistas independientes |
+| Control web | Vista previa, programa y mandos. Acceso opcional desde la red privada con enlace por sesión |
+| Windows x64 | ZIP portable probado en GitHub Actions. MSI de prueba en validación |
+| Paridad y lanzamiento | Pendientes las pruebas con monitores físicos, la sincronización audiovisual, las integraciones externas y las mediciones frente a FreeShow |
 
-[![](https://markdown-videos.vercel.app/youtube/9_1lUNcrU1w)](https://youtu.be/9_1lUNcrU1w)
+La sección **Languages** de GitHub usa el tamaño de los archivos de la rama
+predeterminada. Los hitos de la tabla reflejan el avance funcional.
 
-## Preview
+### Probar la consola Rust
 
-<div style="display: flex;gap: 10px;">
-    <img style="width: 49%;" src="https://github.com/ChurchApps/FreeShow/assets/1447203/0e5e832d-9bb8-4c64-98cc-04f0ce3f966e">
-    <img style="width: 49%;" src="https://github.com/ChurchApps/FreeShow/assets/1447203/c1d71b2f-d873-4125-9f04-339e234e55f9">
-</div>
-<div style="display: flex;gap: 10px;margin-top: 10px;">
-    <img style="width: 49%;" src="https://github.com/ChurchApps/FreeShow/assets/1447203/39c344fd-5c22-4019-9cae-c6307364d580">
-    <img style="width: 49%;" src="https://github.com/ChurchApps/FreeShow/assets/1447203/b1275bfc-e966-4813-962e-a7350ba6a84a">
-</div>
+Descarga el ZIP de una ejecución exitosa del
+[workflow para Windows](https://github.com/jhosepqr/Iglesia-Hub/actions/workflows/rust-portable-windows.yml)
+y sigue la [guía de instalación](docs/rust-migration/WINDOWS-PORTABLE.md).
+Las instrucciones para compilar están en la [guía del workspace](crates/README.md).
 
-## Short description
+## Desarrollo de la aplicación actual
 
-FreeShow is a free and open-source presentation program that makes it easy to show text on a big screen. It supports stage display, remote control, media, and many other advanced features. It is open-sourced meaning anyone can contribute.
+Necesitas Node.js 22.12 o superior, Python 3.12 con `setuptools` y las herramientas de compilación nativa de tu sistema. En Windows, instala la carga de trabajo **Desarrollo para el escritorio con C++** de Visual Studio y el SDK de Windows 10. En Linux, instala `libfontconfig1-dev`. El [workflow de CI](.github/workflows/ci.yml) detalla las bibliotecas adicionales del entorno de pruebas.
 
-FreeShow exists because the creator found that other similar programs were either expensive or complex to use. He wanted to create a program that is easy to use and affordable for everyone, from small churches to large venues. FreeShow is now used by people all over the world.
+Desde la raíz del repositorio:
 
-## Support Us
+```bash
+npm ci
+npm start
+```
 
-The only reason this program is free is because of the generous support from users. If you want to support us to keep this free, please head over to [ChurchApps](https://churchapps.org/partner) or [sponsor us on GitHub](https://github.com/sponsors/ChurchApps/). Thank you so much!
+Para ejecutar las pruebas unitarias:
 
-## Join the Community
+```bash
+npm run test:unit
+```
 
-We have a great community for end-users on [Facebook](https://www.facebook.com/groups/freeshowapp). It's a good way to ask questions, get tips and follow new updates. Come join us!
+Los errores y las propuestas para Iglesia Hub se pueden registrar en [Issues](https://github.com/jhosepqr/Iglesia-Hub/issues).
 
-## Report an issue or request a feature
+## Licencia y créditos
 
-If you notice a bug, or need a feature. Please create an [issue on GitHub](https://github.com/ChurchApps/freeshow/issues).
-
-## Give feedback
-
-Feedback is welcome! Please [open a discussion here](https://github.com/orgs/ChurchApps/discussions/categories/freeshow) or send a mail to [dev@freeshow.app](mailto:dev@freeshow.app).
-
-## Help translate
-
-Head over to [FreeShow on Transifex](https://app.transifex.com/nettbiter/freeshow/) to request a language.
-
-## Help the development
-
-You are welcome to contribute to the code!
-
-1. Clone the code in this repo
-2. Install [Node.js](https://nodejs.org/en/download/)
-3. Install [Python 3.12](https://www.python.org/downloads/), and the [`setuptools`](https://pypi.org/project/setuptools/) package
-4. On Windows, download [Visual Studio](https://visualstudio.microsoft.com/downloads/) and install "Desktop development with C++", also select the "Windows 10 SDK"
-5. On Linux, install the following library: `sudo apt-get install libfontconfig1-dev`
-6. In the terminal, run: `npm install`
-7. To start the app, run: `npm start`
-
-## Join us on Slack
-
-If you would like to get involved contributing in any way, head over to our [Slack Channel](https://join.slack.com/t/livechurchsolutions/shared_invite/zt-i88etpo5-ZZhYsQwQLVclW12DKtVflg) and introduce yourself. We'd love to hear from you.
+Iglesia Hub conserva la [licencia GPL-3.0](LICENSE). El código y la aplicación original provienen de [FreeShow](https://github.com/ChurchApps/FreeShow), de ChurchApps y sus colaboradores.

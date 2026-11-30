@@ -63,3 +63,6 @@ Con una carpeta de datos abierta, **Importar letra** convierte archivos TXT,
 ChordPro u OpenLyrics XML en presentaciones nuevas dentro de `Shows`.
 La biblioteca se actualiza al terminar. La importación directa de una base
 OpenLP sigue disponible en `ih-cli`.
+
+**Elegir monitor** consulta las pantallas detectadas y abre una salida a
+pantalla completa en la elegida. Cada salida sigue el programa de la consola.

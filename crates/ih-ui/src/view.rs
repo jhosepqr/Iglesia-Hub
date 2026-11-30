@@ -14,10 +14,10 @@ use std::time::{Duration, Instant};
 
 use camino::Utf8PathBuf;
 use gpui::{
-    AnyElement, AnyView, App, Application, Bounds, Context, Entity, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyleRefinement,
-    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, canvas, div,
-    prelude::*, px, rgb, size,
+    AnyElement, AnyView, App, Application, Bounds, Context, DisplayId, Entity, FocusHandle,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    StyleRefinement, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle,
+    WindowOptions, canvas, div, prelude::*, px, rgb, size,
 };
 
 use ih_store::SearchIndex;
@@ -64,6 +64,7 @@ pub struct Console {
     folder_error: Option<String>,
     focus: FocusHandle,
     outputs: Vec<WindowHandle<Projection>>,
+    choosing_display: bool,
     editor: Option<WindowHandle<EditorWindow>>,
     scripture: Option<WindowHandle<bible::ScriptureWindow>>,
     editor_error: Option<String>,
@@ -289,6 +290,7 @@ impl Console {
             folder_error: None,
             focus: cx.focus_handle(),
             outputs: Vec::new(),
+            choosing_display: false,
             video: None,
             video_frame: None,
             video_error: None,
@@ -705,7 +707,7 @@ impl Console {
         self.library.clear_aired();
     }
 
-    fn open_output(&mut self, another: bool, cx: &mut Context<Self>) {
+    fn open_output(&mut self, another: bool, display: Option<DisplayId>, cx: &mut Context<Self>) {
         self.outputs
             .retain(|handle| handle.update(cx, |_, _, _| ()).is_ok());
         if !another && let Some(handle) = self.outputs.first() {
@@ -716,6 +718,18 @@ impl Console {
             return;
         }
 
+        let display = if let Some(id) = display {
+            self.choosing_display = false;
+            let Some(display) = cx.displays().into_iter().find(|display| display.id() == id) else {
+                self.output_error = Some("El monitor seleccionado se desconectó.".to_owned());
+                self.wake_stage(cx);
+                cx.notify();
+                return;
+            };
+            Some(display)
+        } else {
+            None
+        };
         let monitor = self.state.program_monitor();
         let frame = self.video_frame.clone();
         let mut options = window_options(
@@ -725,6 +739,21 @@ impl Console {
             },
             cx,
         );
+        if let Some(display) = display {
+            let id = display.id();
+            let available = display.bounds().size;
+            let restore_size = size(
+                available.width.min(px(960.)),
+                available.height.min(px(540.)),
+            );
+            options.display_id = Some(id);
+            options.window_bounds = Some(WindowBounds::Fullscreen(Bounds::centered(
+                Some(id),
+                restore_size,
+                cx,
+            )));
+            options.focus = false;
+        }
         if let Some(titlebar) = &mut options.titlebar {
             let title = if self.outputs.is_empty() {
                 "Iglesia Hub · Proyección".to_owned()
@@ -1128,7 +1157,9 @@ impl Console {
                 "Proyección",
                 CARD,
                 TEXT,
-                cx.listener(|console, _: &MouseDownEvent, _, cx| console.open_output(false, cx)),
+                cx.listener(|console, _: &MouseDownEvent, _, cx| {
+                    console.open_output(false, None, cx)
+                }),
             ))
             .child(action_button(
                 "negro",
@@ -1139,18 +1170,55 @@ impl Console {
                     console.on_clear(window, cx);
                 }),
             ));
-        if self.outputs.is_empty() {
-            row.into_any_element()
-        } else {
-            row.child(action_button(
+        let mut row = row;
+        if !self.outputs.is_empty() {
+            row = row.child(action_button(
                 "otra-proyeccion",
                 "Otra salida",
                 CARD,
                 TEXT,
-                cx.listener(|console, _: &MouseDownEvent, _, cx| console.open_output(true, cx)),
-            ))
-            .into_any_element()
+                cx.listener(|console, _: &MouseDownEvent, _, cx| {
+                    console.open_output(true, None, cx)
+                }),
+            ));
         }
+        row = row.child(action_button(
+            "elegir-monitor",
+            "Elegir monitor",
+            CARD,
+            TEXT,
+            cx.listener(|console, _: &MouseDownEvent, _, cx| {
+                console.choosing_display = !console.choosing_display;
+                console.wake_stage(cx);
+                cx.notify();
+            }),
+        ));
+        let mut content = div().flex().flex_col().gap(px(12.)).child(row);
+        if self.choosing_display {
+            let displays = cx.displays();
+            let mut choices = div().flex().flex_wrap().gap(px(12.));
+            for (index, display) in displays.into_iter().enumerate() {
+                let id = display.id();
+                let bounds = display.bounds();
+                let label = format!(
+                    "Monitor {} · {} × {}",
+                    index + 1,
+                    bounds.size.width,
+                    bounds.size.height
+                );
+                choices = choices.child(action_button(
+                    ("pantalla-proyeccion", index),
+                    label,
+                    CARD,
+                    TEXT,
+                    cx.listener(move |console, _: &MouseDownEvent, _, cx| {
+                        console.open_output(true, Some(id), cx);
+                    }),
+                ));
+            }
+            content = content.child(choices);
+        }
+        content.into_any_element()
     }
 
     fn search_bar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1352,8 +1420,8 @@ fn status_color(phase: &Phase) -> u32 {
 }
 
 fn action_button(
-    id: &'static str,
-    label: &'static str,
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<gpui::SharedString>,
     background: u32,
     foreground: u32,
     on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
@@ -1377,7 +1445,7 @@ fn action_button(
         .text_size(px(22.))
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(rgb(foreground))
-        .child(label)
+        .child(label.into())
         .on_mouse_down(MouseButton::Left, on_click)
         .into_any_element()
 }
