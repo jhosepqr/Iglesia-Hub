@@ -284,10 +284,11 @@ impl Drop for AudioPlayback {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn playback_stops_if_decoder_closes_its_output_before_exiting() {
         let child = Command::new("sh")
@@ -303,5 +304,65 @@ mod tests {
             done.send(()).unwrap();
         });
         finished.recv_timeout(Duration::from_secs(3)).unwrap();
+    }
+    #[test]
+    #[ignore = "requires FFmpeg, FFprobe and FFplay with SDL_AUDIODRIVER=dummy"]
+    fn video_and_audio_reach_their_consumers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip de prueba ñ.mp4");
+        let fixture = media_command("IH_FFMPEG", "ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=magenta:s=320x180:r=24:d=2",
+                "-itsoffset",
+                "0.4",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000:duration=1.6",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac",
+            ])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(fixture.success(), "FFmpeg fixture: {fixture}");
+        let (playback, mut updates) = VideoPlayback::open(&path).unwrap();
+        let audio = playback
+            .audio
+            .as_ref()
+            .expect("FFplay should receive the clip's audio");
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        let mut frames = 0;
+        loop {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "media playback timed out"
+            );
+            if updates.has_changed().unwrap_or(true) {
+                match updates
+                    .borrow_and_update()
+                    .as_ref()
+                    .expect("decoder stopped")
+                {
+                    VideoUpdate::Frame(bytes) => {
+                        assert_eq!(bytes.len(), FRAME_BYTES);
+                        frames += 1;
+                    }
+                    VideoUpdate::Finished => break,
+                    VideoUpdate::Failed(error) => panic!("{error}"),
+                }
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        assert!(frames > 0, "no video frames reached Rust");
+        assert!(audio.lock().unwrap().try_wait().unwrap().unwrap().success());
     }
 }

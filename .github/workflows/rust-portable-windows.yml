@@ -12,6 +12,7 @@ on:
       - .github/workflows/rust-portable-windows.yml
       - .github/scripts/smoke-windows-portable.ps1
       - .github/scripts/smoke-windows-msi.ps1
+      - crates/ih-media/**
       - scripts/rust/IglesiaHub.wxs
       - scripts/rust/package_windows.py
       - docs/rust-migration/WINDOWS-PORTABLE.md
@@ -92,3 +93,31 @@ jobs:
           name: Iglesia-Hub-MSI-Windows-x64
           path: target/Iglesia-Hub-Windows-x64.msi
           if-no-files-found: error
+
+  media:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Preparar FFmpeg para la prueba
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg.7z'
+          Invoke-WebRequest -Uri 'https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-essentials_build.7z' -OutFile $archive
+          $expected = '92216e5b6b9e4e4163875a9d474ba32f1f2af625151c0e02011bf4a7daf5a959'
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $expected) {
+            throw 'No coincide el SHA-256 de FFmpeg.'
+          }
+          $expanded = Join-Path $env:RUNNER_TEMP 'ffmpeg-tools'
+          & 'C:\Program Files\7-Zip\7z.exe' x $archive "-o$expanded"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ffmpeg = Get-ChildItem $expanded -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if ($null -eq $ffmpeg) { throw 'El archivo de prueba no contiene ffmpeg.exe.' }
+          $ffmpeg.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Probar video y audio por los pipes de Windows
+        env:
+          SDL_AUDIODRIVER: dummy
+        shell: bash
+        run: bash .github/scripts/cargo-check-log.sh cargo test --locked -p ih-media video_and_audio_reach_their_consumers -- --ignored
