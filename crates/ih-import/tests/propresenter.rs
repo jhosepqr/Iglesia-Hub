@@ -71,3 +71,34 @@ fn importa_los_grupos_y_el_orden_base_de_pro5_y_pro6() {
         assert_eq!(slide_lines(slides[1].1), ["Segunda"]);
     }
 }
+
+#[test]
+fn guarda_arreglos_con_grupos_repetidos_y_el_orden_base() {
+    let xml = r#"<RVPresentationDocument><array rvXMLIvarName="groups">
+        <RVSlideGrouping uuid="uno" name="Verso"><array>
+        <RVDisplaySlide><array rvXMLIvarName="displayElements"><RVTextElement>
+        <NSString rvXMLIvarName="PlainText">VW5v</NSString>
+        </RVTextElement></array></RVDisplaySlide>
+        </array></RVSlideGrouping>
+        <RVSlideGrouping uuid="dos" name="Coro"><array>
+        <RVDisplaySlide><displayElements><RVTextElement>
+        <NSString rvXMLIvarName="PlainText">RG9z</NSString>
+        </RVTextElement></displayElements></RVDisplaySlide>
+        <RVDisplaySlide enabled="false"><displayElements><RVTextElement>
+        <NSString rvXMLIvarName="PlainText">T2N1bHRh</NSString>
+        </RVTextElement></displayElements></RVDisplaySlide>
+        </array></RVSlideGrouping></array><array rvXMLIvarName="arrangements">
+        <RVSongArrangement name="Coro primero"><array>
+        <NSString>dos</NSString><NSString>uno</NSString><NSString>dos</NSString>
+        </array></RVSongArrangement>
+        </array></RVPresentationDocument>"#;
+    let file = ih_import::propresenter("canto", "Prueba", xml).unwrap();
+    let text = |layout| {
+        playback_slides(&file.show, layout)
+            .iter()
+            .flat_map(|(_, slide)| slide_lines(slide))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(text(None), ["Uno", "Dos"]);
+    assert_eq!(text(Some("arrangement-1")), ["Dos", "Uno", "Dos"]);
+}

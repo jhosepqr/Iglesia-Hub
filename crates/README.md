@@ -73,7 +73,8 @@ La base de OpenLP se abre en solo lectura. La importación conserva el orden y l
 
 Para recuperar letras de ProPresenter 4–6, usa **Importar letra** en la consola
 o ejecuta el importador de la CLI. Se conservan el texto, el orden base y las
-marcas de diapositivas deshabilitadas.
+marcas de diapositivas deshabilitadas. Los arreglos de texto se guardan como
+layouts adicionales en el `.show`. La biblioteca abre el orden base.
 
 ```bash
 cargo run --locked -p ih-cli -- "/ruta/FreeShow" import-propresenter ID "Título" canto.pro4 "/ruta/FreeShow/Shows/canto.show"

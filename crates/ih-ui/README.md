@@ -62,7 +62,8 @@ Usa esta opción en una red de confianza. La conexión usa HTTP.
 Con una carpeta de datos abierta, **Importar letra** convierte archivos TXT,
 ChordPro, OpenLyrics XML o ProPresenter 4–6 en presentaciones nuevas dentro de
 `Shows`. Para ProPresenter se importan las letras, el orden base y las
-marcas de diapositivas deshabilitadas.
+marcas de diapositivas deshabilitadas. Los arreglos de texto se guardan como
+layouts adicionales en el `.show`. La biblioteca abre el orden base.
 La biblioteca se actualiza al terminar. La importación directa de una base
 OpenLP sigue disponible en `ih-cli`.
 
