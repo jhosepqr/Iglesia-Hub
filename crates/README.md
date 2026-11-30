@@ -61,3 +61,12 @@ python scripts/rust/package_windows.py --bin-dir target/portable-build/x86_64-pc
 ```
 
 El workflow de Windows repite la compilación y ejecuta ambos binarios extraídos antes de subir el ZIP como artefacto de prueba. Las instrucciones para usarlo van dentro del ZIP.
+
+Un archivo OpenLyrics o una canción de la base SQLite de OpenLP también se pueden convertir en un `.show` nuevo:
+
+```bash
+cargo run --locked -p ih-cli -- "/ruta/FreeShow" import-openlyrics ID canto.xml "/ruta/FreeShow/Shows/canto.show"
+cargo run --locked -p ih-cli -- "/ruta/FreeShow" import-openlp ID songs.sqlite ID_CANCION "/ruta/FreeShow/Shows/canto.show"
+```
+
+La base de OpenLP se abre en solo lectura. La importación conserva el orden y las repeticiones de versos, los saltos de línea y los acordes OpenLyrics.

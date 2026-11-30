@@ -128,3 +128,6 @@ fn chord_line(mut input: &str) -> Value {
     lyrics.push_str(input);
     json!({"text": [{"value": lyrics}], "chords": chords})
 }
+
+mod openlyrics;
+pub use openlyrics::{OpenLyricsError, openlp_song, openlyrics};

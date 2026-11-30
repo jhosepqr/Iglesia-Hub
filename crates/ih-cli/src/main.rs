@@ -8,7 +8,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [data, open, id, actions @ ..] = args.as_slice() else {
         bail!(
-            "Uso: ih-cli <carpeta FreeShow> open <id de proyecto> [next|prev|snapshot ...] o ih-cli <carpeta FreeShow> <edit|bible|import-txt|import-chordpro> <id> [argumentos ...]"
+            "Uso: ih-cli <carpeta FreeShow> open <id de proyecto> [next|prev|snapshot ...] o ih-cli <carpeta FreeShow> <edit|bible|import-txt|import-chordpro|import-openlyrics|import-openlp> <id> [argumentos ...]"
         );
     };
     if open == "bible" {
@@ -37,31 +37,28 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
-    if matches!(open.as_str(), "import-txt" | "import-chordpro") {
-        let [title, source, output] = actions else {
-            bail!("usa {open} <id> <título> <archivo de entrada> <salida.show>");
+    if open.starts_with("import-") {
+        let (show, output) = match (open.as_str(), actions) {
+            ("import-openlp", [source, song_id, output]) => (
+                ih_import::openlp_song(id, std::path::Path::new(source), song_id.parse()?)?,
+                output,
+            ),
+            ("import-openlyrics", [source, output]) => (
+                ih_import::openlyrics(id, &std::fs::read_to_string(source)?)?,
+                output,
+            ),
+            ("import-txt" | "import-chordpro", [title, source, output]) => {
+                let text = std::fs::read_to_string(source)?;
+                let show = if open == "import-txt" {
+                    ih_import::plain_text(id, title, &text)?
+                } else {
+                    ih_import::chordpro(id, title, &text)?
+                };
+                (show, output)
+            }
+            _ => bail!("argumentos inválidos para {open}; consulta la guía de ih-cli"),
         };
-        let text = std::fs::read_to_string(source)?;
-        let show = if open == "import-txt" {
-            ih_import::plain_text(id, title, &text)?
-        } else {
-            ih_import::chordpro(id, title, &text)?
-        };
-        let bytes = ih_model::write_show(&show)?;
-        let output = std::path::Path::new(output);
-        anyhow::ensure!(
-            output.extension().and_then(|ext| ext.to_str()) == Some("show"),
-            "la salida debe terminar en .show"
-        );
-        let parent = output
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or_else(|| std::path::Path::new("."));
-        let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        use std::io::Write;
-        file.write_all(&bytes)?;
-        file.as_file().sync_all()?;
-        file.persist_noclobber(output)?;
+        write_import(&show, std::path::Path::new(output))?;
         return Ok(());
     }
     if open == "edit" {
@@ -139,4 +136,21 @@ fn print_snapshot(snapshot: Snapshot) {
     } else {
         println!("{project}\t[sin ítems]");
     }
+}
+
+fn write_import(show: &ih_model::ShowFile, output: &std::path::Path) -> Result<()> {
+    use std::io::Write;
+    anyhow::ensure!(
+        output.extension().and_then(|ext| ext.to_str()) == Some("show"),
+        "la salida debe terminar en .show"
+    );
+    let parent = output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(&ih_model::write_show(show)?)?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(output)?;
+    Ok(())
 }
