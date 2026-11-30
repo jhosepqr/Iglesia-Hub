@@ -1,7 +1,7 @@
 use crate::document::SHOWS_FOLDER;
 use crate::{StoreError, open_root};
 use camino::{Utf8Path, Utf8PathBuf};
-use ih_model::Show;
+use ih_model::{Show, slide_lines};
 use rusqlite::{Connection, TransactionBehavior, params};
 use std::io::ErrorKind;
 
@@ -142,24 +142,14 @@ impl SearchIndex {
 }
 
 fn lyrics(show: &Show) -> String {
-    let lines = show
-        .slides
-        .typed()
-        .into_iter()
-        .flat_map(|slides| slides.values())
-        .filter_map(|slide| slide.as_valid()?.items.typed())
-        .flatten()
-        .filter_map(|item| item.as_valid()?.lines.typed())
-        .flatten();
     let mut lyrics = String::new();
-    for line in lines {
-        let Some(runs) = line.as_valid().and_then(|line| line.text.typed()) else {
-            continue;
-        };
-        for value in runs.iter().filter_map(|run| run.as_valid()?.value.typed()) {
-            lyrics.push_str(value);
+    if let Some(slides) = show.slides.typed() {
+        for slide in slides.values().filter_map(ih_model::Lenient::as_valid) {
+            for line in slide_lines(slide) {
+                lyrics.push_str(&line);
+                lyrics.push('\n');
+            }
         }
-        lyrics.push('\n');
     }
     lyrics
 }

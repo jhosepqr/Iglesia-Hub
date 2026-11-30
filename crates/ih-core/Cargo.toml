@@ -1,0 +1,22 @@
+[package]
+name = "ih-core"
+version = "0.1.0"
+description = "Motor de proyectos de Iglesia Hub"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+camino = "1.2.6"
+ih-model = { path = "../ih-model" }
+ih-store = { path = "../ih-store" }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt", "sync"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true

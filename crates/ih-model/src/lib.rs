@@ -21,6 +21,7 @@ mod lenient;
 mod output;
 mod overlay;
 mod parse;
+mod playback;
 mod presence;
 mod project;
 mod semantic;
@@ -73,3 +74,5 @@ pub use template::{
 pub fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
+
+pub use playback::{playback_slides, slide_lines};

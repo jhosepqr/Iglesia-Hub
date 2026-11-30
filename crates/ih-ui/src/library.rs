@@ -10,7 +10,9 @@ use std::io::ErrorKind;
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use ih_model::{Bible, Diagnostic, DiagnosticKind, Layout, Lenient, Show, Slide};
+use ih_model::{
+    Bible, Diagnostic, DiagnosticKind, Lenient, Show, Slide, playback_slides, slide_lines,
+};
 use ih_store::{
     BibleRecord, DataRoot, FileFailure, LoadedBible, LoadedShow, ShowId, ShowRecord, StoreError,
     open_root,
@@ -753,61 +755,10 @@ fn show_title(show: &Show, fallback: &str) -> String {
 }
 
 fn ordered_slides(show: &Show) -> Vec<PieceSlide> {
-    let Some(slides) = show.slides.typed() else {
-        return Vec::new();
-    };
-    if let Some(layout) = active_layout(show) {
-        let ordered = layout_slides(layout, slides);
-        if !ordered.is_empty() {
-            return ordered;
-        }
-    }
-    if let Some(layouts) = show.layouts.typed() {
-        for layout in layouts.values() {
-            let Some(layout) = layout.as_valid() else {
-                continue;
-            };
-            let ordered = layout_slides(layout, slides);
-            if !ordered.is_empty() {
-                return ordered;
-            }
-        }
-    }
-    slides
-        .values()
-        .filter_map(|slide| slide.as_valid().map(piece_slide))
+    playback_slides(show, None)
+        .into_iter()
+        .map(|(_, slide)| piece_slide(slide))
         .collect()
-}
-
-fn active_layout(show: &Show) -> Option<&Layout> {
-    let id = show.settings.typed()?.active_layout.typed()?;
-    show.layouts.typed()?.get(id.as_str())?.as_valid()
-}
-
-fn layout_slides(
-    layout: &Layout,
-    slides: &ih_model::IndexMap<String, Lenient<Slide>>,
-) -> Vec<PieceSlide> {
-    let Some(refs) = layout.slides.typed() else {
-        return Vec::new();
-    };
-    let mut ordered = Vec::new();
-    for data in refs {
-        let Some(data) = data.as_valid() else {
-            continue;
-        };
-        if data.disabled.typed().copied() == Some(true) {
-            continue;
-        }
-        let Some(id) = data.id.typed() else {
-            continue;
-        };
-        let Some(slide) = slides.get(id.as_str()).and_then(Lenient::as_valid) else {
-            continue;
-        };
-        ordered.push(piece_slide(slide));
-    }
-    ordered
 }
 
 fn piece_slide(slide: &Slide) -> PieceSlide {
@@ -821,41 +772,6 @@ fn piece_slide(slide: &Slide) -> PieceSlide {
         group,
         lines: slide_lines(slide),
     }
-}
-
-fn slide_lines(slide: &Slide) -> Vec<String> {
-    let Some(items) = slide.items.typed() else {
-        return Vec::new();
-    };
-    let mut lines = Vec::new();
-    for item in items {
-        let Some(item) = item.as_valid() else {
-            continue;
-        };
-        let Some(item_lines) = item.lines.typed() else {
-            continue;
-        };
-        for line in item_lines {
-            let Some(line) = line.as_valid() else {
-                continue;
-            };
-            lines.push(join_runs(line));
-        }
-    }
-    lines
-}
-
-fn join_runs(line: &ih_model::Line) -> String {
-    let Some(runs) = line.text.typed() else {
-        return String::new();
-    };
-    let mut text = String::new();
-    for run in runs {
-        if let Some(value) = run.as_valid().and_then(|run| run.value.typed()) {
-            text.push_str(value);
-        }
-    }
-    text
 }
 
 fn project_bible(loaded: &LoadedBible) -> Piece {
