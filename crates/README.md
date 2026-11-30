@@ -49,3 +49,15 @@ cargo run --locked -p ih-cli -- "/ruta/FreeShow" import-chordpro ID "Título" ca
 Para editar, usa el id interno del show. En `text`, los tres índices indican ítem, línea y fragmento desde cero. En una línea con acordes se conserva la longitud UTF-16 para mantener sus posiciones. Solo `save` escribe. El guardado compara el archivo con el original y usa un temporal en el mismo directorio. El archivo auxiliar `.show.ih-lock` coordina los guardados de Iglesia Hub. La edición requiere un `.show` con JSON estricto. Para consultar una Biblia, usa el identificador que devuelve `ih-store` en su listado.
 
 Los importadores generan un `.show` nuevo y conservan cualquier archivo existente en la ruta de salida. TXT admite estrofas separadas por líneas vacías y etiquetas entre corchetes. ChordPro admite acordes en línea, título y las secciones básicas de verso, coro y puente.
+
+## Paquete portable de prueba para Windows x64
+
+Desde Windows, con Visual Studio Build Tools, Python y el toolchain de `rust-toolchain.toml`:
+
+```powershell
+cargo build --release --locked --target x86_64-pc-windows-msvc --target-dir target/portable-build -p ih-ui -p ih-cli
+python scripts/rust/package_windows.py --bin-dir target/portable-build/x86_64-pc-windows-msvc/release --output target/Iglesia-Hub-Windows-x64.zip --revision $(git rev-parse HEAD)
+./.github/scripts/smoke-windows-portable.ps1 -Archive target/Iglesia-Hub-Windows-x64.zip
+```
+
+El workflow de Windows repite la compilación y ejecuta ambos binarios extraídos antes de subir el ZIP como artefacto de prueba. Las instrucciones para usarlo van dentro del ZIP.
