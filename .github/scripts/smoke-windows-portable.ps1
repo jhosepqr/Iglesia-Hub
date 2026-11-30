@@ -1,14 +1,18 @@
 param(
-    [Parameter(Mandatory = $true)]
-    [string] $Archive
+    [Parameter(Mandatory, ParameterSetName = 'Archive')]
+    [string] $Archive,
+    [Parameter(Mandatory, ParameterSetName = 'Installed')]
+    [string] $Bin
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ("ih-portable-" + [guid]::NewGuid())
 $process = $null
 try {
-    Expand-Archive -LiteralPath $Archive -DestinationPath $root
-    $bin = Join-Path $root 'Iglesia-Hub'
+    if ($PSCmdlet.ParameterSetName -eq 'Archive') {
+        Expand-Archive -LiteralPath $Archive -DestinationPath $root
+        $Bin = Join-Path $root 'Iglesia-Hub'
+    }
     $fixture = Join-Path $root 'FreeShow prueba'
     New-Item -ItemType Directory -Path (Join-Path $fixture 'Shows'), (Join-Path $fixture 'Config') | Out-Null
     Set-Content -Encoding utf8NoBOM -LiteralPath (Join-Path $fixture 'Shows\a.show') -Value '["a",{"slides":{"uno":{"items":[{"lines":[{"text":[{"value":"Primera"}]}]}]},"dos":{"items":[{"lines":[{"text":[{"value":"Segunda"}]}]}]}}}]'
@@ -16,7 +20,7 @@ try {
 
     $result = & (Join-Path $bin 'ih-cli.exe') $fixture open culto next snapshot
     if ($LASTEXITCODE -ne 0 -or $result -notcontains 'Segunda') {
-        throw "La CLI extraída no abrió ni recorrió el proyecto. Salida: $result"
+        throw "La CLI no abrió ni recorrió el proyecto. Salida: $result"
     }
 
     $process = Start-Process -FilePath (Join-Path $bin 'ih-ui.exe') -ArgumentList "--data `"$fixture`"" -PassThru
@@ -28,11 +32,11 @@ try {
             throw "La consola terminó al iniciar. Código: $($process.ExitCode)"
         }
         if ($process.MainWindowHandle -ne 0 -and $process.MainWindowTitle -eq 'Iglesia Hub') {
-            Write-Host 'La CLI y la ventana principal arrancaron desde el ZIP extraído.'
+            Write-Host 'La CLI y la ventana principal arrancaron.'
             return
         }
     } while ([datetime]::UtcNow -lt $deadline)
-    throw 'La consola extraída no abrió su ventana principal.'
+    throw 'La consola no abrió su ventana principal.'
 } finally {
     if ($null -ne $process) {
         $process.Refresh()

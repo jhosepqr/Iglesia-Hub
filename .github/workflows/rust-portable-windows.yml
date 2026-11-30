@@ -11,6 +11,8 @@ on:
     paths:
       - .github/workflows/rust-portable-windows.yml
       - .github/scripts/smoke-windows-portable.ps1
+      - .github/scripts/smoke-windows-msi.ps1
+      - scripts/rust/IglesiaHub.wxs
       - scripts/rust/package_windows.py
       - docs/rust-migration/WINDOWS-PORTABLE.md
 
@@ -50,4 +52,26 @@ jobs:
         with:
           name: Iglesia-Hub-Windows-x64
           path: target/Iglesia-Hub-Windows-x64.zip
+          if-no-files-found: error
+
+      - name: Compilar el instalador MSI x64
+        shell: pwsh
+        run: |
+          dotnet tool install --tool-path target/wix wix --version 5.0.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive -LiteralPath target/Iglesia-Hub-Windows-x64.zip -DestinationPath target/msi-payload
+          $payload = (Resolve-Path target/msi-payload/Iglesia-Hub).Path
+          # MSI Versions have three fields. CI run numbers increase for each build.
+          $version = "0.1.$env:GITHUB_RUN_NUMBER"
+          target/wix/wix.exe build -arch x64 -d "Payload=$payload" -d "Version=$version" -o target/Iglesia-Hub-Windows-x64.msi scripts/rust/IglesiaHub.wxs
+
+      - name: Probar instalación, arranque y desinstalación
+        shell: pwsh
+        run: ./.github/scripts/smoke-windows-msi.ps1 -Installer target/Iglesia-Hub-Windows-x64.msi
+
+      - name: Subir el MSI de prueba
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Iglesia-Hub-MSI-Windows-x64
+          path: target/Iglesia-Hub-Windows-x64.msi
           if-no-files-found: error

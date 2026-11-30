@@ -1,0 +1,27 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Iglesia Hub" Manufacturer="Iglesia Hub" Version="$(var.Version)"
+           UpgradeCode="9ED03A7E-3F52-491F-B813-FF1DFD464046" Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="Ya hay instalada una versión más reciente de Iglesia Hub." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="Iglesia Hub">
+        <Component Id="Application">
+          <RegistryValue Root="HKCU" Key="Software\IglesiaHub" Name="Installed"
+                         Type="integer" Value="1" KeyPath="yes" />
+          <File Id="Console" Source="$(var.Payload)\ih-ui.exe">
+            <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Iglesia Hub"
+                      Advertise="no" WorkingDirectory="INSTALLFOLDER" />
+          </File>
+          <File Source="$(var.Payload)\ih-cli.exe" />
+          <File Source="$(var.Payload)\LICENSE" />
+          <File Source="$(var.Payload)\LEEME.md" />
+          <File Source="$(var.Payload)\FUENTE.txt" />
+          <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Main">
+      <ComponentRef Id="Application" />
+    </Feature>
+  </Package>
+</Wix>
