@@ -1126,6 +1126,30 @@ impl Console {
                 cx.listener(|console, _: &MouseDownEvent, _, cx| console.open_editor(cx)),
             ));
         }
+        if !self.projects.is_active() {
+            let layouts = self.library.show_layout_choices();
+            if layouts.len() > 1 {
+                let mut choices = div().flex().flex_wrap().gap(px(12.));
+                for (index, (id, name)) in layouts.into_iter().enumerate() {
+                    let layout = id.to_owned();
+                    choices = choices.child(action_button(
+                        ("orden-previa", index),
+                        name.to_owned(),
+                        CARD,
+                        TEXT,
+                        cx.listener(move |console, _: &MouseDownEvent, window, cx| {
+                            if let Some(piece) = console.library.playback_layout(&layout) {
+                                console.state.install_preview(piece);
+                                console.focus.focus(window);
+                                console.wake_stage(cx);
+                                cx.notify();
+                            }
+                        }),
+                    ));
+                }
+                column = column.child(div().child("Orden de la previa").child(choices));
+            }
+        }
         if self.library.loaded_bible().is_some() {
             column = column.child(action_button(
                 "consulta-biblia",

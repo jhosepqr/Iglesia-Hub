@@ -63,7 +63,7 @@ Con una carpeta de datos abierta, **Importar letra** convierte archivos TXT,
 ChordPro, OpenLyrics XML o ProPresenter 4–6 en presentaciones nuevas dentro de
 `Shows`. Para ProPresenter se importan las letras, el orden base y las
 marcas de diapositivas deshabilitadas. Los arreglos de texto se guardan como
-layouts adicionales en el `.show`. La biblioteca abre el orden base.
+layouts adicionales en el `.show`. Tras cargar la presentación, usa **Orden de la previa** para elegir un arreglo.
 La biblioteca se actualiza al terminar. La importación directa de una base
 OpenLP sigue disponible en `ih-cli`.
 

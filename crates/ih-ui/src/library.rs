@@ -475,6 +475,47 @@ impl Library {
         self.loaded.as_ref().map(project)
     }
 
+    #[cfg(any(
+        test,
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "windows"
+    ))]
+    pub(crate) fn show_layout_choices(&self) -> Vec<(&str, &str)> {
+        let Some(LoadedBody::Show(show)) = &self.loaded else {
+            return Vec::new();
+        };
+        show.file
+            .show
+            .layouts
+            .typed()
+            .into_iter()
+            .flatten()
+            .filter_map(|(id, layout)| {
+                let name = layout
+                    .as_valid()?
+                    .name
+                    .typed()
+                    .filter(|name| !name.is_empty());
+                Some((id.as_str(), name.map_or(id.as_str(), String::as_str)))
+            })
+            .collect()
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "windows"
+    ))]
+    pub(crate) fn playback_layout(&self, layout_id: &str) -> Option<Piece> {
+        let LoadedBody::Show(show) = self.loaded.as_ref()? else {
+            return None;
+        };
+        show.file.show.layouts.typed()?.get(layout_id)?.as_valid()?;
+        Some(project_show(show, Some(layout_id)))
+    }
+
     #[must_use]
     pub fn loaded_bible(&self) -> Option<&Arc<LoadedBible>> {
         match self.loaded.as_ref()? {
@@ -780,12 +821,12 @@ fn loaded_name(body: &LoadedBody) -> Option<String> {
 
 fn project(body: &LoadedBody) -> Piece {
     match body {
-        LoadedBody::Show(loaded) => project_show(loaded),
+        LoadedBody::Show(loaded) => project_show(loaded, None),
         LoadedBody::Bible(loaded) => project_bible(loaded),
     }
 }
 
-fn project_show(loaded: &LoadedShow) -> Piece {
+fn project_show(loaded: &LoadedShow, layout_id: Option<&str>) -> Piece {
     let show = &loaded.file.show;
     Piece {
         title: show_title(show, &loaded.file.id),
@@ -796,7 +837,10 @@ fn project_show(loaded: &LoadedShow) -> Piece {
             .filter(|artist| !artist.is_empty())
             .cloned()
             .unwrap_or_default(),
-        slides: ordered_slides(show),
+        slides: playback_slides(show, layout_id)
+            .into_iter()
+            .map(|(_, slide)| piece_slide(slide))
+            .collect(),
     }
 }
 
@@ -813,13 +857,6 @@ fn show_title(show: &Show, fallback: &str) -> String {
         return name.clone();
     }
     fallback.to_owned()
-}
-
-fn ordered_slides(show: &Show) -> Vec<PieceSlide> {
-    playback_slides(show, None)
-        .into_iter()
-        .map(|(_, slide)| piece_slide(slide))
-        .collect()
 }
 
 fn piece_slide(slide: &Slide) -> PieceSlide {
@@ -1341,6 +1378,13 @@ mod tests {
             .flat_map(|slide| slide.lines.iter().map(String::as_str))
             .collect();
         assert_eq!(lines, ["segundo"]);
+        assert_eq!(
+            library.show_layout_choices(),
+            [("primero", "Primero"), ("segundo", "Segundo")]
+        );
+        let alternate = library.playback_layout("primero").unwrap();
+        assert_eq!(alternate.slides[0].lines, ["primero"]);
+        assert!(library.playback_layout("desconocido").is_none());
         let _ = dir;
     }
 
