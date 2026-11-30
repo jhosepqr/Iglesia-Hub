@@ -5,6 +5,7 @@ use std::{
     path::Path,
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio::sync::watch;
 
@@ -50,7 +51,10 @@ impl VideoPlayback {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x0800_0000);
         }
-        let mut child = command.spawn()?;
+        Self::from_child(command.spawn()?)
+    }
+
+    fn from_child(mut child: Child) -> io::Result<(Self, watch::Receiver<Option<VideoUpdate>>)> {
         let Some(mut stdout) = child.stdout.take() else {
             let _ = child.kill();
             let _ = child.wait();
@@ -76,13 +80,12 @@ impl VideoPlayback {
                             }
                         }
                         Err(error) => {
-                            let mut child = worker_child
-                                .lock()
-                                .unwrap_or_else(|error| error.into_inner());
                             if error.kind() != io::ErrorKind::UnexpectedEof {
-                                let _ = child.kill();
+                                stop(&worker_child);
+                                let _ = updates.send(Some(VideoUpdate::Failed(error.to_string())));
+                                return;
                             }
-                            let status = child.wait();
+                            let status = wait_for_exit(&worker_child);
                             let message = match status {
                                 Ok(status) if status.success() => VideoUpdate::Finished,
                                 Ok(status) => {
@@ -103,6 +106,21 @@ impl VideoPlayback {
 impl Drop for VideoPlayback {
     fn drop(&mut self) {
         stop(&self.child);
+    }
+}
+
+// The decoder can close stdout before exiting. Release the lock between
+// polls so dropping playback can still stop it when the operator cuts away.
+fn wait_for_exit(child: &Mutex<Child>) -> io::Result<std::process::ExitStatus> {
+    loop {
+        if let Some(status) = child
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .try_wait()?
+        {
+            return Ok(status);
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -159,5 +177,27 @@ impl Drop for AudioPlayback {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_stops_if_decoder_closes_its_output_before_exiting() {
+        let child = Command::new("sh")
+            .args(["-c", "exec 1>&-; exec sleep 30"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (playback, _updates) = VideoPlayback::from_child(child).unwrap();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(playback);
+            done.send(()).unwrap();
+        });
+        finished.recv_timeout(Duration::from_secs(3)).unwrap();
     }
 }

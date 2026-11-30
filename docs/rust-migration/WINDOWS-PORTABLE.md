@@ -12,6 +12,8 @@ La consola incluye edición, consulta bíblica y proyección de texto e imágene
 El ZIP es una compilación de prueba sin firma digital. Consulta `FUENTE.txt` para encontrar la revisión exacta del código y `LICENSE` para los términos de distribución. Iglesia Hub deriva de FreeShow, de ChurchApps y sus colaboradores.
 
 El flujo de GitHub Actions también prepara un MSI x64 de prueba sin firma.
+La [ejecución en Windows](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46506259237)
+verificó la instalación, el arranque de la consola y la desinstalación.
 Se instala para el usuario actual y agrega **Iglesia Hub** al menú Inicio.
 La desinstalación retira los ejecutables y deja la carpeta de datos de
 FreeShow en su ubicación original.
