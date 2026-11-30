@@ -54,16 +54,33 @@ jobs:
           path: target/Iglesia-Hub-Windows-x64.zip
           if-no-files-found: error
 
+      - name: Instalar WiX
+        shell: pwsh
+        run: |
+          $output = dotnet tool install --tool-path target/wix wix --version 5.0.2 2>&1
+          $code = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $detail = (($output | Select-Object -First 12) -join "`n").Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Host "::error::dotnet tool install wix ($code) $detail"
+            exit $code
+          }
+
       - name: Compilar el instalador MSI x64
         shell: pwsh
         run: |
-          dotnet tool install --tool-path target/wix wix --version 5.0.2
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Expand-Archive -LiteralPath target/Iglesia-Hub-Windows-x64.zip -DestinationPath target/msi-payload
           $payload = (Resolve-Path target/msi-payload/Iglesia-Hub).Path
           # MSI Versions have three fields. CI run numbers increase for each build.
           $version = "0.1.$env:GITHUB_RUN_NUMBER"
-          target/wix/wix.exe build -arch x64 -d "Payload=$payload" -d "Version=$version" -o target/Iglesia-Hub-Windows-x64.msi scripts/rust/IglesiaHub.wxs
+          $output = & ./target/wix/wix.exe build -arch x64 -d "Payload=$payload" -d "Version=$version" -o target/Iglesia-Hub-Windows-x64.msi scripts/rust/IglesiaHub.wxs 2>&1
+          $code = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $detail = (($output | Select-Object -First 12) -join "`n").Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Host "::error::wix build ($code) $detail"
+            exit $code
+          }
 
       - name: Probar instalación, arranque y desinstalación
         shell: pwsh
