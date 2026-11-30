@@ -180,6 +180,8 @@ El listado de [PLAN.md](./PLAN.md) se mantiene. Estos agregados son el mínimo p
 
 SQLite (`rusqlite`) dentro de `ih-store` es un **índice local nuevo** (caché de textos, ledger de sync, catálogo de backups), con migraciones. FreeShow no guarda el show en SQLite. `better-sqlite3` hoy solo lee bases ajenas al importar (OpenLP, EasyWorship, SoftProjector). Esas bases las lee `ih-import`, en solo lectura, no `ih-store`.
 
+Para la búsqueda, `ih_store::SearchIndex::open(data_path, database_path)` abre un archivo de caché local por biblioteca y reconstruye en una transacción el índice FTS5 de id, nombre y letra desde los `.show`. Si se borra la caché, la próxima apertura la recrea. Los shows que no se pueden cargar quedan fuera y se cuentan en `skipped_shows()`. La biblioteca GPUI todavía usa su listado en memoria.
+
 ## 2. Inventario del motor actual
 
 El proceso de Electron es el “main”. La ventana principal y cada ventana de salida son renderers Chromium con stores de Svelte. No hay un motor separado del proceso de UI: la lógica de shows, proyectos y la salida en vivo está partida entre `src/electron`, `src/frontend` y `src/types`.

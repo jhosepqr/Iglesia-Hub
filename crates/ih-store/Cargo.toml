@@ -12,6 +12,7 @@ repository.workspace = true
 camino = "1.2.6"
 dunce = "1.0.5"
 ih-model = { path = "../ih-model" }
+rusqlite = { version = "0.37", features = ["bundled"] }
 # Mismas features que ih-model. Sin `arbitrary_precision`.
 serde_json = { version = "1.0.154", features = ["float_roundtrip", "preserve_order", "raw_value"] }
 thiserror = "2.0.21"

@@ -178,6 +178,7 @@ mod header;
 mod paths;
 mod root;
 mod scan;
+mod search_index;
 
 #[cfg(test)]
 mod qa_fuzz;
@@ -189,3 +190,4 @@ pub use document::{
 pub use error::{DocumentKind, EntryKind, FileFailure, IoFailure, ShowId, StoreError};
 pub use paths::MAX_DOCUMENT_BYTES;
 pub use root::{DataRoot, FolderDiagnostic, open_root};
+pub use search_index::{SearchHit, SearchIndex, SearchIndexError};
