@@ -26,6 +26,7 @@ use crate::library::{Apply, Choice, ItemKind, Library, Phase};
 mod bible;
 mod editor;
 mod folders;
+mod imports;
 mod projects;
 use crate::size::{WindowMode, WindowSize};
 use crate::state::{
@@ -58,6 +59,8 @@ pub struct Console {
     library: Library,
     folder_epoch: u64,
     folder_pending: bool,
+    import_pending: bool,
+    import_status: Option<String>,
     folder_error: Option<String>,
     focus: FocusHandle,
     outputs: Vec<WindowHandle<Projection>>,
@@ -281,6 +284,8 @@ impl Console {
             library,
             folder_epoch: 0,
             folder_pending: false,
+            import_pending: false,
+            import_status: None,
             folder_error: None,
             focus: cx.focus_handle(),
             outputs: Vec::new(),
@@ -1005,7 +1010,16 @@ impl Console {
             column = column.child(banner);
         }
         if self.library.data_path().is_some() {
-            column = column.child(self.search_bar(cx));
+            column = column.child(self.search_bar(cx)).child(action_button(
+                "importar-letra",
+                "Importar letra",
+                CARD,
+                TEXT,
+                cx.listener(|console, _: &MouseDownEvent, _, cx| console.import_song(cx)),
+            ));
+            if let Some(status) = &self.import_status {
+                column = column.child(div().text_color(rgb(MUTED)).child(status.clone()));
+            }
         }
         if self.library.loaded_show_id().is_some() {
             column = column.child(action_button(

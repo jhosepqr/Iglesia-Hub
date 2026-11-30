@@ -58,7 +58,7 @@ fn main() -> Result<()> {
             }
             _ => bail!("argumentos inválidos para {open}; consulta la guía de ih-cli"),
         };
-        write_import(&show, std::path::Path::new(output))?;
+        ih_import::write_import(&show, std::path::Path::new(output))?;
         return Ok(());
     }
     if open == "edit" {
@@ -136,21 +136,4 @@ fn print_snapshot(snapshot: Snapshot) {
     } else {
         println!("{project}\t[sin ítems]");
     }
-}
-
-fn write_import(show: &ih_model::ShowFile, output: &std::path::Path) -> Result<()> {
-    use std::io::Write;
-    anyhow::ensure!(
-        output.extension().and_then(|ext| ext.to_str()) == Some("show"),
-        "la salida debe terminar en .show"
-    );
-    let parent = output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.write_all(&ih_model::write_show(show)?)?;
-    file.as_file().sync_all()?;
-    file.persist_noclobber(output)?;
-    Ok(())
 }

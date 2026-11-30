@@ -131,3 +131,31 @@ fn chord_line(mut input: &str) -> Value {
 
 mod openlyrics;
 pub use openlyrics::{OpenLyricsError, openlp_song, openlyrics};
+
+#[derive(Debug, thiserror::Error)]
+pub enum WriteImportError {
+    #[error("la salida debe terminar en .show")]
+    Extension,
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Model(#[from] ih_model::ParseError),
+}
+
+/// Publica un show nuevo sin reemplazar un archivo que ya existe.
+pub fn write_import(show: &ShowFile, output: &std::path::Path) -> Result<(), WriteImportError> {
+    use std::{io::Write, path::Path};
+    if output.extension().and_then(|ext| ext.to_str()) != Some("show") {
+        return Err(WriteImportError::Extension);
+    }
+    let parent = output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(&ih_model::write_show(show)?)?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(output)
+        .map_err(|error| error.error)?;
+    Ok(())
+}

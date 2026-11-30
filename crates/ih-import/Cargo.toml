@@ -14,7 +14,6 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 thiserror = "2.0.21"
 serde_json = "1.0.154"
 
-[dev-dependencies]
 tempfile = "=3.27.0"
 
 [lints]

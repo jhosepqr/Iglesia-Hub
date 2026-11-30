@@ -58,3 +58,8 @@ Para controlar la presentación desde un teléfono, configura también
 `192.168.1.20`). Conecta el teléfono a la misma red y usa **Copiar enlace de
 control** en la consola. El enlace vale hasta que se cierre la aplicación.
 Usa esta opción en una red de confianza. La conexión usa HTTP.
+
+Con una carpeta de datos abierta, **Importar letra** convierte archivos TXT,
+ChordPro u OpenLyrics XML en presentaciones nuevas dentro de `Shows`.
+La biblioteca se actualiza al terminar. La importación directa de una base
+OpenLP sigue disponible en `ih-cli`.

@@ -516,6 +516,21 @@ impl Library {
         }
     }
 
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
+    pub(crate) fn refresh_catalog(&mut self, root: DataRoot) {
+        let (mut cards, notices) = catalog(&root);
+        if let Some(path) = &self.selected
+            && let Some(previous) = self.cards.iter().find(|card| &card.path == path)
+            && let Some(current) = cards.iter_mut().find(|card| &card.path == path)
+        {
+            current.phase = previous.phase.clone();
+            current.slides = previous.slides;
+        }
+        self.root = Some(Arc::new(root));
+        self.cards = cards;
+        self.banner.notices = notices;
+    }
+
     fn rebind(&mut self, root: Arc<DataRoot>) {
         let (cards, notices) = catalog(&root);
         self.root = Some(root);

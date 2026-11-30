@@ -4,7 +4,7 @@ use gpui::{Context, PathPromptOptions};
 
 impl Console {
     pub(super) fn choose_folder(&mut self, cx: &mut Context<Self>) {
-        if self.folder_pending {
+        if self.folder_pending || self.import_pending {
             return;
         }
         if self.projects.is_pending() {
@@ -76,6 +76,7 @@ impl Console {
                 self.search_text.clear();
                 self.projects = ProjectPanel::new(library.project_choices());
                 self.editor_error = None;
+                self.import_status = None;
                 self.state.clear_preview();
                 let folder = library.folder_label();
                 self.library = library;

@@ -2697,7 +2697,6 @@ dependencies = [
  "ih-bible",
  "ih-core",
  "ih-import",
- "ih-model",
  "ih-store",
  "tempfile",
  "tokio",
@@ -2777,9 +2776,11 @@ name = "ih-ui"
 version = "0.1.0"
 dependencies = [
  "camino",
+ "getrandom 0.4.3",
  "gpui",
  "ih-bible",
  "ih-core",
+ "ih-import",
  "ih-media",
  "ih-model",
  "ih-net",
