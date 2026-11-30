@@ -2721,8 +2721,10 @@ dependencies = [
 name = "ih-import"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "ih-model",
  "roxmltree",
+ "rtf-parser",
  "rusqlite",
  "serde_json",
  "tempfile",
@@ -4581,6 +4583,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
 dependencies = [
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rtf-parser"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "024f9813c86273865f43e521807c9d1d3352297067884764374ebc81cfbc5c95"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

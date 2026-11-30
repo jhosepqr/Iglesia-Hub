@@ -26,7 +26,9 @@ impl Console {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Selecciona una letra TXT, ChordPro u OpenLyrics XML".into()),
+            prompt: Some(
+                "Selecciona una letra TXT, ChordPro, OpenLyrics XML o ProPresenter 4".into(),
+            ),
         });
         cx.spawn(async move |this, cx| {
             let outcome = match selected.await {
@@ -89,8 +91,9 @@ fn import_file(root: &Utf8Path, source: &Path) -> Result<(String, DataRoot), Str
         "cho" | "chordpro" => {
             ih_import::chordpro(&id, title, &text).map_err(|error| error.to_string())
         }
+        "pro4" => ih_import::propresenter4(&id, title, &text).map_err(|error| error.to_string()),
         "xml" => ih_import::openlyrics(&id, &text).map_err(|error| error.to_string()),
-        _ => return Err("Selecciona un archivo .txt, .cho, .chordpro o .xml.".to_owned()),
+        _ => return Err("Selecciona un archivo .txt, .cho, .chordpro, .xml o .pro4.".to_owned()),
     }?;
     let folder = root.join(SHOWS_FOLDER);
     fs::create_dir_all(&folder).map_err(|error| error.to_string())?;

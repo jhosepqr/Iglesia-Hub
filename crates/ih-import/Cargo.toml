@@ -9,6 +9,8 @@ repository.workspace = true
 
 [dependencies]
 ih-model = { path = "../ih-model" }
+base64 = "0.22.1"
+rtf-parser = { version = "0.5.0", default-features = false }
 roxmltree = "=0.20.0"
 rusqlite = { version = "0.41", features = ["bundled"] }
 thiserror = "2.0.21"
