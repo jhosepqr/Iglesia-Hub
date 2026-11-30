@@ -210,7 +210,8 @@ impl Render for Pulse {
 }
 
 fn open_library(data: Option<Utf8PathBuf>) -> Library {
-    let Some(path) = crate::library::resolve_folder(data) else {
+    let Some(path) = crate::library::resolve_folder(data.or_else(folders::remembered_folder))
+    else {
         return Library::unopened(Utf8PathBuf::from("."), "no hay carpeta de datos".to_owned());
     };
     match Library::open(&path) {

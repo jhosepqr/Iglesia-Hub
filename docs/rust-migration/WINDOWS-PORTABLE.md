@@ -15,3 +15,6 @@ El flujo de GitHub Actions también prepara un MSI x64 de prueba sin firma.
 Se instala para el usuario actual y agrega **Iglesia Hub** al menú Inicio.
 La desinstalación retira los ejecutables y deja la carpeta de datos de
 FreeShow en su ubicación original.
+
+La consola recuerda la última carpeta que elegiste con **Abrir carpeta**.
+Puedes abrir otra para una sesión con `--data`, que tiene prioridad.

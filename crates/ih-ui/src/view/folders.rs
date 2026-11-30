@@ -1,6 +1,40 @@
 use super::{Console, Library, ProjectPanel};
-use camino::Utf8PathBuf;
+use std::{
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+};
+
+use camino::{Utf8Path, Utf8PathBuf};
 use gpui::{Context, PathPromptOptions};
+
+fn preference_file() -> Option<PathBuf> {
+    Some(dirs::config_dir()?.join("IglesiaHub").join("last-folder"))
+}
+
+pub(super) fn remembered_folder() -> Option<Utf8PathBuf> {
+    read_folder_preference(&preference_file()?)
+}
+
+fn read_folder_preference(file: &Path) -> Option<Utf8PathBuf> {
+    let mut path = String::new();
+    let mut file = File::open(file).ok()?.take(128 * 1024 + 1);
+    if file.read_to_string(&mut path).ok()? > 128 * 1024 || path.is_empty() {
+        return None;
+    }
+    let path = Utf8PathBuf::from(path);
+    path.is_absolute().then_some(path)
+}
+
+fn save_folder_preference(file: &Path, folder: &Utf8Path) -> io::Result<()> {
+    let parent = file.parent().expect("preference file in a directory");
+    fs::create_dir_all(parent)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    temporary.write_all(folder.as_str().as_bytes())?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(file).map_err(|error| error.error)?;
+    Ok(())
+}
 
 impl Console {
     pub(super) fn choose_folder(&mut self, cx: &mut Context<Self>) {
@@ -46,9 +80,17 @@ impl Console {
                         Ok(path) => {
                             cx.background_executor()
                                 .spawn(async move {
-                                    Library::open(&path)
-                                        .map(Some)
-                                        .map_err(|error| error.to_string())
+                                    let library = Library::open(&path)
+                                        .map_err(|error| error.to_string())?;
+                                    let saved = preference_file()
+                                        .ok_or_else(|| io::Error::other("carpeta de configuración indisponible"))
+                                        .and_then(|file| {
+                                            let folder = library.data_path().unwrap_or(&path);
+                                            save_folder_preference(&file, folder)
+                                        })
+                                        .err()
+                                        .map(|error| format!("Se abrió la carpeta. No se pudo guardar la preferencia: {error}"));
+                                    Ok(Some((library, saved)))
                                 })
                                 .await
                         }
@@ -65,10 +107,15 @@ impl Console {
         .detach();
     }
 
-    fn finish_folder(&mut self, result: Result<Option<Library>, String>, cx: &mut Context<Self>) {
+    fn finish_folder(
+        &mut self,
+        result: Result<Option<(Library, Option<String>)>, String>,
+        cx: &mut Context<Self>,
+    ) {
         self.folder_pending = false;
         match result {
-            Ok(Some(library)) => {
+            Ok(Some((library, warning))) => {
+                self.folder_error = warning;
                 self.folder_epoch += 1;
                 self.search_epoch += 1;
                 self.search_index = None;
@@ -90,5 +137,24 @@ impl Console {
         }
         self.wake_stage(cx);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recuerda_la_ultima_carpeta_abierta() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(temp.path()).unwrap();
+        let file = root.join("config/last-folder");
+        let first = root.join("Culto mañana");
+        let second = root.join("Otra carpeta");
+        assert!(read_folder_preference(file.as_std_path()).is_none());
+        save_folder_preference(file.as_std_path(), &first).unwrap();
+        assert_eq!(read_folder_preference(file.as_std_path()), Some(first));
+        save_folder_preference(file.as_std_path(), &second).unwrap();
+        assert_eq!(read_folder_preference(file.as_std_path()), Some(second));
     }
 }

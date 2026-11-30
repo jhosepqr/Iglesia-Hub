@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 camino = "1.2.6"
+dirs = "5.0.1"
 ih-core = { path = "../ih-core" }
 ih-bible = { path = "../ih-bible" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync"] }
@@ -25,7 +26,6 @@ ih-store = { path = "../ih-store" }
 libc = { workspace = true }
 mio = { workspace = true }
 
-[dev-dependencies]
 # La 3.27.0 ya está en el lock (ih-store). El `=` evita subirla.
 tempfile = "=3.27.0"
 
