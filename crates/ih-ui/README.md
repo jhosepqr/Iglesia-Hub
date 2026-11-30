@@ -60,9 +60,9 @@ control** en la consola. El enlace vale hasta que se cierre la aplicación.
 Usa esta opción en una red de confianza. La conexión usa HTTP.
 
 Con una carpeta de datos abierta, **Importar letra** convierte archivos TXT,
-ChordPro, OpenLyrics XML o ProPresenter 4 en presentaciones nuevas dentro de
-`Shows`. Para `.pro4` se importan las letras, el orden y las marcas de
-diapositivas deshabilitadas.
+ChordPro, OpenLyrics XML o ProPresenter 4–6 en presentaciones nuevas dentro de
+`Shows`. Para ProPresenter se importan las letras, el orden base y las
+marcas de diapositivas deshabilitadas.
 La biblioteca se actualiza al terminar. La importación directa de una base
 OpenLP sigue disponible en `ih-cli`.
 

@@ -37,3 +37,37 @@ fn devuelve_error_para_documentos_ajenos() {
         Err(ProPresenterError::MissingSlides)
     ));
 }
+
+#[test]
+fn importa_los_grupos_y_el_orden_base_de_pro5_y_pro6() {
+    let text_element = |text: &str| {
+        format!(
+            r#"<RVTextElement><NSString rvXMLIvarName="PlainText">{}</NSString></RVTextElement>"#,
+            STANDARD.encode(text)
+        )
+    };
+    let first = text_element("Primera");
+    let second = text_element("Segunda");
+    let pro5 = format!(
+        r#"<RVPresentationDocument><groups>
+        <RVSlideGrouping name="Coro"><slides>
+        <RVDisplaySlide><displayElements>{first}</displayElements></RVDisplaySlide>
+        <RVDisplaySlide><displayElements>{second}</displayElements></RVDisplaySlide>
+        </slides></RVSlideGrouping></groups></RVPresentationDocument>"#
+    );
+    let pro6 = format!(
+        r#"<RVPresentationDocument><array rvXMLIvarName="groups">
+        <RVSlideGrouping name="Coro"><array rvXMLIvarName="slides">
+        <RVDisplaySlide><array rvXMLIvarName="displayElements">{first}</array></RVDisplaySlide>
+        <RVDisplaySlide><array rvXMLIvarName="displayElements">{second}</array></RVDisplaySlide>
+        </array></RVSlideGrouping></array></RVPresentationDocument>"#
+    );
+    for xml in [pro5, pro6] {
+        let file = ih_import::propresenter("canto", "Prueba", &xml).unwrap();
+        let slides = playback_slides(&file.show, None);
+        assert_eq!(slides.len(), 2);
+        assert_eq!(slides[0].1.group.typed().unwrap(), "Coro");
+        assert_eq!(slide_lines(slides[0].1), ["Primera"]);
+        assert_eq!(slide_lines(slides[1].1), ["Segunda"]);
+    }
+}

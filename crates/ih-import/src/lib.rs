@@ -161,4 +161,4 @@ pub fn write_import(show: &ShowFile, output: &std::path::Path) -> Result<(), Wri
 }
 
 mod propresenter;
-pub use propresenter::{ProPresenterError, propresenter4};
+pub use propresenter::{ProPresenterError, propresenter, propresenter as propresenter4};

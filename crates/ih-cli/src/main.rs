@@ -8,7 +8,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [data, open, id, actions @ ..] = args.as_slice() else {
         bail!(
-            "Uso: ih-cli <carpeta FreeShow> open <id de proyecto> [next|prev|snapshot ...] o ih-cli <carpeta FreeShow> <edit|bible|import-txt|import-chordpro|import-openlyrics|import-openlp|import-pro4> <id> [argumentos ...]"
+            "Uso: ih-cli <carpeta FreeShow> open <id de proyecto> [next|prev|snapshot ...] o ih-cli <carpeta FreeShow> <edit|bible|import-txt|import-chordpro|import-openlyrics|import-openlp|import-propresenter> <id> [argumentos ...]"
         );
     };
     if open == "bible" {
@@ -47,8 +47,8 @@ fn main() -> Result<()> {
                 ih_import::openlyrics(id, &std::fs::read_to_string(source)?)?,
                 output,
             ),
-            ("import-pro4", [title, source, output]) => (
-                ih_import::propresenter4(id, title, &std::fs::read_to_string(source)?)?,
+            ("import-propresenter" | "import-pro4", [title, source, output]) => (
+                ih_import::propresenter(id, title, &std::fs::read_to_string(source)?)?,
                 output,
             ),
             ("import-txt" | "import-chordpro", [title, source, output]) => {

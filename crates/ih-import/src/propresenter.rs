@@ -1,6 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ih_model::{ShowFile, parse_show};
-use roxmltree::Document;
+use roxmltree::{Document, Node};
 use rtf_parser::{ControlWord, Lexer, Parser, Token};
 use serde_json::{Map, json};
 
@@ -10,7 +10,7 @@ pub enum ProPresenterError {
     EmptyId,
     #[error("el documento ProPresenter supera 8 MiB")]
     TooLarge,
-    #[error("el documento no contiene diapositivas de texto de ProPresenter 4")]
+    #[error("el documento no contiene diapositivas de texto de ProPresenter 4, 5 o 6")]
     MissingSlides,
     #[error("el texto de una diapositiva no se pudo leer")]
     InvalidText,
@@ -22,8 +22,8 @@ pub enum ProPresenterError {
     Model(#[from] ih_model::ParseError),
 }
 
-/// Importa la letra, el orden y las marcas de diapositivas deshabilitadas de un .pro4.
-pub fn propresenter4(id: &str, title: &str, xml: &str) -> Result<ShowFile, ProPresenterError> {
+/// Importa la letra, el orden y las marcas de diapositivas deshabilitadas de un .pro4, .pro5 o .pro6.
+pub fn propresenter(id: &str, title: &str, xml: &str) -> Result<ShowFile, ProPresenterError> {
     if id.trim().is_empty() {
         return Err(ProPresenterError::EmptyId);
     }
@@ -37,16 +37,14 @@ pub fn propresenter4(id: &str, title: &str, xml: &str) -> Result<ShowFile, ProPr
     }
     let mut slides = Map::new();
     let mut layout = Vec::new();
-    for slide in root
-        .children()
-        .filter(|node| node.has_tag_name("slides"))
-        .flat_map(|node| node.children())
-        .filter(|node| node.has_tag_name("RVDisplaySlide"))
-    {
+    for (slide, group) in slide_sources(root) {
         let mut items = Vec::new();
         for element in slide
             .children()
-            .filter(|node| node.has_tag_name("displayElements"))
+            .filter(|node| {
+                node.has_tag_name("displayElements")
+                    || node.attribute("rvXMLIvarName") == Some("displayElements")
+            })
             .flat_map(|node| node.children())
             .filter(|node| node.has_tag_name("RVTextElement"))
         {
@@ -79,10 +77,7 @@ pub fn propresenter4(id: &str, title: &str, xml: &str) -> Result<ShowFile, ProPr
         let slide_id = format!("slide-{}", layout.len() + 1);
         let disabled = slide.attribute("enabled") == Some("false");
         layout.push(json!({"id": slide_id, "disabled": disabled}));
-        slides.insert(
-            slide_id,
-            json!({"group": slide.attribute("name").unwrap_or_default(), "items": items}),
-        );
+        slides.insert(slide_id, json!({"group": group, "items": items}));
     }
     if layout.is_empty() {
         return Err(ProPresenterError::MissingSlides);
@@ -92,6 +87,36 @@ pub fn propresenter4(id: &str, title: &str, xml: &str) -> Result<ShowFile, ProPr
         "layouts": {"default": {"name": "Default", "slides": layout}}
     }]);
     Ok(parse_show(&serde_json::to_vec(&show)?)?)
+}
+
+fn slide_sources<'a, 'input>(
+    root: Node<'a, 'input>,
+) -> impl Iterator<Item = (Node<'a, 'input>, &'a str)> {
+    let direct =
+        slides(root, "slides").map(|slide| (slide, slide.attribute("name").unwrap_or_default()));
+    let grouped = root
+        .children()
+        .filter(|node| node.has_tag_name("groups") || node.has_tag_name("array"))
+        .flat_map(|node| node.children())
+        .filter(|node| node.has_tag_name("RVSlideGrouping"))
+        .flat_map(|group| {
+            let label = group.attribute("name").unwrap_or_default();
+            slides(group, "slides")
+                .chain(slides(group, "array"))
+                .map(move |slide| (slide, label))
+        });
+    direct.chain(grouped)
+}
+
+fn slides<'a, 'input>(
+    parent: Node<'a, 'input>,
+    container: &'static str,
+) -> impl Iterator<Item = Node<'a, 'input>> {
+    parent
+        .children()
+        .filter(move |node| node.has_tag_name(container))
+        .flat_map(|node| node.children())
+        .filter(|node| node.has_tag_name("RVDisplaySlide"))
 }
 
 fn decode_text(base64: &str) -> Result<String, ProPresenterError> {

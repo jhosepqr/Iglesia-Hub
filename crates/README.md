@@ -71,10 +71,10 @@ cargo run --locked -p ih-cli -- "/ruta/FreeShow" import-openlp ID songs.sqlite I
 
 La base de OpenLP se abre en solo lectura. La importación conserva el orden y las repeticiones de versos, los saltos de línea y los acordes OpenLyrics.
 
-Para recuperar letras de ProPresenter 4, usa **Importar letra** en la consola
-o ejecuta el importador de la CLI. Se conservan el texto, el orden y las
+Para recuperar letras de ProPresenter 4–6, usa **Importar letra** en la consola
+o ejecuta el importador de la CLI. Se conservan el texto, el orden base y las
 marcas de diapositivas deshabilitadas.
 
 ```bash
-cargo run --locked -p ih-cli -- "/ruta/FreeShow" import-pro4 ID "Título" canto.pro4 "/ruta/FreeShow/Shows/canto.show"
+cargo run --locked -p ih-cli -- "/ruta/FreeShow" import-propresenter ID "Título" canto.pro4 "/ruta/FreeShow/Shows/canto.show"
 ```
