@@ -10,7 +10,7 @@ repository.workspace = true
 [dependencies]
 ih-model = { path = "../ih-model" }
 roxmltree = "=0.20.0"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 thiserror = "2.0.21"
 serde_json = "1.0.154"
 

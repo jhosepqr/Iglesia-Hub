@@ -42,7 +42,7 @@ pub fn openlp_song(id: &str, database: &Path, song_id: i64) -> Result<ShowFile, 
             "SELECT CASE WHEN length(CAST(lyrics AS BLOB)) <= ?2 THEN lyrics END,
                 coalesce(nullif(alternate_title, ''), title), verse_order
          FROM songs WHERE id = ?1",
-            (song_id, MAX_XML_BYTES),
+            (song_id, MAX_XML_BYTES as i64),
             |row| {
                 Ok((
                     row.get::<_, Option<String>>(0)?,
