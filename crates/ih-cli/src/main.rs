@@ -1,13 +1,104 @@
 use anyhow::{Context, Result, bail};
 use camino::Utf8Path;
-use ih_core::{Command, Direction, EngineHandle, PreparedProject, Snapshot};
+use ih_core::{
+    Command, Direction, EngineHandle, PreparedProject, ShowEditor, ShowId, Snapshot, TextAddress,
+};
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [data, open, id, actions @ ..] = args.as_slice() else {
-        bail!("Uso: ih-cli <carpeta FreeShow> open <id de proyecto> [next|prev|snapshot ...]");
+        bail!(
+            "Uso: ih-cli <carpeta FreeShow> open <id de proyecto> [next|prev|snapshot ...] o ih-cli <carpeta FreeShow> <edit|bible|import-txt|import-chordpro> <id> [argumentos ...]"
+        );
     };
-    anyhow::ensure!(open == "open", "el primer comando debe ser open");
+    if open == "bible" {
+        let root = ih_store::open_root(Utf8Path::new(data))?;
+        let loaded = root.load_bible(id)?;
+        let bible = loaded
+            .file
+            .bible()
+            .as_valid()
+            .context("la Biblia no contiene un objeto válido")?;
+        match actions {
+            [command, book, chapter, verse] if command == "verse" => {
+                println!(
+                    "{}",
+                    ih_bible::verse(bible, book, chapter.parse()?, verse.parse()?)?
+                );
+            }
+            [command, query] if command == "search" => {
+                for hit in ih_bible::search(bible, query) {
+                    println!("{} {}:{}\t{}", hit.book, hit.chapter, hit.verse, hit.text);
+                }
+            }
+            _ => bail!(
+                "usa bible <id> verse <libro> <capítulo> <versículo> o bible <id> search <texto>"
+            ),
+        }
+        return Ok(());
+    }
+    if matches!(open.as_str(), "import-txt" | "import-chordpro") {
+        let [title, source, output] = actions else {
+            bail!("usa {open} <id> <título> <archivo de entrada> <salida.show>");
+        };
+        let text = std::fs::read_to_string(source)?;
+        let show = if open == "import-txt" {
+            ih_import::plain_text(id, title, &text)?
+        } else {
+            ih_import::chordpro(id, title, &text)?
+        };
+        let bytes = ih_model::write_show(&show)?;
+        let output = std::path::Path::new(output);
+        anyhow::ensure!(
+            output.extension().and_then(|ext| ext.to_str()) == Some("show"),
+            "la salida debe terminar en .show"
+        );
+        let parent = output
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        use std::io::Write;
+        file.write_all(&bytes)?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(output)?;
+        return Ok(());
+    }
+    if open == "edit" {
+        let id = ShowId::new(id).context("el id de la presentación está vacío")?;
+        let mut editor = ShowEditor::open(Utf8Path::new(data), &id)?;
+        let mut actions = actions.iter();
+        while let Some(action) = actions.next() {
+            match action.as_str() {
+                "rename" => editor.rename(actions.next().context("falta el título")?.clone()),
+                "text" => {
+                    let mut operand = || {
+                        actions
+                            .next()
+                            .context("usa text <slide> <ítem> <línea> <fragmento> <texto>")
+                    };
+                    let address = TextAddress {
+                        slide: operand()?.clone(),
+                        item: operand()?.parse()?,
+                        line: operand()?.parse()?,
+                        run: operand()?.parse()?,
+                    };
+                    editor.edit_text(address, operand()?.clone())?;
+                }
+                "undo" => {
+                    editor.undo();
+                }
+                "redo" => {
+                    editor.redo();
+                }
+                "save" => editor.save()?,
+                action => bail!("comando de edición desconocido: {action}"),
+            }
+        }
+        println!("{}", editor.title().unwrap_or(""));
+        return Ok(());
+    }
+    anyhow::ensure!(open == "open", "comando de CLI desconocido: {open}");
     let project = PreparedProject::open(Utf8Path::new(data), id)
         .with_context(|| format!("no se pudo abrir el proyecto {id}"))?;
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;

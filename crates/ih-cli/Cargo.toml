@@ -12,9 +12,12 @@ repository.workspace = true
 anyhow = "1.0.105"
 camino = "1.2.6"
 ih-core = { path = "../ih-core" }
+ih-bible = { path = "../ih-bible" }
+ih-import = { path = "../ih-import" }
+ih-model = { path = "../ih-model" }
+ih-store = { path = "../ih-store" }
 tokio = { version = "1.54.1", features = ["rt", "sync"] }
 
-[dev-dependencies]
 tempfile = "=3.27.0"
 
 [lints]

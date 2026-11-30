@@ -16,11 +16,10 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 # Mismas features que ih-model. Sin `arbitrary_precision`.
 serde_json = { version = "1.0.154", features = ["float_roundtrip", "preserve_order", "raw_value"] }
 thiserror = "2.0.21"
+tempfile = "=3.27.0"
 unicode-normalization = "0.1.26"
 
 [dev-dependencies]
-# La 3.27.0 ya está en el lock (proptest). El `=` evita subirla.
-tempfile = "=3.27.0"
 # La misma 1.12.0 de ih-model. El `=` evita subirla.
 proptest = "=1.12.0"
 

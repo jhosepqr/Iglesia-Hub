@@ -2625,12 +2625,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ih-bible"
+version = "0.1.0"
+dependencies = [
+ "ih-model",
+ "thiserror 2.0.21",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "ih-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "camino",
+ "ih-bible",
  "ih-core",
+ "ih-import",
+ "ih-model",
+ "ih-store",
  "tempfile",
  "tokio",
 ]
@@ -2645,6 +2658,15 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "ih-import"
+version = "0.1.0"
+dependencies = [
+ "ih-model",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

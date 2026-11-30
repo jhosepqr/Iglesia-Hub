@@ -34,3 +34,18 @@ El fixture incluido permite probar el proyecto `default`:
 ```bash
 cargo run --locked -p ih-cli -- qa-fixtures/freeshow-real/FreeShow open default next snapshot
 ```
+
+## Editar títulos y letras, consultar Biblias e importar letras
+
+```bash
+cargo run --locked -p ih-cli -- "/ruta/FreeShow" edit ID rename "Título nuevo" undo redo save
+cargo run --locked -p ih-cli -- "/ruta/FreeShow" edit ID text ID_SLIDE 0 0 0 "Letra corregida" save
+cargo run --locked -p ih-cli -- "/ruta/FreeShow" bible ID verse "Génesis" 1 3
+cargo run --locked -p ih-cli -- "/ruta/FreeShow" bible ID search "sea la luz"
+cargo run --locked -p ih-cli -- "/ruta/FreeShow" import-txt ID "Título" letra.txt "/ruta/FreeShow/Shows/letra.show"
+cargo run --locked -p ih-cli -- "/ruta/FreeShow" import-chordpro ID "Título" cancion.cho "/ruta/FreeShow/Shows/cancion.show"
+```
+
+Para editar, usa el id interno del show. En `text`, los tres índices indican ítem, línea y fragmento desde cero. En una línea con acordes se conserva la longitud UTF-16 para mantener sus posiciones. Solo `save` escribe. El guardado compara el archivo con el original y usa un temporal en el mismo directorio. El archivo auxiliar `.show.ih-lock` coordina los guardados de Iglesia Hub. La edición requiere un `.show` con JSON estricto. Para consultar una Biblia, usa el identificador que devuelve `ih-store` en su listado.
+
+Los importadores generan un `.show` nuevo y conservan cualquier archivo existente en la ruta de salida. TXT admite estrofas separadas por líneas vacías y etiquetas entre corchetes. ChordPro admite acordes en línea, título y las secciones básicas de verso, coro y puente.

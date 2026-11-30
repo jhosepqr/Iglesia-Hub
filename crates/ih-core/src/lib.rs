@@ -1,5 +1,8 @@
 //! Actor del motor. Abre proyectos preparados fuera del loop de comandos.
 
+mod editor;
+pub use editor::{ShowEditor, TextAddress, TextEditError};
+pub use ih_store::ShowId;
 mod project;
 
 pub use project::{Cue, PreparedProject, ProjectError, SlideCue};
