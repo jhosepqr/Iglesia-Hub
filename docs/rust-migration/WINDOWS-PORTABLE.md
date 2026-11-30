@@ -7,7 +7,12 @@ Extrae el ZIP y abre `ih-ui.exe`. En **Abrir carpeta**, elige la carpeta de dato
 .\ih-cli.exe "C:\Datos\FreeShow" open ID_PROYECTO next snapshot
 ```
 
-La consola incluye edición, consulta bíblica y proyección de texto e imágenes. Para reproducir video o pistas de audio, instala FFmpeg y FFplay por separado y pon sus ejecutables en `PATH`, o apunta `IH_FFMPEG` e `IH_FFPLAY` a los ejecutables. El video se proyecta sin audio sincronizado.
+La consola incluye edición, consulta bíblica y proyección de texto e imágenes. Para reproducir video o pistas de audio, instala FFmpeg y sus herramientas
+FFprobe y FFplay. Pon los ejecutables en `PATH` o configura `IH_FFMPEG`,
+`IH_FFPROBE` e `IH_FFPLAY` con sus rutas. Los videos con pista de audio
+detectada comparten la lectura de FFmpeg para proyección y sonido. Si FFprobe
+no está disponible, el video se reproduce en silencio. La latencia entre
+la pantalla y el dispositivo de audio está pendiente de medir en Windows.
 
 El ZIP es una compilación de prueba sin firma digital. Consulta `FUENTE.txt` para encontrar la revisión exacta del código y `LICENSE` para los términos de distribución. Iglesia Hub deriva de FreeShow, de ChurchApps y sus colaboradores.
 

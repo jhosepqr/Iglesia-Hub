@@ -1,9 +1,9 @@
-//! Decodificación de video local con FFmpeg. Conserva solo el último cuadro.
+//! Reproducción local con FFmpeg y FFplay. Conserva solo el último cuadro.
 
 use std::{
     io::{self, Read},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, ChildStderr, Command, Stdio},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -11,6 +11,7 @@ use tokio::sync::watch;
 
 pub const WIDTH: u32 = 640;
 pub const HEIGHT: u32 = 360;
+const AUDIO_RATE: &str = "48000";
 const FRAME_BYTES: usize = (WIDTH * HEIGHT * 4) as usize;
 
 #[derive(Debug, Clone)]
@@ -23,6 +24,7 @@ pub enum VideoUpdate {
 /// Mantiene el proceso vivo hasta que se cambia de fuente o se cierra la salida.
 pub struct VideoPlayback {
     child: Arc<Mutex<Child>>,
+    audio: Option<Arc<Mutex<Child>>>,
 }
 
 impl VideoPlayback {
@@ -34,35 +36,70 @@ impl VideoPlayback {
                 "el video debe ser un archivo",
             ));
         }
-        let executable = std::env::var_os("IH_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
-        let mut command = Command::new(executable);
+        let with_audio = has_audio(&path);
+        let mut command = media_command("IH_FFMPEG", "ffmpeg");
         command
-            .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-re", "-threads", "2",
+            .args(["-nostdin", "-hide_banner", "-loglevel", "quiet", "-re", "-threads", "2",
                 "-protocol_whitelist", "file,pipe", "-i"])
             .arg(path)
             .args(["-an", "-sn", "-dn", "-map", "0:v:0", "-vf",
-                "scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24",
+                "scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24:start_time=0",
                 "-threads", "1", "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"])
             .stdin(Stdio::null())
-            .stderr(Stdio::null())
             .stdout(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
+        if with_audio {
+            // Both streams are paced by the same input demuxer. Pad an audio
+            // stream that starts late instead of shifting it to the first frame.
+            command
+                .args([
+                    "-map",
+                    "0:a:0",
+                    "-vn",
+                    "-sn",
+                    "-dn",
+                    "-af",
+                    "aresample=async=1:first_pts=0",
+                    "-ac",
+                    "2",
+                    "-ar",
+                    AUDIO_RATE,
+                    "-f",
+                    "wav",
+                    "pipe:2",
+                ])
+                .stderr(Stdio::piped());
+        } else {
+            command.stderr(Stdio::null());
         }
-        Self::from_child(command.spawn()?)
+        let mut child = command.spawn()?;
+        let audio = match child.stderr.take().map(play_pcm).transpose() {
+            Ok(audio) => audio,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        };
+        Self::from_child(child, audio)
     }
 
-    fn from_child(mut child: Child) -> io::Result<(Self, watch::Receiver<Option<VideoUpdate>>)> {
+    fn from_child(
+        mut child: Child,
+        audio: Option<Child>,
+    ) -> io::Result<(Self, watch::Receiver<Option<VideoUpdate>>)> {
+        let audio = audio.map(|audio| Arc::new(Mutex::new(audio)));
         let Some(mut stdout) = child.stdout.take() else {
             let _ = child.kill();
             let _ = child.wait();
+            if let Some(audio) = &audio {
+                stop(audio);
+            }
             return Err(io::Error::other("FFmpeg no abrió la salida de video"));
         };
         let child = Arc::new(Mutex::new(child));
         let worker_child = child.clone();
-        let playback = Self { child };
+        let worker_audio = audio.clone();
+        let playback = Self { child, audio };
         let (updates, receiver) = watch::channel(None);
         std::thread::Builder::new()
             .name("ih-video".into())
@@ -87,7 +124,17 @@ impl VideoPlayback {
                             }
                             let status = wait_for_exit(&worker_child);
                             let message = match status {
-                                Ok(status) if status.success() => VideoUpdate::Finished,
+                                Ok(status) if status.success() => {
+                                    match worker_audio.as_deref().map(wait_for_exit).transpose() {
+                                        Ok(Some(status)) if !status.success() => {
+                                            VideoUpdate::Failed(format!(
+                                                "FFplay terminó con {status}"
+                                            ))
+                                        }
+                                        Ok(_) => VideoUpdate::Finished,
+                                        Err(error) => VideoUpdate::Failed(error.to_string()),
+                                    }
+                                }
                                 Ok(status) => {
                                     VideoUpdate::Failed(format!("FFmpeg terminó con {status}"))
                                 }
@@ -106,7 +153,70 @@ impl VideoPlayback {
 impl Drop for VideoPlayback {
     fn drop(&mut self) {
         stop(&self.child);
+        if let Some(audio) = &self.audio {
+            stop(audio);
+        }
     }
+}
+
+fn has_audio(path: &Path) -> bool {
+    media_command("IH_FFPROBE", "ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=index",
+            "-of",
+            "csv=p=0",
+            "-i",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|output| output.status.success() && !output.stdout.is_empty())
+}
+
+fn play_pcm(input: ChildStderr) -> io::Result<Child> {
+    media_command("IH_FFPLAY", "ffplay")
+        .args([
+            "-nodisp",
+            "-autoexit",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-probesize",
+            "32",
+            "-analyzeduration",
+            "0",
+            "-f",
+            "wav",
+            "-protocol_whitelist",
+            "pipe",
+            "-i",
+            "pipe:0",
+        ])
+        .stdin(input)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+}
+
+fn media_command(variable: &str, fallback: &str) -> Command {
+    let command = Command::new(std::env::var_os(variable).unwrap_or_else(|| fallback.into()));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut command = command;
+        command.creation_flags(0x0800_0000);
+        command
+    }
+    #[cfg(not(windows))]
+    command
 }
 
 // The decoder can close stdout before exiting. Release the lock between
@@ -142,8 +252,7 @@ impl AudioPlayback {
                 "el audio debe ser un archivo",
             ));
         }
-        let executable = std::env::var_os("IH_FFPLAY").unwrap_or_else(|| "ffplay".into());
-        let mut command = Command::new(executable);
+        let mut command = media_command("IH_FFPLAY", "ffplay");
         command
             .args([
                 "-nodisp",
@@ -160,11 +269,6 @@ impl AudioPlayback {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
         Ok(Self(command.spawn()?))
     }
 
@@ -191,7 +295,7 @@ mod tests {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let (playback, _updates) = VideoPlayback::from_child(child).unwrap();
+        let (playback, _updates) = VideoPlayback::from_child(child, None).unwrap();
         let (done, finished) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(150));
