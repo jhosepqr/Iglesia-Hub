@@ -5,7 +5,7 @@
     <MediaTemplate EmbedCab="yes" />
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="INSTALLFOLDER" Name="Iglesia Hub">
-        <Component Id="Application">
+        <Component Id="Application" Guid="7A08C34B-5A0A-4A6E-AABE-0CA7286BC298">
           <RegistryValue Root="HKCU" Key="Software\IglesiaHub" Name="Installed"
                          Type="integer" Value="1" KeyPath="yes" />
           <File Id="Console" Source="$(var.Payload)\ih-ui.exe">
