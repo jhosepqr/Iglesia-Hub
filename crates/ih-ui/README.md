@@ -32,3 +32,7 @@ cargo test -p ih-ui
 Ese test no abre ventana. Cubre la selección, el fundido, los faders, el tamaño de ventana y la biblioteca (listado del fixture, carga por id, `Stale`, un BOM sin id y el banner). El pin de GPUI es `69e2130295c2649963eb639fc70b4f2ee8ea1624`.
 
 En Windows el binario no abre consola. Si se cae, el panic queda en `%TEMP%\ih-ui-panic.log`. El CI mide el escritorio, abre la ventana en 0,0 con el tamaño que entra (1280×720 si cabe) y sube solo ese rectángulo como `ih-ui-screenshot`. Si el PNG es de un solo color, ese paso falla y el resto del job sigue.
+
+## Proyección de texto
+
+«Proyección» abre una ventana independiente. Puedes moverla a otra pantalla y usar F11 para alternar pantalla completa. «Mandar a programa» actualiza el texto proyectado y «Negro/Limpiar» vuelve a negro. Por ahora esta ventana presenta texto y aplica los cambios por corte.

@@ -16,8 +16,8 @@ use camino::Utf8PathBuf;
 use gpui::{
     AnyElement, AnyView, App, Application, Bounds, Context, Entity, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyleRefinement,
-    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, canvas, div, prelude::*, px,
-    rgb, size,
+    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, canvas, div,
+    prelude::*, px, rgb, size,
 };
 
 use ih_store::SearchIndex;
@@ -50,6 +50,8 @@ pub struct Console {
     state: ConsoleState,
     library: Library,
     focus: FocusHandle,
+    output: Option<WindowHandle<Projection>>,
+    output_error: Option<String>,
     search_focus: FocusHandle,
     search_text: String,
     search_index: Option<SearchIndex>,
@@ -210,6 +212,8 @@ impl Console {
             state,
             library,
             focus: cx.focus_handle(),
+            output: None,
+            output_error: None,
             search_focus: cx.focus_handle(),
             search_text: String::new(),
             search_index: None,
@@ -431,12 +435,106 @@ impl Console {
         cx.notify();
     }
 
+    fn open_output(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.output
+            && handle
+                .update(cx, |projection, window, _| {
+                    window.activate_window();
+                    projection.focus.focus(window);
+                })
+                .is_ok()
+        {
+            return;
+        }
+
+        let monitor = self.state.program_monitor();
+        let mut options = window_options(
+            WindowSize {
+                width: 960,
+                height: 540,
+            },
+            cx,
+        );
+        if let Some(titlebar) = &mut options.titlebar {
+            titlebar.title = Some("Iglesia Hub · Proyección".into());
+        }
+        match cx.open_window(options, |window, cx| {
+            cx.new(|cx| {
+                let focus = cx.focus_handle();
+                focus.focus(window);
+                Projection { monitor, focus }
+            })
+        }) {
+            Ok(handle) => {
+                self.output = Some(handle);
+                self.output_error = None;
+            }
+            Err(error) => {
+                self.output = None;
+                self.output_error = Some(format!("No se pudo abrir la proyección: {error}"));
+            }
+        }
+        self.wake_stage(cx);
+        cx.notify();
+    }
+
     fn wake_stage(&self, cx: &mut Context<Self>) {
         self.board.update(cx, |_, cx| cx.notify());
+        if let Some(handle) = self.output {
+            let monitor = self.state.program_monitor();
+            let _ = handle.update(cx, |projection, _, cx| {
+                if projection.monitor != monitor {
+                    projection.monitor = monitor;
+                    cx.notify();
+                }
+            });
+        }
     }
 
     fn wake_faders(&self, cx: &mut Context<Self>) {
         self.faders.update(cx, |_, cx| cx.notify());
+    }
+}
+
+struct Projection {
+    monitor: Monitor,
+    focus: FocusHandle,
+}
+
+impl Render for Projection {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut output = div()
+            .id("proyeccion")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "f11" {
+                    window.toggle_fullscreen();
+                    cx.stop_propagation();
+                }
+            }))
+            .size_full()
+            .bg(rgb(0))
+            .text_color(rgb(0xffffff))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .p(px(28.));
+        if let Monitor::Slide { lines, .. } = &self.monitor {
+            let font_size = window.viewport_size().height / 12.;
+            output = output
+                .text_size(font_size)
+                .text_center()
+                .children(lines.iter().map(|line| {
+                    div().child(if line.is_empty() {
+                        " ".to_owned()
+                    } else {
+                        line.clone()
+                    })
+                }));
+        }
+        output
     }
 }
 
@@ -542,6 +640,9 @@ impl Console {
                     .text_color(rgb(MUTED))
                     .child("← y → cambian la diapositiva de la previa"),
             );
+        if let Some(error) = &self.output_error {
+            column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
+        }
         if let Some(banner) = self.banner(cx) {
             column = column.child(banner);
         }
@@ -627,6 +728,13 @@ impl Console {
                 cx.listener(|console, _: &MouseDownEvent, window, cx| {
                     console.on_take(window, cx);
                 }),
+            ))
+            .child(action_button(
+                "proyectar",
+                "Proyección",
+                CARD,
+                TEXT,
+                cx.listener(|console, _: &MouseDownEvent, _, cx| console.open_output(cx)),
             ))
             .child(action_button(
                 "negro",
