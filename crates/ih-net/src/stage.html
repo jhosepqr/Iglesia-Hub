@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Escenario de Iglesia Hub</title>
+<style>
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #111; }
+body { margin: 0; padding: 4vw; }
+h1, h2 { color: #f2c66d; font-size: clamp(1rem, 2.5vw, 2rem); margin: 0; }
+pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin: .5em 0 1em; }
+#program { font-size: clamp(2rem, 5.5vw, 6rem); }
+#preview { font-size: clamp(1.25rem, 3vw, 3rem); }
+#status { font-size: 1.25rem; }
+</style>
+</head>
+<body>
+<h1>En pantalla</h1><pre id="program"></pre>
+<h2>Previa</h2><pre id="preview"></pre>
+<p id="status" role="status">Conectando…</p>
+<script>
+const token = location.hash.slice(1);
+const headers = token ? {Authorization: 'Bearer ' + token} : {};
+const status = document.querySelector('#status');
+async function refresh() {
+  const fields = ['program', 'preview'];
+  try {
+    const response = await fetch('/stage', {headers, cache: 'no-store'});
+    if (!response.ok) {
+      throw new Error(response.status === 401
+        ? 'Abre el enlace de escenario que copiaste desde la consola.'
+        : 'La consola está desconectada.');
+    }
+    const stage = await response.json();
+    for (const field of fields) document.getElementById(field).textContent = stage[field];
+    status.textContent = '';
+  } catch (error) {
+    for (const field of fields) document.getElementById(field).textContent = '';
+    status.textContent = error.message;
+  } finally {
+    setTimeout(refresh, 350);
+  }
+}
+refresh();
+</script>
+</body>
+</html>

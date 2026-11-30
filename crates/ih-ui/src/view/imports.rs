@@ -19,7 +19,9 @@ impl Console {
             return;
         };
         self.import_pending = true;
-        self.import_status = None;
+        self.import_status = Some("Seleccionando archivo…".to_owned());
+        self.wake_stage(cx);
+        cx.notify();
         let selected = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -84,11 +86,11 @@ fn import_file(root: &Utf8Path, source: &Path) -> Result<(String, DataRoot), Str
     }
     let show = match extension.to_ascii_lowercase().as_str() {
         "txt" => ih_import::plain_text(&id, title, &text).map_err(|error| error.to_string()),
-        "cho" | "chordpro" | "pro" => {
+        "cho" | "chordpro" => {
             ih_import::chordpro(&id, title, &text).map_err(|error| error.to_string())
         }
         "xml" => ih_import::openlyrics(&id, &text).map_err(|error| error.to_string()),
-        _ => return Err("Selecciona un archivo .txt, .cho, .chordpro, .pro o .xml.".to_owned()),
+        _ => return Err("Selecciona un archivo .txt, .cho, .chordpro o .xml.".to_owned()),
     }?;
     let folder = root.join(SHOWS_FOLDER);
     fs::create_dir_all(&folder).map_err(|error| error.to_string())?;

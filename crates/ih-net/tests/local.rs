@@ -59,6 +59,12 @@ fn el_control_de_red_exige_el_enlace_y_rechaza_otro_origen() {
     let foreign = post.replace("Connection:", "Origin: http://other.example\r\nConnection:");
     assert!(request(port, &foreign).starts_with("HTTP/1.1 403"));
     assert!(request(port, &post.replace(token, "invalid")).starts_with("HTTP/1.1 401"));
+    let viewer_url = remote.stage_url();
+    let viewer = viewer_url.split_once('#').unwrap().1;
+    assert_ne!(viewer, token);
+    assert!(request(port, &get.replace("/stage", "/stage-display")).contains("En pantalla"));
+    assert!(request(port, &authorized.replace(token, viewer)).starts_with("HTTP/1.1 200"));
+    assert!(request(port, &post.replace(token, viewer)).starts_with("HTTP/1.1 401"));
     assert!(actions.try_recv().is_err());
     assert!(request(port, &post).starts_with("HTTP/1.1 202"));
     assert_eq!(actions.try_recv().unwrap(), Action::Take);

@@ -66,3 +66,9 @@ OpenLP sigue disponible en `ih-cli`.
 
 **Elegir monitor** consulta las pantallas detectadas y abre una salida a
 pantalla completa en la elegida. Cada salida sigue el programa de la consola.
+
+**Copiar enlace de escenario** comparte una página de texto con el programa y
+la previa para el equipo en escenario. En la red privada, ese enlace permite
+consultar el estado y los mandos requieren su propio enlace. Si el control se
+ejecuta solo en esta computadora, la página está en `/stage-display` de la
+dirección que muestra la consola.

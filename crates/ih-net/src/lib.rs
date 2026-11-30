@@ -39,10 +39,21 @@ struct WebState {
     actions: mpsc::Sender<Action>,
 }
 
+struct Tokens {
+    controller: String,
+    viewer: String,
+}
+
+fn random_token() -> io::Result<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
+}
+
 pub struct Remote {
     _runtime: Runtime,
     address: SocketAddrV4,
-    token: Option<String>,
+    tokens: Option<Tokens>,
     stage: watch::Sender<Stage>,
 }
 
@@ -58,16 +69,17 @@ impl Remote {
                 "la dirección debe ser una IPv4 privada",
             ));
         }
-        let mut bytes = [0; 16];
-        getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
-        let token = format!("{:032x}", u128::from_be_bytes(bytes));
-        Self::listen(address, port, Some(token))
+        let tokens = Tokens {
+            controller: random_token()?,
+            viewer: random_token()?,
+        };
+        Self::listen(address, port, Some(tokens))
     }
 
     fn listen(
         address: Ipv4Addr,
         port: u16,
-        token: Option<String>,
+        tokens: Option<Tokens>,
     ) -> io::Result<(Self, mpsc::Receiver<Action>)> {
         let listener = TcpListener::bind((address, port))?;
         listener.set_nonblocking(true)?;
@@ -86,6 +98,10 @@ impl Remote {
         let app = Router::new()
             .route("/", get(|| async { Html(include_str!("remote.html")) }))
             .route("/stage", get(stage_state))
+            .route(
+                "/stage-display",
+                get(|| async { Html(include_str!("stage.html")) }),
+            )
             .route("/action", post(action))
             .with_state(WebState {
                 stage: screen,
@@ -95,7 +111,12 @@ impl Remote {
                 Access {
                     host: address.to_string(),
                     origin: format!("http://{address}"),
-                    authorization: token.as_ref().map(|token| format!("Bearer {token}")),
+                    controller: tokens
+                        .as_ref()
+                        .map(|tokens| format!("Bearer {}", tokens.controller)),
+                    viewer: tokens
+                        .as_ref()
+                        .map(|tokens| format!("Bearer {}", tokens.viewer)),
                 },
                 check_access,
             ));
@@ -106,7 +127,7 @@ impl Remote {
             Self {
                 _runtime: runtime,
                 address,
-                token,
+                tokens,
                 stage,
             },
             commands,
@@ -122,9 +143,17 @@ impl Remote {
     }
 
     pub fn pairing_url(&self) -> Option<String> {
-        self.token
+        self.tokens
             .as_ref()
-            .map(|token| format!("http://{}/#{token}", self.address))
+            .map(|tokens| format!("http://{}/#{}", self.address, tokens.controller))
+    }
+
+    pub fn stage_url(&self) -> String {
+        let base = format!("http://{}/stage-display", self.address);
+        match &self.tokens {
+            Some(tokens) => format!("{base}#{}", tokens.viewer),
+            None => base,
+        }
     }
 
     pub fn update(&self, stage: Stage) {
@@ -143,7 +172,8 @@ impl Remote {
 struct Access {
     host: String,
     origin: String,
-    authorization: Option<String>,
+    controller: Option<String>,
+    viewer: Option<String>,
 }
 
 async fn check_access(
@@ -164,13 +194,20 @@ async fn check_access(
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    if request.uri().path() != "/"
-        && let Some(expected) = &access.authorization
-        && !headers
-            .get(header::AUTHORIZATION)
-            .is_some_and(|value| bool::from(value.as_bytes().ct_eq(expected.as_bytes())))
+    let path = request.uri().path();
+    if matches!(path, "/stage" | "/action")
+        && let Some(controller) = &access.controller
     {
-        return Err(StatusCode::UNAUTHORIZED);
+        let matches_token = |expected: &str| {
+            headers
+                .get(header::AUTHORIZATION)
+                .is_some_and(|value| bool::from(value.as_bytes().ct_eq(expected.as_bytes())))
+        };
+        let viewer_allowed =
+            path == "/stage" && access.viewer.as_deref().is_some_and(matches_token);
+        if !viewer_allowed && !matches_token(controller) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
     }
     let mut response = next.run(request).await;
     response.headers_mut().insert(

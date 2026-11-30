@@ -14,8 +14,8 @@ integración al actualizar esta guía.
 | Biblioteca y búsqueda por título o letra | Lectura de carpetas FreeShow e índice SQLite |
 | Consola nativa GPUI | Proyectos, vista previa, programa, editor y consulta bíblica |
 | Importación | TXT, ChordPro y OpenLyrics desde la consola. Base OpenLP desde la CLI |
-| Proyección y reproducción | Texto, imágenes y varias ventanas de salida. Video sin audio sincronizado y pistas independientes |
-| Control web | Vista previa, programa y mandos. Acceso opcional desde la red privada con enlace por sesión |
+| Proyección y reproducción | Texto, imágenes y varias ventanas de salida con selector de monitor. Video sin audio sincronizado y pistas independientes |
+| Control web | Mandos y vista de escenario. Acceso opcional desde la red privada con enlaces por sesión |
 | Windows x64 | ZIP portable probado en GitHub Actions. MSI de prueba en validación |
 | Paridad y lanzamiento | Pendientes las pruebas con monitores físicos, la sincronización audiovisual, las integraciones externas y las mediciones frente a FreeShow |
 

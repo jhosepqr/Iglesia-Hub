@@ -1021,15 +1021,33 @@ impl Console {
                     .child(format!("Control web · http://{}", remote.address())),
             );
             if let Some(url) = remote.pairing_url() {
-                column = column.child(action_button(
-                    "copiar-enlace-control",
-                    "Copiar enlace de control",
-                    CARD,
-                    TEXT,
-                    move |_: &MouseDownEvent, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
-                    },
-                ));
+                let stage_url = remote.stage_url();
+                column = column.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(12.))
+                        .child(action_button(
+                            "copiar-enlace-escenario",
+                            "Copiar enlace de escenario",
+                            CARD,
+                            TEXT,
+                            move |_: &MouseDownEvent, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    stage_url.clone(),
+                                ));
+                            },
+                        ))
+                        .child(action_button(
+                            "copiar-enlace-control",
+                            "Copiar enlace de control",
+                            CARD,
+                            TEXT,
+                            move |_: &MouseDownEvent, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
+                            },
+                        )),
+                );
             }
         }
         if let Some(error) = &self.remote_error {
@@ -1039,13 +1057,7 @@ impl Console {
             column = column.child(banner);
         }
         if self.library.data_path().is_some() {
-            column = column.child(self.search_bar(cx)).child(action_button(
-                "importar-letra",
-                "Importar letra",
-                CARD,
-                TEXT,
-                cx.listener(|console, _: &MouseDownEvent, _, cx| console.import_song(cx)),
-            ));
+            column = column.child(self.search_bar(cx));
             if let Some(status) = &self.import_status {
                 column = column.child(div().text_color(rgb(MUTED)).child(status.clone()));
             }
@@ -1274,10 +1286,18 @@ impl Console {
             ))
             .child(
                 div()
+                    .max_w(px(190.))
                     .text_size(px(14.))
                     .text_color(rgb(MUTED))
                     .child(status),
             )
+            .child(action_button(
+                "importar-letra",
+                "Importar letra",
+                CARD,
+                TEXT,
+                cx.listener(|console, _: &MouseDownEvent, _, cx| console.import_song(cx)),
+            ))
             .into_any_element()
     }
 
