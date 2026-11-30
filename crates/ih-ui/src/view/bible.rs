@@ -27,6 +27,9 @@ pub(super) struct ScriptureWindow {
 
 impl Console {
     pub(super) fn open_scripture(&mut self, cx: &mut Context<Self>) {
+        if self.folder_pending {
+            return;
+        }
         if let Some(handle) = self.scripture
             && handle
                 .update(cx, |scripture, window, _| {

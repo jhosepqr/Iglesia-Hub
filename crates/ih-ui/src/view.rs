@@ -25,6 +25,7 @@ use ih_store::SearchIndex;
 use crate::library::{Apply, Choice, ItemKind, Library, Phase};
 mod bible;
 mod editor;
+mod folders;
 mod projects;
 use crate::size::{WindowMode, WindowSize};
 use crate::state::{
@@ -55,6 +56,9 @@ pub struct Console {
     state: ConsoleState,
     projects: ProjectPanel,
     library: Library,
+    folder_epoch: u64,
+    folder_pending: bool,
+    folder_error: Option<String>,
     focus: FocusHandle,
     outputs: Vec<WindowHandle<Projection>>,
     editor: Option<WindowHandle<EditorWindow>>,
@@ -85,6 +89,7 @@ pub struct Console {
 
 struct Header {
     folder: String,
+    console: WeakEntity<Console>,
 }
 
 struct Board {
@@ -216,7 +221,10 @@ impl Console {
         let folder = library.folder_label();
         let projects = ProjectPanel::new(library.project_choices());
         let console = cx.weak_entity();
-        let header = cx.new(|_| Header { folder });
+        let header = cx.new(|_| Header {
+            folder,
+            console: console.clone(),
+        });
         let board = cx.new(|_| Board {
             console: console.clone(),
         });
@@ -260,6 +268,9 @@ impl Console {
             state,
             projects,
             library,
+            folder_epoch: 0,
+            folder_pending: false,
+            folder_error: None,
             focus: cx.focus_handle(),
             outputs: Vec::new(),
             video: None,
@@ -355,6 +366,11 @@ impl Console {
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
+        if key.key == "o" && key.modifiers.control {
+            self.choose_folder(cx);
+            cx.stop_propagation();
+            return;
+        }
         if key.key == "f" && key.modifiers.control && self.library.data_path().is_some() {
             self.search_focus.focus(window);
             self.wake_stage(cx);
@@ -501,13 +517,17 @@ impl Console {
     }
 
     fn spawn_load(&mut self, job: crate::library::LoadJob, cx: &mut Context<Self>) {
+        let epoch = self.folder_epoch;
         cx.spawn(async move |this, cx| {
             let task = cx
                 .background_executor()
                 .spawn(async move { Library::fetch(job) });
             let result = task.await;
-            this.update(cx, |console, cx| console.finish_load(result, cx))
-                .ok();
+            let _ = this.update(cx, |console, cx| {
+                if console.folder_epoch == epoch {
+                    console.finish_load(result, cx);
+                }
+            });
         })
         .detach();
     }
@@ -867,7 +887,7 @@ impl Render for Console {
 }
 
 impl Render for Header {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         note_frame(b'H');
         div()
             .flex()
@@ -884,20 +904,28 @@ impl Render for Header {
                 div()
                     .text_size(px(30.))
                     .font_weight(gpui::FontWeight::BOLD)
+                    .flex_shrink_0()
                     .child("Iglesia Hub"),
-            )
-            .child(
-                div()
-                    .text_size(px(22.))
-                    .text_color(rgb(MUTED))
-                    .child("Culto del domingo"),
             )
             .child(
                 div()
                     .text_size(px(18.))
                     .text_color(rgb(MUTED))
+                    .min_w(px(0.))
+                    .truncate()
                     .child(self.folder.clone()),
             )
+            .child(action_button(
+                "abrir-carpeta",
+                "Abrir carpeta",
+                CARD,
+                TEXT,
+                cx.listener(|header, _: &MouseDownEvent, _, cx| {
+                    let _ = header
+                        .console
+                        .update(cx, |console, cx| console.choose_folder(cx));
+                }),
+            ))
     }
 }
 
@@ -926,6 +954,12 @@ impl Console {
                     .text_color(rgb(MUTED))
                     .child("← y → cambian la diapositiva de la previa"),
             );
+        if self.folder_pending {
+            column = column.child("Abriendo carpeta…");
+        }
+        if let Some(error) = &self.folder_error {
+            column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
+        }
         if let Some(error) = self
             .output_error
             .as_ref()

@@ -20,6 +20,9 @@ pub(super) struct EditorWindow {
 
 impl Console {
     pub(super) fn open_editor(&mut self, cx: &mut Context<Self>) {
+        if self.folder_pending {
+            return;
+        }
         if let Some(handle) = self.editor
             && handle
                 .update(cx, |editor, window, _| {

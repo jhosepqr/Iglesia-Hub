@@ -66,7 +66,7 @@ async fn send(engine: &EngineHandle, command: Command) -> Result<Snapshot, Strin
 
 impl Console {
     fn open_project(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.projects.pending {
+        if self.projects.pending || self.folder_pending {
             return;
         }
         let Some(path) = self.library.data_path().map(ToOwned::to_owned) else {
@@ -98,7 +98,7 @@ impl Console {
     }
 
     pub(super) fn step_project(&mut self, direction: Direction, cx: &mut Context<Self>) {
-        if self.projects.pending {
+        if self.projects.pending || self.folder_pending {
             return;
         }
         let Some((_, engine)) = &self.projects.engine else {
