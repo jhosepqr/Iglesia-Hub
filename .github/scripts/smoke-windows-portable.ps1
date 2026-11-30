@@ -23,19 +23,35 @@ try {
         throw "La CLI no abrió ni recorrió el proyecto. Salida: $result"
     }
 
+    $startup = [System.Diagnostics.Stopwatch]::StartNew()
     $process = Start-Process -FilePath (Join-Path $bin 'ih-ui.exe') -ArgumentList "--data `"$fixture`"" -PassThru
-    $deadline = [datetime]::UtcNow.AddSeconds(30)
     do {
-        Start-Sleep -Milliseconds 200
+        Start-Sleep -Milliseconds 50
         $process.Refresh()
         if ($process.HasExited) {
             throw "La consola terminó al iniciar. Código: $($process.ExitCode)"
         }
         if ($process.MainWindowHandle -ne 0 -and $process.MainWindowTitle -eq 'Iglesia Hub') {
-            Write-Host 'La CLI y la ventana principal arrancaron.'
+            $elapsed = $startup.ElapsedMilliseconds
+            $workingSet = [math]::Round($process.WorkingSet64 / 1MB, 1).ToString(
+                '0.0', [Globalization.CultureInfo]::InvariantCulture
+            )
+            $package = if ($PSCmdlet.ParameterSetName -eq 'Archive') { 'ZIP' } else { 'MSI' }
+            Write-Host "$package · Ventana principal en $elapsed ms · Memoria residente $workingSet MiB"
+            if ($env:GITHUB_STEP_SUMMARY) {
+                @(
+                    "### Arranque de Iglesia Hub ($package)"
+                    ''
+                    '| Métrica | Valor |'
+                    '| --- | --- |'
+                    "| Tiempo hasta detectar la ventana principal | $elapsed ms |"
+                    "| Memoria residente en ese momento | $workingSet MiB |"
+                    ''
+                ) | Add-Content -Encoding utf8NoBOM -LiteralPath $env:GITHUB_STEP_SUMMARY
+            }
             return
         }
-    } while ([datetime]::UtcNow -lt $deadline)
+    } while ($startup.Elapsed.TotalSeconds -lt 30)
     throw 'La consola no abrió su ventana principal.'
 } finally {
     if ($null -ne $process) {

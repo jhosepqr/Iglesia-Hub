@@ -56,3 +56,11 @@ cada pantalla. Mientras el clip está en programa, desconecta una pantalla
 externa. La consola debe avisar y cerrar la salida asignada a esa pantalla.
 La otra salida debe seguir mostrando el programa. Al reconectar la pantalla,
 selecciónala de nuevo para reabrir su salida.
+
+## Mediciones de arranque en CI
+
+El resumen de GitHub Actions registra, para ZIP y MSI, el tiempo hasta
+detectar la ventana principal y la memoria residente en ese momento. La
+prueba usa un proyecto pequeño y consulta la ventana cada 50 ms. Compara
+ejecuciones del mismo tipo de paquete. La carga sostenida en un culto y las
+comparaciones con FreeShow requieren pruebas aparte.
