@@ -25,3 +25,28 @@ FreeShow en su ubicación original.
 
 La consola recuerda la última carpeta que elegiste con **Abrir carpeta**.
 Puedes abrir otra para una sesión con `--data`, que tiene prioridad.
+
+## Medir la latencia audiovisual con equipo físico
+
+Desde la raíz del repositorio, genera una carpeta de datos de prueba y ábrela
+con la consola empaquetada. El proyecto **Prueba audiovisual** contiene un
+video con tres destellos y tres tonos que empiezan juntos en la fuente.
+
+```powershell
+$fixture = .\scripts\rust\make_windows_av_fixture.ps1
+& "C:\Iglesia-Hub\ih-ui.exe" --data $fixture
+```
+
+1. Conecta dos pantallas y selecciona las salidas de proyección de la consola.
+   Abre **Prueba audiovisual**, selecciona el clip y envíalo a programa.
+2. Graba con una cámara que capture audio y al menos 60 cuadros por segundo.
+   Encuadra ambas pantallas y coloca el micrófono cerca del altavoz para
+   reducir el retraso del sonido por distancia.
+3. En el editor de la grabación, anota el tiempo del primer cuadro blanco y
+   el inicio del tono en la forma de onda para cada destello. Calcula
+   `1000 × (tiempo del tono − tiempo del destello)` en milisegundos para
+   cada pantalla. Un valor positivo indica que el sonido llegó después.
+4. Repite tres veces. Registra la revisión de `FUENTE.txt`, la frecuencia de
+   las pantallas, el dispositivo de audio y el mayor desfase absoluto. El
+   plan apunta a menos de 40 ms. A 60 cuadros por segundo, la resolución
+   temporal de la cámara es de unos 17 ms por cuadro.
