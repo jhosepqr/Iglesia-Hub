@@ -7,6 +7,7 @@
 //! un contenedor fino: el header, el escenario y los faders quedan cacheados
 //! y no contienen al medidor.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -19,7 +20,9 @@ use gpui::{
     rgb, size,
 };
 
-use crate::library::{Apply, Choice, Library, Phase};
+use ih_store::SearchIndex;
+
+use crate::library::{Apply, Choice, ItemKind, Library, Phase};
 use crate::size::{WindowMode, WindowSize};
 use crate::state::{
     ConsoleState, Layer, METER_BAR_PX, METER_TICK, Mixer, Monitor, Picture, drag_follows,
@@ -47,6 +50,11 @@ pub struct Console {
     state: ConsoleState,
     library: Library,
     focus: FocusHandle,
+    search_focus: FocusHandle,
+    search_text: String,
+    search_index: Option<SearchIndex>,
+    search_pending: bool,
+    search_result: Option<Result<HashSet<String>, String>>,
     armed: bool,
     started: Instant,
     grab: Option<usize>,
@@ -202,6 +210,11 @@ impl Console {
             state,
             library,
             focus: cx.focus_handle(),
+            search_focus: cx.focus_handle(),
+            search_text: String::new(),
+            search_index: None,
+            search_pending: false,
+            search_result: None,
             armed: false,
             started: Instant::now(),
             grab: None,
@@ -238,6 +251,19 @@ impl Console {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        if key.key == "f" && key.modifiers.control && self.library.data_path().is_some() {
+            self.search_focus.focus(window);
+            self.wake_stage(cx);
+            cx.stop_propagation();
+            return;
+        }
+        let clear_search = key.key == "escape" && !self.search_text.is_empty();
+        if clear_search || (self.search_focus.is_focused(window) && key.key != "tab") {
+            self.on_search_key(event, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if event.keystroke.modifiers.modified() {
             return;
         }
@@ -251,6 +277,80 @@ impl Console {
             self.wake_stage(cx);
             cx.notify();
         }
+    }
+
+    fn on_search_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        match key.key.as_str() {
+            "enter" => {
+                self.submit_search(cx);
+                return;
+            }
+            "escape" => {
+                self.search_text.clear();
+                self.focus.focus(window);
+            }
+            "backspace" => {
+                self.search_text.pop();
+            }
+            "v" if key.modifiers.control || key.modifiers.platform => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.search_text
+                        .extend(text.chars().filter(|c| !c.is_control()));
+                }
+            }
+            _ if !key.modifiers.control && !key.modifiers.platform => {
+                if let Some(text) = &key.key_char {
+                    self.search_text
+                        .extend(text.chars().filter(|c| !c.is_control()));
+                }
+            }
+            _ => return,
+        }
+        self.search_result = None;
+        self.wake_stage(cx);
+        cx.notify();
+    }
+
+    fn submit_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.search_text.trim().to_owned();
+        let Some(path) = self.library.data_path().map(ToOwned::to_owned) else {
+            return;
+        };
+        if query.is_empty() || self.search_pending {
+            return;
+        }
+        self.search_pending = true;
+        self.search_result = None;
+        let index = self.search_index.take();
+        self.wake_stage(cx);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let task = cx.background_executor().spawn(async move {
+                let index = match index {
+                    Some(index) => Ok(index),
+                    None => SearchIndex::in_memory(&path),
+                };
+                let result = index
+                    .as_ref()
+                    .map_err(ToString::to_string)
+                    .and_then(|index| index.search(&query).map_err(|error| error.to_string()))
+                    .map(|hits| hits.into_iter().map(|hit| hit.id).collect());
+                (index.ok(), result, query)
+            });
+            let (index, result, query) = task.await;
+            this.update(cx, |console, cx| {
+                console.search_pending = false;
+                console.search_index = index;
+                if console.search_text.trim() == query {
+                    console.search_result = Some(result);
+                }
+                console.wake_stage(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn on_card(
@@ -445,6 +545,9 @@ impl Console {
         if let Some(banner) = self.banner(cx) {
             column = column.child(banner);
         }
+        if self.library.data_path().is_some() {
+            column = column.child(self.search_bar(cx));
+        }
         column.child(cards).into_any_element()
     }
 
@@ -537,12 +640,79 @@ impl Console {
             .into_any_element()
     }
 
+    fn search_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let label = if self.search_text.is_empty() {
+            "Buscar por título o letra".to_owned()
+        } else {
+            self.search_text.clone()
+        };
+        let status = if self.search_pending {
+            "Buscando…".to_owned()
+        } else {
+            match &self.search_result {
+                Some(Ok(hits)) if hits.is_empty() => "Sin presentaciones coincidentes".to_owned(),
+                Some(Ok(hits)) => format!("Coincidencias: {}", hits.len()),
+                Some(Err(error)) => format!("No se pudo buscar: {error}"),
+                None => "Ctrl+F para enfocar · Esc para mostrar todo".to_owned(),
+            }
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .id("consulta-biblioteca")
+                    .track_focus(&self.search_focus)
+                    .tab_stop(true)
+                    .flex_1()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .focus(|style| style.border_color(rgb(PREVIEW)))
+                    .bg(rgb(CARD))
+                    .p(px(8.))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|console, _: &MouseDownEvent, window, cx| {
+                            console.search_focus.focus(window);
+                            console.wake_stage(cx);
+                        }),
+                    )
+                    .child(label),
+            )
+            .child(action_button(
+                "buscar-biblioteca",
+                "Buscar",
+                CARD,
+                TEXT,
+                cx.listener(|console, _: &MouseDownEvent, window, cx| {
+                    console.search_focus.focus(window);
+                    console.submit_search(cx);
+                }),
+            ))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .text_color(rgb(MUTED))
+                    .child(status),
+            )
+            .into_any_element()
+    }
+
     fn cards(&self, cx: &mut Context<Self>) -> AnyElement {
         let cards: Vec<_> = self
             .library
             .cards()
             .iter()
             .enumerate()
+            .filter(|(_, card)| match &self.search_result {
+                Some(Ok(hits)) => {
+                    card.kind == ItemKind::Show
+                        && card.id.as_ref().is_some_and(|id| hits.contains(id))
+                }
+                _ => true,
+            })
             .map(|(index, card)| {
                 (
                     index,

@@ -39,7 +39,15 @@ impl SearchIndex {
     /// en una carpeta local de caché. Los archivos de FreeShow se leen sin modificarlos.
     /// Los shows sin id, ambiguos o que fallan al cargar quedan fuera.
     pub fn open(data_path: &Utf8Path, database_path: &Utf8Path) -> Result<Self, SearchIndexError> {
-        let mut db = Connection::open(database_path)?;
+        Self::rebuild(data_path, Connection::open(database_path)?)
+    }
+
+    /// Reconstruye un índice temporal para la sesión, sin escribir una base en disco.
+    pub fn in_memory(data_path: &Utf8Path) -> Result<Self, SearchIndexError> {
+        Self::rebuild(data_path, Connection::open_in_memory()?)
+    }
+
+    fn rebuild(data_path: &Utf8Path, mut db: Connection) -> Result<Self, SearchIndexError> {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         let application_id: i32 = tx.query_row("PRAGMA application_id", [], |row| row.get(0))?;

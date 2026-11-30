@@ -210,6 +210,10 @@ impl Library {
         &self.cards
     }
 
+    pub fn data_path(&self) -> Option<&Utf8Path> {
+        self.root.as_ref().map(|root| root.path())
+    }
+
     #[must_use]
     pub fn banner(&self) -> &Banner {
         &self.banner

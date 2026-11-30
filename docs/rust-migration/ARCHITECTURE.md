@@ -180,7 +180,7 @@ El listado de [PLAN.md](./PLAN.md) se mantiene. Estos agregados son el mínimo p
 
 SQLite (`rusqlite`) dentro de `ih-store` es un **índice local nuevo** (caché de textos, ledger de sync, catálogo de backups), con migraciones. FreeShow no guarda el show en SQLite. `better-sqlite3` hoy solo lee bases ajenas al importar (OpenLP, EasyWorship, SoftProjector). Esas bases las lee `ih-import`, en solo lectura, no `ih-store`.
 
-Para la búsqueda, `ih_store::SearchIndex::open(data_path, database_path)` abre un archivo de caché local por biblioteca y reconstruye en una transacción el índice FTS5 de id, nombre y letra desde los `.show`. Si se borra la caché, la próxima apertura la recrea. Los shows que no se pueden cargar quedan fuera y se cuentan en `skipped_shows()`. La biblioteca GPUI todavía usa su listado en memoria.
+Para la búsqueda, `ih_store::SearchIndex::open(data_path, database_path)` abre un archivo de caché local por biblioteca y reconstruye en una transacción el índice FTS5 de id, nombre y letra desde los `.show`. Si se borra la caché, la próxima apertura la recrea. Los shows que no se pueden cargar quedan fuera y se cuentan en `skipped_shows()`. La biblioteca GPUI filtra las tarjetas por id con un índice SQLite temporal que se construye en segundo plano en la primera búsqueda de cada ventana.
 
 ## 2. Inventario del motor actual
 
