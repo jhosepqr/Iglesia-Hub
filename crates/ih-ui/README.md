@@ -52,3 +52,9 @@ Los ítems de imagen se muestran en la previa y pasan a programa al enviarlos. P
 Configura `IH_REMOTE_PORT=8765` al iniciar para habilitar el control en un navegador de la **misma computadora**. La consola indica la dirección local. Desde allí se pueden ver la previa y el programa y enviar los comandos Anterior, Siguiente, Enviar y Negro.
 
 Al cargar una Biblia, «Consultar Biblia» abre una búsqueda por referencia completa o por texto. Haz clic en un resultado para enviarlo a la previa y usa «Mandar a programa» cuando quieras proyectarlo.
+
+Para controlar la presentación desde un teléfono, configura también
+`IH_REMOTE_BIND` con la IPv4 privada de la computadora (por ejemplo,
+`192.168.1.20`). Conecta el teléfono a la misma red y usa **Copiar enlace de
+control** en la consola. El enlace vale hasta que se cierre la aplicación.
+Usa esta opción en una red de confianza. La conexión usa HTTP.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Control local de Iglesia Hub</title>
+<title>Control de Iglesia Hub</title>
 <style>
 :root { color-scheme: dark; font-family: system-ui, sans-serif; }
 body { max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
@@ -13,7 +13,7 @@ pre { white-space: pre-wrap; padding: 1rem; background: #21252c; min-height: 3re
 </style>
 </head>
 <body>
-<h1>Control local</h1>
+<h1>Control de Iglesia Hub</h1>
 <nav aria-label="Control de presentación">
 <button data-action="previous">Anterior</button>
 <button data-action="next">Siguiente</button>
@@ -25,29 +25,46 @@ pre { white-space: pre-wrap; padding: 1rem; background: #21252c; min-height: 3re
 <p id="status" role="status"></p>
 <script>
 const status = document.querySelector('#status');
+const token = location.hash.slice(1);
+const headers = token ? {Authorization: 'Bearer ' + token} : {};
+const buttons = document.querySelectorAll('button');
+let commandError = '';
+function connected(ready, message) {
+  for (const button of buttons) button.disabled = !ready;
+  status.textContent = message;
+  if (!ready) {
+    for (const key of ['program', 'preview']) document.getElementById(key).textContent = '';
+  }
+}
+connected(false, 'Conectando…');
 async function refresh() {
   try {
-    const response = await fetch('/stage', {cache: 'no-store'});
+    const response = await fetch('/stage', {headers, cache: 'no-store'});
+    if (response.status === 401) {
+      connected(false, 'Abre el enlace de control que copiaste desde la consola.');
+      return;
+    }
     if (!response.ok) throw new Error();
     const stage = await response.json();
+    connected(true, commandError);
     for (const key of ['program', 'preview']) document.getElementById(key).textContent = stage[key];
   } catch {
-    status.textContent = 'La consola está desconectada.';
+    connected(false, 'La consola está desconectada.');
   } finally {
     setTimeout(refresh, 350);
   }
 }
-for (const button of document.querySelectorAll('button')) button.addEventListener('click', async () => {
+for (const button of buttons) button.addEventListener('click', async () => {
   try {
     const response = await fetch('/action', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: {...headers, 'Content-Type': 'application/json'},
       body: JSON.stringify(button.dataset.action)
     });
     if (!response.ok) throw new Error();
-    status.textContent = '';
+    commandError = '';
   } catch {
-    status.textContent = 'No se pudo enviar el comando.';
+    commandError = 'No se pudo enviar el comando.';
   }
 });
 refresh();

@@ -1,4 +1,4 @@
-//! Control local para el navegador en la misma computadora.
+//! Control desde un navegador local o de la red privada.
 use axum::{
     Json, Router,
     extract::{Request, State},
@@ -8,7 +8,11 @@ use axum::{
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
-use std::{io, net::TcpListener};
+use std::{
+    io,
+    net::{Ipv4Addr, SocketAddrV4, TcpListener},
+};
+use subtle::ConstantTimeEq;
 use tokio::{
     runtime::{Builder, Runtime},
     sync::{mpsc, watch},
@@ -37,15 +41,37 @@ struct WebState {
 
 pub struct Remote {
     _runtime: Runtime,
-    port: u16,
+    address: SocketAddrV4,
+    token: Option<String>,
     stage: watch::Sender<Stage>,
 }
 
 impl Remote {
     pub fn start(port: u16) -> io::Result<(Self, mpsc::Receiver<Action>)> {
-        let listener = TcpListener::bind(("127.0.0.1", port))?;
+        Self::listen(Ipv4Addr::LOCALHOST, port, None)
+    }
+
+    pub fn start_lan(address: Ipv4Addr, port: u16) -> io::Result<(Self, mpsc::Receiver<Action>)> {
+        if !address.is_private() && address != Ipv4Addr::LOCALHOST {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "la dirección debe ser una IPv4 privada",
+            ));
+        }
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
+        let token = format!("{:032x}", u128::from_be_bytes(bytes));
+        Self::listen(address, port, Some(token))
+    }
+
+    fn listen(
+        address: Ipv4Addr,
+        port: u16,
+        token: Option<String>,
+    ) -> io::Result<(Self, mpsc::Receiver<Action>)> {
+        let listener = TcpListener::bind((address, port))?;
         listener.set_nonblocking(true)?;
-        let port = listener.local_addr()?.port();
+        let address = SocketAddrV4::new(address, listener.local_addr()?.port());
         let (stage, screen) = watch::channel(Stage::default());
         let (actions, commands) = mpsc::channel(32);
         let runtime = Builder::new_multi_thread()
@@ -65,14 +91,22 @@ impl Remote {
                 stage: screen,
                 actions,
             })
-            .layer(middleware::from_fn_with_state(port, local_host));
+            .layer(middleware::from_fn_with_state(
+                Access {
+                    host: address.to_string(),
+                    origin: format!("http://{address}"),
+                    authorization: token.as_ref().map(|token| format!("Bearer {token}")),
+                },
+                check_access,
+            ));
         runtime.spawn(async move {
             let _ = axum::serve(socket, app).await;
         });
         Ok((
             Self {
                 _runtime: runtime,
-                port,
+                address,
+                token,
                 stage,
             },
             commands,
@@ -80,7 +114,17 @@ impl Remote {
     }
 
     pub fn port(&self) -> u16 {
-        self.port
+        self.address.port()
+    }
+
+    pub fn address(&self) -> SocketAddrV4 {
+        self.address
+    }
+
+    pub fn pairing_url(&self) -> Option<String> {
+        self.token
+            .as_ref()
+            .map(|token| format!("http://{}/#{token}", self.address))
     }
 
     pub fn update(&self, stage: Stage) {
@@ -95,26 +139,45 @@ impl Remote {
     }
 }
 
-async fn local_host(
-    State(port): State<u16>,
+#[derive(Clone)]
+struct Access {
+    host: String,
+    origin: String,
+    authorization: Option<String>,
+}
+
+async fn check_access(
+    State(access): State<Access>,
     request: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
     let headers = request.headers();
-    let host = format!("127.0.0.1:{port}");
     if headers
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())
-        != Some(host.as_str())
+        != Some(access.host.as_str())
     {
         return Err(StatusCode::FORBIDDEN);
     }
     if let Some(origin) = headers.get(header::ORIGIN)
-        && origin.to_str().ok() != Some(format!("http://{host}").as_str())
+        && origin.to_str().ok() != Some(access.origin.as_str())
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    Ok(next.run(request).await)
+    if request.uri().path() != "/"
+        && let Some(expected) = &access.authorization
+        && !headers
+            .get(header::AUTHORIZATION)
+            .is_some_and(|value| bool::from(value.as_bytes().ct_eq(expected.as_bytes())))
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    Ok(response)
 }
 
 async fn stage_state(State(state): State<WebState>) -> Json<Stage> {

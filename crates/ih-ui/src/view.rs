@@ -238,8 +238,19 @@ impl Console {
             Ok(port) => match port
                 .parse()
                 .map_err(|error: std::num::ParseIntError| error.to_string())
-                .and_then(|port| ih_net::Remote::start(port).map_err(|error| error.to_string()))
-            {
+                .and_then(|port| {
+                    let remote = match std::env::var("IH_REMOTE_BIND") {
+                        Ok(address) => {
+                            let address = address
+                                .parse()
+                                .map_err(|error: std::net::AddrParseError| error.to_string())?;
+                            ih_net::Remote::start_lan(address, port)
+                        }
+                        Err(std::env::VarError::NotPresent) => ih_net::Remote::start(port),
+                        Err(error) => return Err(error.to_string()),
+                    };
+                    remote.map_err(|error| error.to_string())
+                }) {
                 Ok((remote, actions)) => {
                     Self::listen_remote(actions, cx);
                     remote.update(remote_stage(&state));
@@ -247,7 +258,7 @@ impl Console {
                 }
                 Err(error) => (
                     None,
-                    Some(format!("No se pudo iniciar el control local: {error}")),
+                    Some(format!("No se pudo iniciar el control web: {error}")),
                 ),
             },
             Err(_) => (None, None),
@@ -970,10 +981,22 @@ impl Console {
             column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
         }
         if let Some(remote) = &self.remote {
-            column = column.child(div().text_color(rgb(MUTED)).child(format!(
-                "Control local · http://127.0.0.1:{}",
-                remote.port()
-            )));
+            column = column.child(
+                div()
+                    .text_color(rgb(MUTED))
+                    .child(format!("Control web · http://{}", remote.address())),
+            );
+            if let Some(url) = remote.pairing_url() {
+                column = column.child(action_button(
+                    "copiar-enlace-control",
+                    "Copiar enlace de control",
+                    CARD,
+                    TEXT,
+                    move |_: &MouseDownEvent, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
+                    },
+                ));
+            }
         }
         if let Some(error) = &self.remote_error {
             column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
