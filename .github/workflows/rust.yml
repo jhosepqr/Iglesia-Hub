@@ -170,11 +170,13 @@ jobs:
 
       - name: clippy
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        shell: bash
+        run: bash .github/scripts/cargo-check-log.sh cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: test
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
-        run: cargo test --workspace --locked
+        shell: bash
+        run: bash .github/scripts/cargo-check-log.sh cargo test --workspace --locked
 
       - name: ih-serde-regression
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
