@@ -53,6 +53,11 @@ const TRACK: f32 = METER_BAR_PX;
 /// no vuelve a medir el contenido.
 const FADER_COL_H: f32 = 18.0 + 8.0 + 18.0 + 8.0 + TRACK + 8.0 + 44.0;
 
+struct ProjectionOutput {
+    window: WindowHandle<Projection>,
+    assigned_display: Option<DisplayId>,
+}
+
 pub struct Console {
     state: ConsoleState,
     projects: ProjectPanel,
@@ -63,7 +68,7 @@ pub struct Console {
     import_status: Option<String>,
     folder_error: Option<String>,
     focus: FocusHandle,
-    outputs: Vec<WindowHandle<Projection>>,
+    outputs: Vec<ProjectionOutput>,
     choosing_display: bool,
     editor: Option<WindowHandle<EditorWindow>>,
     scripture: Option<WindowHandle<bible::ScriptureWindow>>,
@@ -269,14 +274,28 @@ impl Console {
             Err(_) => (None, None),
         };
         cx.on_release(|console, cx| {
-            for handle in console.outputs.drain(..) {
-                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            for output in console.outputs.drain(..) {
+                let _ = output
+                    .window
+                    .update(cx, |_, window, _| window.remove_window());
             }
             if let Some(editor) = console.editor.take() {
                 let _ = editor.update(cx, |_, window, _| window.remove_window());
             }
             if let Some(scripture) = console.scripture.take() {
                 let _ = scripture.update(cx, |_, window, _| window.remove_window());
+            }
+        })
+        .detach();
+        cx.spawn(async |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if this
+                    .update(cx, |console, cx| console.check_output_displays(cx))
+                    .is_err()
+                {
+                    break;
+                }
             }
         })
         .detach();
@@ -708,11 +727,42 @@ impl Console {
         self.library.clear_aired();
     }
 
+    fn check_output_displays(&mut self, cx: &mut Context<Self>) {
+        if !self
+            .outputs
+            .iter()
+            .any(|output| output.assigned_display.is_some())
+        {
+            return;
+        }
+        let displays = cx.displays();
+        let count = self.outputs.len();
+        self.outputs.retain(|output| {
+            let missing = output
+                .assigned_display
+                .is_some_and(|id| !displays.iter().any(|display| display.id() == id));
+            // Windows can move the fullscreen window onto the console display.
+            if missing {
+                let _ = output
+                    .window
+                    .update(cx, |_, window, _| window.remove_window());
+            }
+            !missing
+        });
+        if self.outputs.len() != count {
+            self.output_error = Some(
+                "Se desconectó un monitor. Elige un monitor para reabrir su proyección.".to_owned(),
+            );
+            self.wake_stage(cx);
+            cx.notify();
+        }
+    }
+
     fn open_output(&mut self, another: bool, display: Option<DisplayId>, cx: &mut Context<Self>) {
         self.outputs
-            .retain(|handle| handle.update(cx, |_, _, _| ()).is_ok());
-        if !another && let Some(handle) = self.outputs.first() {
-            let _ = handle.update(cx, |projection, window, _| {
+            .retain(|output| output.window.update(cx, |_, _, _| ()).is_ok());
+        if !another && let Some(output) = self.outputs.first() {
+            let _ = output.window.update(cx, |projection, window, _| {
                 window.activate_window();
                 projection.focus.focus(window);
             });
@@ -740,6 +790,7 @@ impl Console {
             },
             cx,
         );
+        let assigned_display = display.as_ref().map(|display| display.id());
         if let Some(display) = display {
             let id = display.id();
             let available = display.bounds().size;
@@ -776,7 +827,10 @@ impl Console {
             })
         }) {
             Ok(handle) => {
-                self.outputs.push(handle);
+                self.outputs.push(ProjectionOutput {
+                    window: handle,
+                    assigned_display,
+                });
                 self.output_error = None;
             }
             Err(error) => {
@@ -797,8 +851,8 @@ impl Console {
 
     fn wake_outputs(&self, cx: &mut Context<Self>) {
         let monitor = self.state.program_monitor();
-        for handle in &self.outputs {
-            let _ = handle.update(cx, |projection, _, cx| {
+        for output in &self.outputs {
+            let _ = output.window.update(cx, |projection, _, cx| {
                 if projection.monitor != monitor || projection.frame != self.video_frame {
                     projection.monitor.clone_from(&monitor);
                     projection.frame.clone_from(&self.video_frame);

@@ -50,3 +50,9 @@ $fixture = .\scripts\rust\make_windows_av_fixture.ps1
    las pantallas, el dispositivo de audio y el mayor desfase absoluto. El
    plan apunta a menos de 40 ms. A 60 cuadros por segundo, la resolución
    temporal de la cámara es de unos 17 ms por cuadro.
+
+Para comprobar la desconexión, abre una proyección con **Elegir monitor** en
+cada pantalla. Mientras el clip está en programa, desconecta una pantalla
+externa. La consola debe avisar y cerrar la salida asignada a esa pantalla.
+La otra salida debe seguir mostrando el programa. Al reconectar la pantalla,
+selecciónala de nuevo para reabrir su salida.
