@@ -13,6 +13,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
+use unicode_normalization::UnicodeNormalization;
 
 fn temp_root(label: &str) -> (tempfile::TempDir, Utf8PathBuf) {
     let dir = tempfile::Builder::new()
@@ -756,7 +757,7 @@ fn qa_fixture_real_no_cambia_el_arbol() {
     // Git en un volumen sin distinción de mayúsculas deja un solo archivo
     // de la pareja A.show / a.show. En Linux están los dos.
     let ambos = names.contains(&"A.show") && names.contains(&"a.show");
-    if cfg!(unix) && ambos {
+    if cfg!(target_os = "linux") && ambos {
         assert_eq!(
             before,
             "b4dc9e8c34abba2d7bd5698ab0aa146c94f0679e15a708358e0abb3d556b3790"
@@ -778,9 +779,16 @@ fn qa_fixture_real_no_cambia_el_arbol() {
         .iter()
         .find(|show| show.file_name == "X.SHOW")
         .expect("X.SHOW");
-    assert!(equis.id.is_none());
-    assert!(diag_has(&equis.diagnostics, DiagnosticKind::ShowCase));
-    assert_eq!(equis.name.as_deref(), Some("X"));
+    let show_reopens = equis.path.with_extension("show").is_file();
+    assert_eq!(equis.id.is_some(), show_reopens);
+    assert_eq!(
+        diag_has(&equis.diagnostics, DiagnosticKind::ShowCase),
+        !show_reopens
+    );
+    assert_eq!(
+        equis.name.as_deref(),
+        Some(if show_reopens { "Welcome" } else { "X" })
+    );
 
     let welcome = shows
         .iter()
@@ -809,12 +817,16 @@ fn qa_fixture_real_no_cambia_el_arbol() {
         .iter()
         .find(|bible| bible.file_name == "B.FSB")
         .expect("B.FSB");
-    assert!(biblia_mayus.id.is_none());
-    assert!(diag_has(
-        &biblia_mayus.diagnostics,
-        DiagnosticKind::ScriptureCase
-    ));
-    assert_eq!(biblia_mayus.name.as_deref(), Some("B"));
+    let bible_reopens = biblia_mayus.path.with_extension("fsb").is_file();
+    assert_eq!(biblia_mayus.id.is_some(), bible_reopens);
+    assert_eq!(
+        diag_has(&biblia_mayus.diagnostics, DiagnosticKind::ScriptureCase),
+        !bible_reopens
+    );
+    assert_eq!(
+        biblia_mayus.name.as_deref(),
+        Some(if bible_reopens { "RV1909 muestra" } else { "B" })
+    );
 
     let rv = bibles
         .iter()
@@ -829,7 +841,7 @@ fn qa_fixture_real_no_cambia_el_arbol() {
         .expect("oculto");
     let cancion = shows
         .iter()
-        .find(|show| show.file_name == "CANCIÓN ALELUYA.show")
+        .find(|show| show.file_name.nfc().eq("CANCIÓN ALELUYA.show".chars()))
         .expect("cancion");
     assert_eq!(
         oculto.id.as_ref().map(ShowId::as_str),
