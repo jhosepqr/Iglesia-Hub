@@ -86,3 +86,15 @@ individuales sin argumentos a `127.0.0.1:8766` por UDP.
 | `/iglesia-hub/preview/next` | Diapositiva siguiente en la previa |
 | `/iglesia-hub/program/take` | Enviar la previa a programa |
 | `/iglesia-hub/program/black` | Poner el programa en negro |
+
+En Windows, conecta el controlador MIDI antes de iniciar la consola y
+configura `IH_MIDI_INPUT=0` para abrir la primera entrada. Puedes indicar
+otro índice. Si el índice no existe, la consola muestra las entradas
+disponibles. Los mensajes son **Note On** con velocidad mayor que cero.
+
+| Canal MIDI | Número de nota | Acción |
+| --- | --- | --- |
+| 1 | 0 | Avanzar en la previa |
+| 1 | 1 | Retroceder en la previa |
+| 1 | 5 | Enviar la previa a programa |
+| 3 | 0 | Poner el programa en negro |

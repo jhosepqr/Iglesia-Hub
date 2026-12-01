@@ -81,6 +81,8 @@ pub struct Console {
     remote: Option<ih_net::Remote>,
     osc: Option<ih_net::Osc>,
     osc_error: Option<String>,
+    #[cfg(windows)]
+    midi: Result<Option<ih_net::Midi>, String>,
     remote_error: Option<String>,
     audio_error: Option<String>,
     search_focus: FocusHandle,
@@ -292,6 +294,19 @@ impl Console {
             },
             Err(_) => (None, None),
         };
+        #[cfg(windows)]
+        let midi = match std::env::var("IH_MIDI_INPUT") {
+            Ok(index) => index
+                .parse::<usize>()
+                .map_err(|error| error.to_string())
+                .and_then(ih_net::Midi::start)
+                .map(|(midi, actions)| {
+                    Self::listen_remote(actions, cx);
+                    Some(midi)
+                }),
+            Err(std::env::VarError::NotPresent) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        };
         cx.on_release(|console, cx| {
             for output in console.outputs.drain(..) {
                 let _ = output
@@ -342,6 +357,8 @@ impl Console {
             remote_error,
             osc,
             osc_error,
+            #[cfg(windows)]
+            midi,
             audio_error: None,
             search_focus: cx.focus_handle(),
             search_text: String::new(),
@@ -1138,6 +1155,24 @@ impl Console {
         }
         if let Some(error) = &self.osc_error {
             column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
+        }
+        #[cfg(windows)]
+        match &self.midi {
+            Ok(Some(midi)) => {
+                column = column.child(
+                    div()
+                        .text_color(rgb(MUTED))
+                        .child(format!("Control MIDI · {}", midi.name())),
+                );
+            }
+            Err(error) => {
+                column = column.child(
+                    div()
+                        .text_color(rgb(PROGRAM))
+                        .child(format!("No se pudo iniciar el control MIDI: {error}")),
+                );
+            }
+            Ok(None) => {}
         }
         if let Some(banner) = self.banner(cx) {
             column = column.child(banner);

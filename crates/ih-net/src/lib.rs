@@ -230,3 +230,8 @@ async fn action(State(state): State<WebState>, Json(action): Json<Action>) -> St
 
 mod osc;
 pub use osc::Osc;
+
+#[cfg(any(windows, test))]
+mod midi;
+#[cfg(windows)]
+pub use midi::Midi;

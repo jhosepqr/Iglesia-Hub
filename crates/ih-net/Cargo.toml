@@ -14,5 +14,8 @@ subtle = "2.6.1"
 serde = { version = "1.0.229", features = ["derive"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "sync", "time"] }
 
+[target.'cfg(windows)'.dependencies]
+midir = "=0.10.3"
+
 [lints]
 workspace = true
