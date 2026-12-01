@@ -51,10 +51,12 @@ Definición de "terminado": app 100% Rust en Windows que abre la carpeta de dato
 
 ## Estado de la rama de trabajo
 
-La revisión `bc554549` pasó el CI general en Windows, Linux y macOS.
+La revisión `d4e24ea3` pasó el CI general en Windows, Linux y macOS.
+En Linux pasaron 344 pruebas y se verificó el control de una lista de
+medios desde el selector hasta la previa y el programa.
 El flujo de Windows x64 verificó el ZIP, la instalación, el arranque y
 la desinstalación del MSI y la reproducción con un dispositivo de audio
-virtual. [CI general](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46517384244) · [Paquetes de Windows](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46517384120)
+virtual. [CI general](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46557581057) · [Paquetes de Windows](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46557580947)
 
 | Etapa | Evidencia en la rama de trabajo | Pendiente |
 | --- | --- | --- |

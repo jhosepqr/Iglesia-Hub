@@ -14,8 +14,8 @@ integración al actualizar esta guía.
 | Biblioteca y búsqueda por título o letra | Lectura de carpetas FreeShow e índice SQLite |
 | Consola nativa GPUI | Proyectos, vista previa, programa, editor y consulta bíblica |
 | Importación | TXT, ChordPro, OpenLyrics y letras de ProPresenter 4–6 desde la consola. Letras de las bases OpenLP y EasyWorship desde la CLI |
-| Proyección y reproducción | Texto, imágenes y varias ventanas de salida con selector de monitor. Video con audio integrado y pistas independientes |
-| Control web | Mandos y vista de escenario. Acceso opcional desde la red privada con enlaces por sesión |
+| Proyección y reproducción | Texto, imágenes y varias ventanas de salida con selector de monitor. Video con audio integrado, fader y medidor estéreo, pistas independientes y listas temporales de medios |
+| Control web | Mandos y vista de escenario. Acceso opcional desde la red privada con enlaces por sesión. OSC local y MIDI básico en Windows |
 | Windows x64 | ZIP portable y MSI de prueba verificados en GitHub Actions, con instalación, arranque y desinstalación del MSI |
 | Paridad y lanzamiento | Pendientes las pruebas con monitores físicos, la medición de latencia audiovisual en Windows, las integraciones externas y las mediciones frente a FreeShow |
 
