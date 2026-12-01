@@ -45,7 +45,14 @@ Al cargar una presentación desde la biblioteca, «Editar presentación» abre s
 
 ## Medios y control local
 
-Los ítems de imagen se muestran en la previa y pasan a programa al enviarlos. Para los ítems de video locales, instala FFmpeg. El video se decodifica una vez en segundo plano a 640×360 y se muestra en las ventanas de proyección con la proporción original. Esta salida de video es silenciosa. Los clips de audio independientes se reproducen con FFplay al enviarlos a programa y se detienen al limpiar o cambiar de fuente. Los faders de la consola siguen siendo demostrativos. Se puede elegir la ruta de los ejecutables con `IH_FFMPEG` e `IH_FFPLAY`.
+Los ítems de imagen se muestran en la previa y pasan a programa al enviarlos.
+El video se decodifica una vez a 640×360 en segundo plano y se muestra en las
+ventanas de proyección con la proporción original. Los clips de audio y la
+pista de sonido de los videos usan FFmpeg y FFplay. Para detectar la pista de
+video se utiliza FFprobe. El fader **Pista** y su botón de silencio ajustan
+el sonido en vivo. Los canales **Micrófono** y **Ambiente** y el medidor son
+demostrativos. Las rutas de las herramientas se pueden configurar con
+`IH_FFMPEG`, `IH_FFPROBE` e `IH_FFPLAY`.
 
 «Otra salida» abre otra ventana con el mismo programa y usa los mismos cuadros del video. Puedes moverlas manualmente a pantallas distintas. Todavía falta validar monitores físicos y DPI mixto en Windows.
 

@@ -3,11 +3,14 @@
 use std::{
     io::{self, Read},
     path::Path,
-    process::{Child, ChildStderr, Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::sync::watch;
+
+mod gain;
+pub use gain::TrackGain;
 
 pub const WIDTH: u32 = 640;
 pub const HEIGHT: u32 = 360;
@@ -29,6 +32,13 @@ pub struct VideoPlayback {
 
 impl VideoPlayback {
     pub fn open(path: &Path) -> io::Result<(Self, watch::Receiver<Option<VideoUpdate>>)> {
+        Self::open_with_gain(path, TrackGain::default())
+    }
+
+    pub fn open_with_gain(
+        path: &Path,
+        gain: TrackGain,
+    ) -> io::Result<(Self, watch::Receiver<Option<VideoUpdate>>)> {
         let path = path.canonicalize()?;
         if !path.is_file() {
             return Err(io::Error::new(
@@ -64,7 +74,7 @@ impl VideoPlayback {
                     "-ar",
                     AUDIO_RATE,
                     "-f",
-                    "wav",
+                    "s16le",
                     "pipe:2",
                 ])
                 .stderr(Stdio::piped());
@@ -72,7 +82,12 @@ impl VideoPlayback {
             command.stderr(Stdio::null());
         }
         let mut child = command.spawn()?;
-        let audio = match child.stderr.take().map(play_pcm).transpose() {
+        let audio = match child
+            .stderr
+            .take()
+            .map(|input| play_pcm(input, gain))
+            .transpose()
+        {
             Ok(audio) => audio,
             Err(error) => {
                 let _ = child.kill();
@@ -181,8 +196,8 @@ fn has_audio(path: &Path) -> bool {
         .is_ok_and(|output| output.status.success() && !output.stdout.is_empty())
 }
 
-fn play_pcm(input: ChildStderr) -> io::Result<Child> {
-    media_command("IH_FFPLAY", "ffplay")
+fn play_pcm(input: impl Read + Send + 'static, gain: TrackGain) -> io::Result<Child> {
+    let mut playback = media_command("IH_FFPLAY", "ffplay")
         .args([
             "-nodisp",
             "-autoexit",
@@ -200,10 +215,26 @@ fn play_pcm(input: ChildStderr) -> io::Result<Child> {
             "-i",
             "pipe:0",
         ])
-        .stdin(input)
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
+        .spawn()?;
+    let Some(output) = playback.stdin.take() else {
+        let _ = playback.kill();
+        let _ = playback.wait();
+        return Err(io::Error::other("FFplay no abrió la entrada de audio"));
+    };
+    if let Err(error) = std::thread::Builder::new()
+        .name("ih-audio".to_owned())
+        .spawn(move || {
+            let _ = gain::stream(input, output, &gain);
+        })
+    {
+        let _ = playback.kill();
+        let _ = playback.wait();
+        return Err(error);
+    }
+    Ok(playback)
 }
 
 fn media_command(variable: &str, fallback: &str) -> Command {
@@ -240,11 +271,18 @@ fn stop(child: &Mutex<Child>) {
     let _ = child.wait();
 }
 
-/// Reproducción local de una pista independiente con FFplay.
-pub struct AudioPlayback(Child);
+/// Reproducción local de una pista independiente con FFmpeg y FFplay.
+pub struct AudioPlayback {
+    decoder: Child,
+    player: Child,
+}
 
 impl AudioPlayback {
     pub fn open(path: &Path) -> io::Result<Self> {
+        Self::open_with_gain(path, TrackGain::default())
+    }
+
+    pub fn open_with_gain(path: &Path, gain: TrackGain) -> io::Result<Self> {
         let path = path.canonicalize()?;
         if !path.is_file() {
             return Err(io::Error::new(
@@ -252,35 +290,59 @@ impl AudioPlayback {
                 "el audio debe ser un archivo",
             ));
         }
-        let mut command = media_command("IH_FFPLAY", "ffplay");
-        command
+        let mut decoder = media_command("IH_FFMPEG", "ffmpeg")
             .args([
-                "-nodisp",
-                "-autoexit",
-                "-hide_banner",
+                "-nostdin",
                 "-loglevel",
                 "error",
-                "-vn",
+                "-re",
                 "-protocol_whitelist",
                 "file,pipe",
                 "-i",
             ])
             .arg(path)
+            .args([
+                "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "2", "-ar", AUDIO_RATE, "-f", "s16le",
+                "pipe:1",
+            ])
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        Ok(Self(command.spawn()?))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let player = decoder
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("FFmpeg no abrió la salida de audio"))
+            .and_then(|input| play_pcm(input, gain));
+        match player {
+            Ok(player) => Ok(Self { decoder, player }),
+            Err(error) => {
+                let _ = decoder.kill();
+                let _ = decoder.wait();
+                Err(error)
+            }
+        }
     }
 
     pub fn status(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
-        self.0.try_wait()
+        let decoder = self.decoder.try_wait()?;
+        if decoder.is_some_and(|status| !status.success()) {
+            return Ok(decoder);
+        }
+        let player = self.player.try_wait()?;
+        if player.is_some_and(|status| !status.success()) || decoder.is_some() {
+            return Ok(player);
+        }
+        Ok(None)
     }
 }
 
 impl Drop for AudioPlayback {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.decoder.kill();
+        let _ = self.player.kill();
+        let _ = self.decoder.wait();
+        let _ = self.player.wait();
     }
 }
 

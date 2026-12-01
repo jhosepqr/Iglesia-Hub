@@ -78,6 +78,7 @@ pub struct Console {
     video_frame: Option<Arc<gpui::RenderImage>>,
     video_error: Option<String>,
     audio: Option<gpui::Task<()>>,
+    track_gain: ih_media::TrackGain,
     remote: Option<ih_net::Remote>,
     osc: Option<ih_net::Osc>,
     osc_error: Option<String>,
@@ -333,6 +334,8 @@ impl Console {
             }
         })
         .detach();
+        let track_gain = ih_media::TrackGain::default();
+        track_gain.set(state.mixer().channels()[0].effective());
         Self {
             state,
             projects,
@@ -353,6 +356,7 @@ impl Console {
             editor_error: None,
             output_error: None,
             audio: None,
+            track_gain,
             remote,
             remote_error,
             osc,
@@ -650,10 +654,11 @@ impl Console {
         self.video_frame = None;
         self.video_error = None;
         if let Monitor::Video(path) = self.state.program_monitor() {
+            let gain = self.track_gain.clone();
             self.video = Some(cx.spawn(async move |this, cx| {
                 let result = cx
                     .background_executor()
-                    .spawn(async move { ih_media::VideoPlayback::open(&path) })
+                    .spawn(async move { ih_media::VideoPlayback::open_with_gain(&path, gain) })
                     .await;
                 let (_playback, mut updates) = match result {
                     Ok(result) => result,
@@ -695,10 +700,11 @@ impl Console {
         self.audio = None;
         self.audio_error = None;
         if let Monitor::Audio(path) = self.state.program_monitor() {
+            let gain = self.track_gain.clone();
             self.audio = Some(cx.spawn(async move |this, cx| {
                 let result = cx
                     .background_executor()
-                    .spawn(async move { ih_media::AudioPlayback::open(&path) })
+                    .spawn(async move { ih_media::AudioPlayback::open_with_gain(&path, gain) })
                     .await;
                 let mut player = match result {
                     Ok(player) => player,
@@ -901,6 +907,8 @@ impl Console {
     }
 
     fn wake_faders(&self, cx: &mut Context<Self>) {
+        self.track_gain
+            .set(self.state.mixer().channels()[0].effective());
         self.faders.update(cx, |_, cx| cx.notify());
     }
 }
