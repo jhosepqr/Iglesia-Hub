@@ -50,8 +50,8 @@ El video se decodifica una vez a 640×360 en segundo plano y se muestra en las
 ventanas de proyección con la proporción original. Los clips de audio y la
 pista de sonido de los videos usan FFmpeg y FFplay. Para detectar la pista de
 video se utiliza FFprobe. El fader **Pista** y su botón de silencio ajustan
-el sonido en vivo. Los canales **Micrófono** y **Ambiente** y el medidor son
-demostrativos. Las rutas de las herramientas se pueden configurar con
+el sonido en vivo. El medidor estéreo muestra los picos después del fader. Los canales
+**Micrófono** y **Ambiente** son demostrativos. Las rutas de las herramientas se pueden configurar con
 `IH_FFMPEG`, `IH_FFPROBE` e `IH_FFPLAY`.
 
 «Otra salida» abre otra ventana con el mismo programa y usa los mismos cuadros del video. Puedes moverlas manualmente a pantallas distintas. Todavía falta validar monitores físicos y DPI mixto en Windows.

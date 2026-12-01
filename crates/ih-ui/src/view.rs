@@ -31,7 +31,7 @@ mod projects;
 use crate::size::{WindowMode, WindowSize};
 use crate::state::{
     ConsoleState, Layer, METER_BAR_PX, METER_TICK, Mixer, Monitor, Picture, drag_follows,
-    format_db, grab_after, meter_bar_px, meter_bars_moved, meter_is_live, meter_levels,
+    format_db, grab_after, meter_bar_px, meter_bars_moved,
 };
 use editor::EditorWindow;
 use projects::ProjectPanel;
@@ -115,8 +115,8 @@ struct Faders {
 }
 
 struct Vu {
-    started: Instant,
-    gain: f32,
+    gain: ih_media::TrackGain,
+    active: bool,
     ticking: bool,
     shown: [i32; 2],
 }
@@ -244,7 +244,6 @@ impl Console {
             console: console.clone(),
         });
         let faders = cx.new(|_| Faders { console });
-        let meter = cx.new(|_| Vu::new());
         let mut state = ConsoleState::new(Vec::new());
         if muted {
             state.mute_all();
@@ -336,6 +335,7 @@ impl Console {
         .detach();
         let track_gain = ih_media::TrackGain::default();
         track_gain.set(state.mixer().channels()[0].effective());
+        let meter = cx.new(|_| Vu::new(track_gain.clone()));
         Self {
             state,
             projects,
@@ -1001,8 +1001,11 @@ impl Render for Console {
                 board.update(cx, |_, cx| cx.notify());
             });
         }
-        let gain = self.state.mixer().meter_gain();
-        self.meter.update(cx, |vu, cx| vu.set_gain(gain, cx));
+        let playing = matches!(
+            self.state.program_monitor(),
+            Monitor::Video(_) | Monitor::Audio(_)
+        );
+        self.meter.update(cx, |vu, cx| vu.set_active(playing, cx));
         let header = AnyView::from(self.header.clone()).cached(header_cache_style());
         let stage = AnyView::from(self.board.clone()).cached(stage_cache_style());
         let audio = self.audio_column();
@@ -1879,7 +1882,7 @@ impl Console {
                 div()
                     .text_size(px(18.))
                     .text_color(rgb(MUTED))
-                    .child("Señal de mentira"),
+                    .child("Nivel estéreo de pista"),
             )
             .into_any_element()
     }
@@ -2077,29 +2080,29 @@ fn fader_cache_style() -> StyleRefinement {
 }
 
 impl Vu {
-    fn new() -> Self {
+    fn new(gain: ih_media::TrackGain) -> Self {
         Self {
-            started: Instant::now(),
-            gain: 0.0,
+            gain,
+            active: false,
             ticking: false,
             shown: [0, 0],
         }
     }
 
-    fn set_gain(&mut self, gain: f32, cx: &mut Context<Self>) {
-        let changed = (self.gain - gain).abs() > f32::EPSILON;
-        if changed {
-            self.gain = gain;
+    fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.active && !active {
+            self.active = false;
             self.paint_if_moved(cx);
-        }
-        if meter_is_live(self.gain) {
+        } else if active {
+            self.active = true;
             self.ensure_tick(cx);
         }
     }
 
     fn paint_if_moved(&mut self, cx: &mut Context<Self>) {
-        let levels = meter_levels(self.gain, self.started.elapsed());
-        let next = [meter_bar_px(levels[0]), meter_bar_px(levels[1])];
+        let peaks = self.gain.take_peaks();
+        let levels = if self.active { peaks } else { [0.0; 2] };
+        let next = levels.map(meter_bar_px);
         if meter_bars_moved(self.shown, next) {
             self.shown = next;
             cx.notify();
@@ -2116,7 +2119,7 @@ impl Vu {
                 cx.background_executor().timer(METER_TICK).await;
                 let keep = vu
                     .update(cx, |vu, cx| {
-                        if !meter_is_live(vu.gain) {
+                        if !vu.active {
                             vu.ticking = false;
                         }
                         vu.paint_if_moved(cx);
