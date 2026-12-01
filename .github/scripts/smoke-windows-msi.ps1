@@ -19,12 +19,26 @@ function Invoke-Installer([string] $Operation) {
 if (Test-Path -LiteralPath $bin) {
     throw 'La prueba MSI requiere una cuenta sin Iglesia Hub instalado.'
 }
-Invoke-Installer 'i'
+$fixtureRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ih-msi-data-" + [guid]::NewGuid())
 try {
-    & "$PSScriptRoot/smoke-windows-portable.ps1" -Bin $bin
+    Invoke-Installer 'i'
+    try {
+        & "$PSScriptRoot/smoke-windows-portable.ps1" -Bin $bin -FixtureRoot $fixtureRoot
+        $files = Get-ChildItem -LiteralPath $fixtureRoot -Recurse -File
+        $before = Get-FileHash -LiteralPath $files.FullName
+    } finally {
+        Invoke-Installer 'x'
+    }
+    if (Test-Path -LiteralPath (Join-Path $bin 'ih-ui.exe')) {
+        throw 'El ejecutable sigue instalado.'
+    }
+    $after = Get-FileHash -LiteralPath $files.FullName
+    if (Compare-Object $before $after -Property Path, Hash) {
+        throw 'La desinstalación modificó los archivos de FreeShow.'
+    }
+    Write-Host 'La desinstalación conservó los datos de FreeShow.'
 } finally {
-    Invoke-Installer 'x'
-}
-if (Test-Path -LiteralPath (Join-Path $bin 'ih-ui.exe')) {
-    throw 'El ejecutable sigue instalado.'
+    if (Test-Path -LiteralPath $fixtureRoot) {
+        Remove-Item -LiteralPath $fixtureRoot -Recurse -Force
+    }
 }

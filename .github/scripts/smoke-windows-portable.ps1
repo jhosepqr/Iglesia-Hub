@@ -2,7 +2,9 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Archive')]
     [string] $Archive,
     [Parameter(Mandatory, ParameterSetName = 'Installed')]
-    [string] $Bin
+    [string] $Bin,
+    [Parameter(ParameterSetName = 'Installed')]
+    [string] $FixtureRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,11 +15,13 @@ try {
         Expand-Archive -LiteralPath $Archive -DestinationPath $root
         $Bin = Join-Path $root 'Iglesia-Hub'
     }
-    $fixture = Join-Path $root 'FreeShow prueba'
+    $fixture = Join-Path ($FixtureRoot ? $FixtureRoot : $root) 'FreeShow prueba'
     New-Item -ItemType Directory -Path (Join-Path $fixture 'Shows'), (Join-Path $fixture 'Config') | Out-Null
     Set-Content -Encoding utf8NoBOM -LiteralPath (Join-Path $fixture 'Shows\a.show') -Value '["a",{"slides":{"uno":{"items":[{"lines":[{"text":[{"value":"Primera"}]}]}]},"dos":{"items":[{"lines":[{"text":[{"value":"Segunda"}]}]}]}}}]'
     Set-Content -Encoding utf8NoBOM -LiteralPath (Join-Path $fixture 'Config\projects.json') -Value '{"projects":{"culto":{"shows":[{"id":"a"}]}}}'
 
+    $dataFiles = @((Join-Path $fixture 'Shows\a.show'), (Join-Path $fixture 'Config\projects.json'))
+    $before = (Get-FileHash -LiteralPath $dataFiles).Hash
     $result = & (Join-Path $bin 'ih-cli.exe') $fixture open culto next snapshot
     if ($LASTEXITCODE -ne 0 -or $result -notcontains 'Segunda') {
         throw "La CLI no abrió ni recorrió el proyecto. Salida: $result"
@@ -48,6 +52,9 @@ try {
                     "| Memoria residente en ese momento | $workingSet MiB |"
                     ''
                 ) | Add-Content -Encoding utf8NoBOM -LiteralPath $env:GITHUB_STEP_SUMMARY
+            }
+            if (($before -join ',') -ne ((Get-FileHash -LiteralPath $dataFiles).Hash -join ',')) {
+                throw 'Los datos de FreeShow cambiaron al abrirlos.'
             }
             return
         }
