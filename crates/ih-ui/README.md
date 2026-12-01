@@ -45,6 +45,9 @@ Al cargar una presentación desde la biblioteca, «Editar presentación» abre s
 
 ## Medios y control local
 
+Usa **Abrir medio** en la barra superior para cargar un archivo local en la
+previa. Luego envíalo a programa cuando corresponda.
+
 Los ítems de imagen se muestran en la previa y pasan a programa al enviarlos.
 El video se decodifica una vez a 640×360 en segundo plano y se muestra en las
 ventanas de proyección con la proporción original. Los clips de audio y la

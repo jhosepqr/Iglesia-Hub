@@ -27,6 +27,7 @@ mod bible;
 mod editor;
 mod folders;
 mod imports;
+mod media;
 mod projects;
 use crate::size::{WindowMode, WindowSize};
 use crate::state::{
@@ -74,6 +75,8 @@ pub struct Console {
     scripture: Option<WindowHandle<bible::ScriptureWindow>>,
     editor_error: Option<String>,
     output_error: Option<String>,
+    media_pending: bool,
+    media_open_error: Option<String>,
     video: Option<gpui::Task<()>>,
     video_frame: Option<Arc<gpui::RenderImage>>,
     video_error: Option<String>,
@@ -348,6 +351,8 @@ impl Console {
             focus: cx.focus_handle(),
             outputs: Vec::new(),
             choosing_display: false,
+            media_pending: false,
+            media_open_error: None,
             video: None,
             video_frame: None,
             video_error: None,
@@ -1075,6 +1080,17 @@ impl Render for Header {
                         .update(cx, |console, cx| console.choose_folder(cx));
                 }),
             ))
+            .child(action_button(
+                "abrir-medio",
+                "Abrir medio",
+                CARD,
+                TEXT,
+                cx.listener(|header, _: &MouseDownEvent, _, cx| {
+                    let _ = header
+                        .console
+                        .update(cx, |console, cx| console.choose_media(cx));
+                }),
+            ))
     }
 }
 
@@ -1112,6 +1128,7 @@ impl Console {
         if let Some(error) = self
             .output_error
             .as_ref()
+            .or(self.media_open_error.as_ref())
             .or(self.editor_error.as_ref())
             .or(self.audio_error.as_ref())
             .or(self.video_error.as_ref())
