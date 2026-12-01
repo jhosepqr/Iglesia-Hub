@@ -22,6 +22,41 @@ pub enum EasyWorshipError {
     Model(#[from] ih_model::ParseError),
 }
 
+/// Lista los IDs con letra en la tabla `word` y, si se indica Songs.db, sus títulos.
+pub fn easyworship_catalog(
+    database: &Path,
+    songs_database: Option<&Path>,
+) -> Result<Vec<(i64, Option<String>)>, EasyWorshipError> {
+    let words = open_read_only(database)?;
+    let songs = songs_database.map(open_read_only).transpose()?;
+    let mut titles = songs
+        .as_ref()
+        .map(|db| db.prepare("SELECT title FROM song WHERE rowid = ?1"))
+        .transpose()?;
+    let mut ids = words.prepare(
+        "SELECT word.song_id
+         FROM word
+         JOIN (SELECT MAX(rowid) AS latest FROM word
+               WHERE song_id IS NOT NULL GROUP BY song_id) AS current
+           ON word.rowid = current.latest
+         WHERE length(word.words) != 0
+         ORDER BY word.song_id",
+    )?;
+    let ids = ids.query_map([], |row| row.get::<_, i64>(0))?;
+    ids.map(|id| {
+        let id = id?;
+        let title = match &mut titles {
+            Some(titles) => titles
+                .query_row([id], |row| row.get::<_, Option<String>>(0))
+                .optional()?
+                .flatten(),
+            None => None,
+        };
+        Ok((id, title))
+    })
+    .collect()
+}
+
 /// Lee una letra por `song_id` desde SongsWords.db o SongWords.db.
 pub fn easyworship_song(
     id: &str,

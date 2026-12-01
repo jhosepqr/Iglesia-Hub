@@ -165,4 +165,6 @@ pub use propresenter::{ProPresenterError, propresenter, propresenter as proprese
 
 mod easyworship;
 mod rtf;
-pub use easyworship::{EasyWorshipError, easyworship_song, easyworship_song_with_metadata};
+pub use easyworship::{
+    EasyWorshipError, easyworship_catalog, easyworship_song, easyworship_song_with_metadata,
+};

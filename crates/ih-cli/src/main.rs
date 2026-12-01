@@ -8,9 +8,25 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [data, open, id, actions @ ..] = args.as_slice() else {
         bail!(
-            "Uso: ih-cli <carpeta FreeShow> open <id de proyecto> [next|prev|snapshot ...] o ih-cli <carpeta FreeShow> <edit|bible|import-txt|import-chordpro|import-openlyrics|import-openlp|import-propresenter|import-easyworship> <id> [argumentos ...]"
+            "Uso: ih-cli <carpeta FreeShow> open <id de proyecto> [next|prev|snapshot ...] o ih-cli <carpeta FreeShow> <edit|bible|import-txt|import-chordpro|import-openlyrics|import-openlp|import-propresenter|import-easyworship|list-easyworship> <id> [argumentos ...]"
         );
     };
+    if open == "list-easyworship" {
+        use std::path::Path;
+        let songs = match actions {
+            [] => None,
+            [metadata] => Some(Path::new(metadata)),
+            _ => bail!("usa list-easyworship SongsWords.db [Songs.db]"),
+        };
+        for (song_id, title) in ih_import::easyworship_catalog(Path::new(id), songs)? {
+            if let Some(title) = title.filter(|title| !title.trim().is_empty()) {
+                println!("{song_id}\t{}", title.replace(['\r', '\n', '\t'], " "));
+            } else {
+                println!("{song_id}");
+            }
+        }
+        return Ok(());
+    }
     if open == "bible" {
         let root = ih_store::open_root(Utf8Path::new(data))?;
         let loaded = root.load_bible(id)?;

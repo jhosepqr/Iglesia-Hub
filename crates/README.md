@@ -91,3 +91,10 @@ el título en la base.
 ```bash
 cargo run --locked -p ih-cli -- "/ruta/FreeShow" import-easyworship ID "Título" SongsWords.db 17 "/ruta/FreeShow/Shows/canto.show"
 ```
+
+Para conocer los IDs, lista las canciones desde la CLI. Con `Songs.db`,
+cada línea incluye también el título que se encuentre para ese ID.
+
+```bash
+cargo run --locked -p ih-cli -- "/ruta/FreeShow" list-easyworship SongsWords.db Songs.db
+```

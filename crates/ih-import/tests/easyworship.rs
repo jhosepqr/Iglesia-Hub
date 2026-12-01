@@ -52,6 +52,13 @@ fn cruza_los_metadatos_por_rowid_y_conserva_ambas_bases() {
          INSERT INTO song (rowid, title, author, copyright, reference_number, description)
          VALUES (17, 'Título original', 'Autor', 'Derechos', 142, 'Notas');",
     ).unwrap();
+    Connection::open(&words)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO word VALUES (3, 'Letra'), (17, 'Letra anterior'), (22, 'Letra anterior'), (22, ''), (23, NULL);
+         UPDATE word SET rowid = 99 WHERE song_id = 17 AND words LIKE '{%';",
+        )
+        .unwrap();
     let original = std::fs::read(&songs).unwrap();
     let original_words = std::fs::read(&words).unwrap();
     let show =
@@ -65,6 +72,10 @@ fn cruza_los_metadatos_por_rowid_y_conserva_ambas_bases() {
         .as_valid()
         .unwrap();
     assert_eq!(layout.notes.typed().unwrap(), "Notas");
+    assert_eq!(
+        ih_import::easyworship_catalog(&words, Some(&songs)).unwrap(),
+        [(3, None), (17, Some("Título original".to_owned()))]
+    );
     assert_eq!(std::fs::read(&songs).unwrap(), original);
     assert_eq!(std::fs::read(&words).unwrap(), original_words);
 }
