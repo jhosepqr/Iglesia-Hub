@@ -8,7 +8,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [data, open, id, actions @ ..] = args.as_slice() else {
         bail!(
-            "Uso: ih-cli <carpeta FreeShow> open <id de proyecto> [next|prev|snapshot ...] o ih-cli <carpeta FreeShow> <edit|bible|import-txt|import-chordpro|import-openlyrics|import-openlp|import-propresenter> <id> [argumentos ...]"
+            "Uso: ih-cli <carpeta FreeShow> open <id de proyecto> [next|prev|snapshot ...] o ih-cli <carpeta FreeShow> <edit|bible|import-txt|import-chordpro|import-openlyrics|import-openlp|import-propresenter|import-easyworship> <id> [argumentos ...]"
         );
     };
     if open == "bible" {
@@ -39,6 +39,15 @@ fn main() -> Result<()> {
     }
     if open.starts_with("import-") {
         let (show, output) = match (open.as_str(), actions) {
+            ("import-easyworship", [title, source, song_id, output]) => (
+                ih_import::easyworship_song(
+                    id,
+                    title,
+                    std::path::Path::new(source),
+                    song_id.parse()?,
+                )?,
+                output,
+            ),
             ("import-openlp", [source, song_id, output]) => (
                 ih_import::openlp_song(id, std::path::Path::new(source), song_id.parse()?)?,
                 output,

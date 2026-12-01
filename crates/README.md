@@ -79,3 +79,13 @@ layouts adicionales en el `.show`. Tras cargar la presentación, usa **Orden de 
 ```bash
 cargo run --locked -p ih-cli -- "/ruta/FreeShow" import-propresenter ID "Título" canto.pro4 "/ruta/FreeShow/Shows/canto.show"
 ```
+
+Para EasyWorship, `import-easyworship` lee una letra desde `SongsWords.db` o
+`SongWords.db` en solo lectura. Indica el `song_id` de la tabla `word` y
+el título que quieres usar. Se conservan los saltos de línea y los
+separadores de diapositivas RTF. Los metadatos de `Songs.db` quedan
+pendientes.
+
+```bash
+cargo run --locked -p ih-cli -- "/ruta/FreeShow" import-easyworship ID "Título" SongsWords.db 17 "/ruta/FreeShow/Shows/canto.show"
+```

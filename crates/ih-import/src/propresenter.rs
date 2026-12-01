@@ -1,7 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ih_model::{ShowFile, parse_show};
 use roxmltree::{Document, Node};
-use rtf_parser::{ControlWord, Lexer, Parser, Token};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
@@ -187,19 +186,5 @@ fn decode_text(base64: &str) -> Result<String, ProPresenterError> {
 }
 
 fn rtf_text(base64: &str) -> Result<String, ProPresenterError> {
-    let source = decode_text(base64)?;
-    if !source.starts_with("{\\rtf") {
-        return Err(ProPresenterError::InvalidText);
-    }
-    let mut tokens = Lexer::scan(source.trim_end()).map_err(|_| ProPresenterError::InvalidText)?;
-    // The RTF library drops paragraph markers in plain-text output.
-    for token in &mut tokens {
-        if let Token::ControlSymbol((word @ ControlWord::Par, _)) = token {
-            *word = ControlWord::Line;
-        }
-    }
-    Parser::new(tokens)
-        .parse()
-        .map(|document| document.get_text())
-        .map_err(|_| ProPresenterError::InvalidText)
+    crate::rtf::read(&decode_text(base64)?, false).ok_or(ProPresenterError::InvalidText)
 }

@@ -162,3 +162,7 @@ pub fn write_import(show: &ShowFile, output: &std::path::Path) -> Result<(), Wri
 
 mod propresenter;
 pub use propresenter::{ProPresenterError, propresenter, propresenter as propresenter4};
+
+mod easyworship;
+mod rtf;
+pub use easyworship::{EasyWorshipError, easyworship_song};
