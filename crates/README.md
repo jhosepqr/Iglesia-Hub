@@ -83,8 +83,10 @@ cargo run --locked -p ih-cli -- "/ruta/FreeShow" import-propresenter ID "Título
 Para EasyWorship, `import-easyworship` lee una letra desde `SongsWords.db` o
 `SongWords.db` en solo lectura. Indica el `song_id` de la tabla `word` y
 el título que quieres usar. Se conservan los saltos de línea y los
-separadores de diapositivas RTF. Los metadatos de `Songs.db` quedan
-pendientes.
+separadores de diapositivas RTF. Añade `Songs.db` después de la ruta de
+salida para importar también el título, el autor, los derechos, la referencia
+CCLI y las notas. El título indicado en la línea de comandos sirve si falta
+el título en la base.
 
 ```bash
 cargo run --locked -p ih-cli -- "/ruta/FreeShow" import-easyworship ID "Título" SongsWords.db 17 "/ruta/FreeShow/Shows/canto.show"

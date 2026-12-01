@@ -48,6 +48,16 @@ fn main() -> Result<()> {
                 )?,
                 output,
             ),
+            ("import-easyworship", [title, source, song_id, output, metadata]) => (
+                ih_import::easyworship_song_with_metadata(
+                    id,
+                    title,
+                    std::path::Path::new(source),
+                    song_id.parse()?,
+                    std::path::Path::new(metadata),
+                )?,
+                output,
+            ),
             ("import-openlp", [source, song_id, output]) => (
                 ih_import::openlp_song(id, std::path::Path::new(source), song_id.parse()?)?,
                 output,

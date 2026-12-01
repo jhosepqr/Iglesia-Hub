@@ -30,3 +30,41 @@ fn importa_letra_y_separadores_sin_escribir_en_la_base() {
     ));
     assert_eq!(std::fs::read(&db).unwrap(), before);
 }
+
+#[test]
+fn cruza_los_metadatos_por_rowid_y_conserva_ambas_bases() {
+    let temp = tempfile::tempdir().unwrap();
+    let words = temp.path().join("SongsWords.db");
+    let songs = temp.path().join("Songs.db");
+    Connection::open(&words)
+        .unwrap()
+        .execute("CREATE TABLE word (song_id INTEGER, words TEXT)", [])
+        .unwrap();
+    Connection::open(&words)
+        .unwrap()
+        .execute(
+            "INSERT INTO word VALUES (17, ?)",
+            [r"{\rtf1\ansi Letra\par}"],
+        )
+        .unwrap();
+    Connection::open(&songs).unwrap().execute_batch(
+        "CREATE TABLE song (title TEXT, author TEXT, copyright TEXT, reference_number INTEGER, description TEXT);
+         INSERT INTO song (rowid, title, author, copyright, reference_number, description)
+         VALUES (17, 'Título original', 'Autor', 'Derechos', 142, 'Notas');",
+    ).unwrap();
+    let original = std::fs::read(&songs).unwrap();
+    let original_words = std::fs::read(&words).unwrap();
+    let show =
+        ih_import::easyworship_song_with_metadata("id", "Alternativo", &words, 17, &songs).unwrap();
+    assert_eq!(show.show.name.typed().unwrap(), "Título original");
+    let meta = show.show.meta.typed().unwrap();
+    assert_eq!(meta.author.typed().unwrap(), "Autor");
+    assert_eq!(meta.copyright.typed().unwrap(), "Derechos");
+    assert_eq!(meta.ccli.typed().unwrap(), "142");
+    let layout = show.show.layouts.typed().unwrap()["default"]
+        .as_valid()
+        .unwrap();
+    assert_eq!(layout.notes.typed().unwrap(), "Notas");
+    assert_eq!(std::fs::read(&songs).unwrap(), original);
+    assert_eq!(std::fs::read(&words).unwrap(), original_words);
+}

@@ -29,11 +29,63 @@ pub fn easyworship_song(
     database: &Path,
     song_id: i64,
 ) -> Result<ShowFile, EasyWorshipError> {
+    convert(id, title, database, song_id, SongMetadata::default())
+}
+
+/// Lee la letra y cruza los metadatos con la tabla `song` de Songs.db.
+pub fn easyworship_song_with_metadata(
+    id: &str,
+    fallback_title: &str,
+    database: &Path,
+    song_id: i64,
+    songs_database: &Path,
+) -> Result<ShowFile, EasyWorshipError> {
+    let metadata = open_read_only(songs_database)?
+        .query_row(
+            "SELECT title, author, copyright, CAST(reference_number AS TEXT), description
+             FROM song WHERE rowid = ?1",
+            [song_id],
+            |row| {
+                Ok(SongMetadata {
+                    title: row.get(0)?,
+                    author: row.get(1)?,
+                    copyright: row.get(2)?,
+                    ccli: row.get(3)?,
+                    description: row.get(4)?,
+                })
+            },
+        )
+        .optional()?
+        .unwrap_or_default();
+    convert(id, fallback_title, database, song_id, metadata)
+}
+
+#[derive(Default)]
+struct SongMetadata {
+    title: Option<String>,
+    author: Option<String>,
+    copyright: Option<String>,
+    ccli: Option<String>,
+    description: Option<String>,
+}
+
+fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    connection.pragma_update(None, "trusted_schema", false)?;
+    Ok(connection)
+}
+
+fn convert(
+    id: &str,
+    title: &str,
+    database: &Path,
+    song_id: i64,
+    metadata: SongMetadata,
+) -> Result<ShowFile, EasyWorshipError> {
     if id.trim().is_empty() {
         return Err(EasyWorshipError::EmptyId);
     }
-    let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    connection.pragma_update(None, "trusted_schema", false)?;
+    let connection = open_read_only(database)?;
     let rtf = connection
         .query_row(
             "SELECT CASE WHEN length(CAST(words AS BLOB)) <= 8388608 THEN words END
@@ -64,10 +116,27 @@ pub fn easyworship_song(
     if layout.is_empty() {
         return Err(EasyWorshipError::InvalidText);
     }
+    let title = metadata
+        .title
+        .as_deref()
+        .filter(|title| !title.trim().is_empty())
+        .unwrap_or(title);
+    let meta: Map<_, _> = [
+        ("title", Some(title)),
+        ("author", metadata.author.as_deref()),
+        ("copyright", metadata.copyright.as_deref()),
+        ("CCLI", metadata.ccli.as_deref()),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| {
+        let value = value.filter(|value| !value.trim().is_empty())?;
+        Some((key.to_owned(), json!(value)))
+    })
+    .collect();
     let show = json!([id, {
-        "name": title, "origin": "easyworship",
+        "name": title, "origin": "easyworship", "meta": meta,
         "settings": {"activeLayout": "default"}, "slides": slides,
-        "layouts": {"default": {"name": "Default", "slides": layout}}
+        "layouts": {"default": {"name": "Default", "slides": layout, "notes": metadata.description.unwrap_or_default()}}
     }]);
     Ok(parse_show(&serde_json::to_vec(&show)?)?)
 }
