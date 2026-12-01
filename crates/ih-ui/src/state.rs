@@ -291,7 +291,8 @@ pub struct ConsoleState {
     initial_shows: usize,
     preview: Option<Slot>,
     program: Option<Slot>,
-    preview_media: Option<Monitor>,
+    preview_media: Vec<Monitor>,
+    preview_media_index: usize,
     program_media: Option<Monitor>,
     fade: Option<Fade>,
     mixer: Mixer,
@@ -305,7 +306,8 @@ impl ConsoleState {
             shows,
             preview: None,
             program: None,
-            preview_media: None,
+            preview_media: Vec::new(),
+            preview_media_index: 0,
             program_media: None,
             fade: None,
             mixer: Mixer::demo(),
@@ -335,7 +337,8 @@ impl ConsoleState {
     #[must_use]
     pub fn preview_monitor(&self) -> Monitor {
         self.preview_media
-            .clone()
+            .get(self.preview_media_index)
+            .cloned()
             .unwrap_or_else(|| paint(&self.shows, self.preview, false))
     }
 
@@ -350,7 +353,7 @@ impl ConsoleState {
     ///
     /// Reutiliza un slot dinámico libre y conserva el slot al aire.
     pub fn install_preview(&mut self, piece: Piece) {
-        self.preview_media = None;
+        self.clear_preview();
         let slides = piece
             .slides
             .iter()
@@ -376,24 +379,39 @@ impl ConsoleState {
     }
 
     pub fn preview_image(&mut self, path: std::path::PathBuf) {
-        self.preview = None;
-        self.preview_media = Some(Monitor::Image(path));
+        self.preview_media_list(vec![Monitor::Image(path)]);
     }
 
     pub fn preview_video(&mut self, path: std::path::PathBuf) {
-        self.preview = None;
-        self.preview_media = Some(Monitor::Video(path));
+        self.preview_media_list(vec![Monitor::Video(path)]);
     }
 
     pub fn preview_audio(&mut self, path: std::path::PathBuf) {
+        self.preview_media_list(vec![Monitor::Audio(path)]);
+    }
+
+    pub(crate) fn preview_media_list(&mut self, media: Vec<Monitor>) {
         self.preview = None;
-        self.preview_media = Some(Monitor::Audio(path));
+        self.preview_media = media;
+        self.preview_media_index = 0;
+    }
+
+    #[cfg(any(
+        test,
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "windows"
+    ))]
+    pub(crate) fn preview_media_position(&self) -> Option<(usize, usize)> {
+        let count = self.preview_media.len();
+        (count > 1).then_some((self.preview_media_index + 1, count))
     }
 
     /// Saca la previa. El programa no se toca.
     pub fn clear_preview(&mut self) {
         self.preview = None;
-        self.preview_media = None;
+        self.preview_media.clear();
+        self.preview_media_index = 0;
     }
 
     /// Pone el show en la previa, en la primera diapositiva.
@@ -407,19 +425,19 @@ impl ConsoleState {
         if self.preview.is_some_and(|slot| slot.show == show) {
             return true;
         }
-        self.preview_media = None;
+        self.clear_preview();
         self.preview = Some(Slot { show, slide: 0 });
         true
     }
 
     /// Copia la previa al programa y arranca el fundido. Sin previa, no cambia nada.
     pub fn take_at(&mut self, now: Duration) -> bool {
-        if self.preview.is_none() && self.preview_media.is_none() {
+        if self.preview.is_none() && self.preview_media.is_empty() {
             return false;
         }
         let from = self.picture(now).layers;
         self.program = self.preview;
-        self.program_media.clone_from(&self.preview_media);
+        self.program_media = self.preview_media.get(self.preview_media_index).cloned();
         self.fade_to(from, self.program_monitor(), now);
         true
     }
@@ -517,6 +535,16 @@ impl ConsoleState {
     }
 
     fn step(&mut self, delta: i32) -> bool {
+        if !self.preview_media.is_empty() {
+            let Some(index) = self.preview_media_index.checked_add_signed(delta as isize) else {
+                return false;
+            };
+            if index >= self.preview_media.len() {
+                return false;
+            }
+            self.preview_media_index = index;
+            return true;
+        }
         let Some(slot) = self.preview else {
             return false;
         };
@@ -1251,5 +1279,23 @@ mod media_tests {
         assert_eq!(console.program_monitor(), Monitor::Video(path));
         console.clear();
         assert_eq!(console.program_monitor(), Monitor::Black);
+    }
+    #[test]
+    fn recorre_los_medios_sin_cambiar_el_programa() {
+        let first = Monitor::Image("inicio.png".into());
+        let second = Monitor::Audio("canto.wav".into());
+        let mut console = ConsoleState::new(Vec::new());
+        console.preview_media_list(vec![first.clone(), second.clone()]);
+        assert_eq!(console.preview_media_position(), Some((1, 2)));
+        assert!(!console.preview_prev());
+        assert!(console.take());
+        assert!(console.preview_next());
+        assert_eq!(console.preview_monitor(), second);
+        assert_eq!(console.program_monitor(), first);
+        assert!(!console.preview_next());
+        assert!(console.preview_prev());
+        console.clear_preview();
+        assert_eq!(console.preview_media_position(), None);
+        assert_eq!(console.program_monitor(), first);
     }
 }

@@ -1099,6 +1099,10 @@ impl Console {
         let preview = monitor("PREVIEW", PREVIEW, &self.state.preview_monitor());
         let program = program_monitor(&self.state.picture(now));
         let cards = self.cards(cx);
+        let navigation = match self.state.preview_media_position() {
+            Some((index, count)) => format!("Medio {index} de {count} · ← y → cambian de archivo"),
+            None => "← y → cambian la diapositiva de la previa".to_owned(),
+        };
         let mut column = div()
             .flex()
             .flex_col()
@@ -1117,7 +1121,7 @@ impl Console {
                 div()
                     .text_size(px(18.))
                     .text_color(rgb(MUTED))
-                    .child("← y → cambian la diapositiva de la previa"),
+                    .child(navigation),
             );
         if self.folder_pending {
             column = column.child("Abriendo carpeta…");

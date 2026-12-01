@@ -59,7 +59,7 @@ virtual. [CI general](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46517
 | Etapa | Evidencia en la rama de trabajo | Pendiente |
 | --- | --- | --- |
 | Datos y núcleo | Lectura de la carpeta FreeShow, proyectos, biblioteca SQLite, edición y guardado de texto, consulta bíblica e importación de TXT, ChordPro, OpenLyrics, OpenLP, letras de ProPresenter 4–6 y letras y metadatos de EasyWorship por ID | Ampliación de la cobertura de formatos |
-| Proyección y medios | Texto, imágenes y video en dos salidas virtuales en Linux. Pista de video y sonido verificados en CI de Windows con salida virtual. Volumen, silencio y medidor estéreo de pista en vivo | Desconexión de monitores y latencia audiovisual con equipo físico en Windows. Listas de medios y captura de micrófono y ambiente |
+| Proyección y medios | Texto, imágenes y video en dos salidas virtuales en Linux. Pista de video y sonido verificados en CI de Windows con salida virtual. Volumen, silencio y medidor estéreo de pista en vivo. Lista temporal de medios locales | Desconexión de monitores y latencia audiovisual con equipo físico en Windows. Persistencia de listas y captura de micrófono y ambiente |
 | Consola y red | Vista previa, programa, selección de arreglos, editor y biblioteca. Control web y vista de escenario verificados en red privada. Comandos OSC locales y entrada MIDI básica en Windows | Ajustes avanzados, prueba con un controlador MIDI físico, integraciones NDI/Blackmagic, timecode y captura |
 | Distribución | ZIP y MSI x64 probados en CI. Medición de tiempo hasta detectar la ventana y memoria residente al arrancar | Comparación con FreeShow bajo carga, firma y actualización automática. Integración por PR a `rust-migration` |
 

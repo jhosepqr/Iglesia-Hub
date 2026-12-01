@@ -14,19 +14,23 @@ impl Console {
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
-            multiple: false,
-            prompt: Some("Selecciona una imagen, video o archivo de audio".into()),
+            multiple: true,
+            prompt: Some("Selecciona imágenes, videos o archivos de audio".into()),
         });
         cx.spawn(async move |this, cx| {
             let opened = match selection.await {
-                Ok(Ok(paths)) => match paths.and_then(|paths| paths.into_iter().next()) {
-                    Some(path) => {
-                        cx.background_executor()
-                            .spawn(async move { classify(path).map(Some) })
-                            .await
-                    }
-                    None => Ok(None),
-                },
+                Ok(Ok(Some(paths))) if !paths.is_empty() => {
+                    cx.background_executor()
+                        .spawn(async move {
+                            paths
+                                .into_iter()
+                                .map(classify)
+                                .collect::<Result<Vec<_>, _>>()
+                                .map(Some)
+                        })
+                        .await
+                }
+                Ok(Ok(_)) => Ok(None),
                 Ok(Err(error)) => Err(error.to_string()),
                 Err(error) => Err(error.to_string()),
             };
@@ -36,7 +40,11 @@ impl Console {
                     return;
                 }
                 match opened {
-                    Ok(Some(medium)) => console.preview_opened_media(medium),
+                    Ok(Some(media)) => {
+                        console.projects.leave();
+                        console.library.clear_selection();
+                        console.state.preview_media_list(media);
+                    }
                     Ok(None) => {}
                     Err(error) => console.media_open_error = Some(error),
                 }
@@ -45,17 +53,6 @@ impl Console {
             });
         })
         .detach();
-    }
-
-    fn preview_opened_media(&mut self, medium: Monitor) {
-        self.projects.leave();
-        self.library.clear_selection();
-        match medium {
-            Monitor::Image(path) => self.state.preview_image(path),
-            Monitor::Video(path) => self.state.preview_video(path),
-            Monitor::Audio(path) => self.state.preview_audio(path),
-            _ => {}
-        }
     }
 }
 
