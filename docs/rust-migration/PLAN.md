@@ -49,6 +49,24 @@ Deps nativas clave: better-sqlite3, grandiose (NDI), macadam (Blackmagic), openm
 
 Definición de "terminado": app 100% Rust en Windows que abre la carpeta de datos actual sin pérdidas, presenta canciones/biblia/medios en varias salidas, con remote y stage funcionando, tests verdes, y métricas mejores que FreeShow (objetivo: < 300 MB RAM en uso típico, arranque < 1,5 s).
 
+## Estado de la rama de trabajo
+
+La revisión `bc554549` pasó el CI general en Windows, Linux y macOS.
+El flujo de Windows x64 verificó el ZIP, la instalación, el arranque y
+la desinstalación del MSI y la reproducción con un dispositivo de audio
+virtual. [CI general](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46517384244) · [Paquetes de Windows](https://github.com/jhosepqr/Iglesia-Hub/actions/runs/46517384120)
+
+| Etapa | Evidencia en la rama de trabajo | Pendiente |
+| --- | --- | --- |
+| Datos y núcleo | Lectura de la carpeta FreeShow, proyectos, biblioteca SQLite, edición y guardado de texto, consulta bíblica e importación de TXT, ChordPro, OpenLyrics, OpenLP y letras de ProPresenter 4–6 | EasyWorship y ampliación de la cobertura de formatos |
+| Proyección y medios | Texto, imágenes y video en dos salidas virtuales en Linux. Pista de video y sonido verificados en CI de Windows con salida virtual | Desconexión de monitores y latencia audiovisual con equipo físico en Windows. Listas de medios y niveles de audio reales |
+| Consola y red | Vista previa, programa, selección de arreglos, editor y biblioteca. Control web y vista de escenario verificados en red privada | Ajustes avanzados, integraciones OSC/MIDI/NDI/Blackmagic, timecode y captura |
+| Distribución | ZIP y MSI x64 probados en CI. Medición de tiempo hasta detectar la ventana y memoria residente al arrancar | Comparación con FreeShow bajo carga, firma y actualización automática. Integración por PR a `rust-migration` |
+
+La [guía de Windows](WINDOWS-PORTABLE.md) contiene la prueba con dos pantallas
+y un altavoz. Las mediciones de CI usan un proyecto pequeño y sirven como
+referencia de arranque antes de medir una sesión real.
+
 ## Responsables
 - Backend: Etapas 1, 2, 3 (render/salida), 4, 6.
 - Frontend: Etapa 5 y prototipos desde Etapa 1; consume solo la API de `ih-core`.
