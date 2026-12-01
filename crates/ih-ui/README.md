@@ -51,7 +51,8 @@ recorrer la lista y envía cada medio a programa cuando corresponda. La lista
 dura hasta que abres otra fuente. También puedes abrir un único archivo
 `.m3u` o `.m3u8` en UTF-8 con rutas de medios por línea. Las rutas relativas
 se resuelven desde la carpeta de la lista. Se respetan el orden y las
-repeticiones.
+repeticiones. Con dos o más medios, **Guardar lista** crea un archivo M3U
+o M3U8 nuevo. Usa rutas relativas para los medios bajo la carpeta de destino.
 
 Los ítems de imagen se muestran en la previa y pasan a programa al enviarlos.
 El video se decodifica una vez a 640×360 en segundo plano y se muestra en las

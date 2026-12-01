@@ -77,6 +77,7 @@ pub struct Console {
     output_error: Option<String>,
     media_pending: bool,
     media_open_error: Option<String>,
+    media_notice: Option<String>,
     video: Option<gpui::Task<()>>,
     video_frame: Option<Arc<gpui::RenderImage>>,
     video_error: Option<String>,
@@ -353,6 +354,7 @@ impl Console {
             choosing_display: false,
             media_pending: false,
             media_open_error: None,
+            media_notice: None,
             video: None,
             video_frame: None,
             video_error: None,
@@ -1123,6 +1125,18 @@ impl Console {
                     .text_color(rgb(MUTED))
                     .child(navigation),
             );
+        if self.state.preview_media_position().is_some() {
+            column = column.child(action_button(
+                "guardar-lista-medios",
+                "Guardar lista",
+                CARD,
+                TEXT,
+                cx.listener(|console, _: &MouseDownEvent, _, cx| console.save_media_list(cx)),
+            ));
+        }
+        if let Some(notice) = &self.media_notice {
+            column = column.child(div().text_color(rgb(MUTED)).child(notice.clone()));
+        }
         if self.folder_pending {
             column = column.child("Abriendo carpeta…");
         }

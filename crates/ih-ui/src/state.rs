@@ -407,6 +407,19 @@ impl ConsoleState {
         (count > 1).then_some((self.preview_media_index + 1, count))
     }
 
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
+    pub(crate) fn media_paths(&self) -> Vec<std::path::PathBuf> {
+        self.preview_media
+            .iter()
+            .filter_map(|medium| match medium {
+                Monitor::Image(path) | Monitor::Video(path) | Monitor::Audio(path) => {
+                    Some(path.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Saca la previa. El programa no se toca.
     pub fn clear_preview(&mut self) {
         self.preview = None;
