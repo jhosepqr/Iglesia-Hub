@@ -1,7 +1,11 @@
 use super::Console;
 use crate::state::Monitor;
 use gpui::{Context, PathPromptOptions};
-use std::path::PathBuf;
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 impl Console {
     pub(super) fn choose_media(&mut self, cx: &mut Context<Self>) {
@@ -15,19 +19,13 @@ impl Console {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Selecciona imágenes, videos o archivos de audio".into()),
+            prompt: Some("Selecciona imágenes, videos, audio o una lista M3U".into()),
         });
         cx.spawn(async move |this, cx| {
             let opened = match selection.await {
                 Ok(Ok(Some(paths))) if !paths.is_empty() => {
                     cx.background_executor()
-                        .spawn(async move {
-                            paths
-                                .into_iter()
-                                .map(classify)
-                                .collect::<Result<Vec<_>, _>>()
-                                .map(Some)
-                        })
+                        .spawn(async move { open_selection(paths).map(Some) })
                         .await
                 }
                 Ok(Ok(_)) => Ok(None),
@@ -56,16 +54,59 @@ impl Console {
     }
 }
 
+fn open_selection(paths: Vec<PathBuf>) -> Result<Vec<Monitor>, String> {
+    if let [path] = paths.as_slice()
+        && matches!(extension(path).as_str(), "m3u" | "m3u8")
+    {
+        return read_playlist(path);
+    }
+    paths.into_iter().map(classify).collect()
+}
+
+fn read_playlist(path: &Path) -> Result<Vec<Monitor>, String> {
+    const MAX_BYTES: u64 = 1024 * 1024;
+    if !path.is_file() {
+        return Err("La lista M3U no está disponible.".to_owned());
+    }
+    let mut source = String::new();
+    File::open(path)
+        .and_then(|file| file.take(MAX_BYTES + 1).read_to_string(&mut source))
+        .map_err(|error| format!("No se pudo leer la lista M3U: {error}"))?;
+    if source.len() as u64 > MAX_BYTES {
+        return Err("La lista M3U supera 1 MiB.".to_owned());
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut media = Vec::new();
+    for (index, entry) in source.trim_start_matches('\u{feff}').lines().enumerate() {
+        let entry = entry.trim();
+        if entry.starts_with("#EXT-X-") || entry.contains("://") && !entry.starts_with('#') {
+            return Err("La lista M3U debe contener archivos locales.".to_owned());
+        }
+        if entry.is_empty() || entry.starts_with('#') {
+            continue;
+        }
+        let item = classify(parent.join(entry))
+            .map_err(|error| format!("Lista M3U, línea {}. {error}", index + 1))?;
+        media.push(item);
+    }
+    if media.is_empty() {
+        return Err("La lista M3U no contiene archivos.".to_owned());
+    }
+    Ok(media)
+}
+
+fn extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
 fn classify(path: PathBuf) -> Result<Monitor, String> {
     if !path.is_file() {
         return Err("El medio seleccionado no está disponible.".to_owned());
     }
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    match extension.as_str() {
+    match extension(&path).as_str() {
         "png" | "jpg" | "jpeg" | "webp" => Ok(Monitor::Image(path)),
         "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v" => Ok(Monitor::Video(path)),
         "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "opus" => Ok(Monitor::Audio(path)),
@@ -87,5 +128,29 @@ mod tests {
         let unsupported = directory.path().join("letra.txt");
         std::fs::write(&unsupported, []).unwrap();
         assert!(classify(unsupported).is_err());
+    }
+    #[test]
+    fn abre_lista_utf8_con_rutas_relativas_y_repeticiones() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("Uno.PNG");
+        let second = dir.path().join("Canción.wav");
+        std::fs::write(&first, []).unwrap();
+        std::fs::write(&second, []).unwrap();
+        let index = dir.path().join("orden.m3u8");
+        std::fs::write(
+            &index,
+            "\u{feff}#EXTM3U\r\nUno.PNG\r\n#EXTINF:0,Canción\r\nCanción.wav\r\nUno.PNG",
+        )
+        .unwrap();
+        assert_eq!(
+            open_selection(vec![index.clone()]).unwrap(),
+            [
+                Monitor::Image(first.clone()),
+                Monitor::Audio(second),
+                Monitor::Image(first)
+            ]
+        );
+        std::fs::write(&index, "https://example.invalid/clip.mp4").unwrap();
+        assert!(open_selection(vec![index]).unwrap_err().contains("locales"));
     }
 }
