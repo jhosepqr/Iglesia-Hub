@@ -79,6 +79,8 @@ pub struct Console {
     video_error: Option<String>,
     audio: Option<gpui::Task<()>>,
     remote: Option<ih_net::Remote>,
+    osc: Option<ih_net::Osc>,
+    osc_error: Option<String>,
     remote_error: Option<String>,
     audio_error: Option<String>,
     search_focus: FocusHandle,
@@ -273,6 +275,23 @@ impl Console {
             },
             Err(_) => (None, None),
         };
+        let (osc, osc_error) = match std::env::var("IH_OSC_PORT") {
+            Ok(port) => match port
+                .parse::<u16>()
+                .map_err(|error| error.to_string())
+                .and_then(|port| ih_net::Osc::start(port).map_err(|error| error.to_string()))
+            {
+                Ok((osc, actions)) => {
+                    Self::listen_remote(actions, cx);
+                    (Some(osc), None)
+                }
+                Err(error) => (
+                    None,
+                    Some(format!("No se pudo iniciar el control OSC: {error}")),
+                ),
+            },
+            Err(_) => (None, None),
+        };
         cx.on_release(|console, cx| {
             for output in console.outputs.drain(..) {
                 let _ = output
@@ -321,6 +340,8 @@ impl Console {
             audio: None,
             remote,
             remote_error,
+            osc,
+            osc_error,
             audio_error: None,
             search_focus: cx.focus_handle(),
             search_text: String::new(),
@@ -1106,6 +1127,16 @@ impl Console {
             }
         }
         if let Some(error) = &self.remote_error {
+            column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
+        }
+        if let Some(osc) = &self.osc {
+            column = column.child(
+                div()
+                    .text_color(rgb(MUTED))
+                    .child(format!("Control OSC · 127.0.0.1:{} (UDP)", osc.port())),
+            );
+        }
+        if let Some(error) = &self.osc_error {
             column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
         }
         if let Some(banner) = self.banner(cx) {

@@ -75,3 +75,14 @@ la previa para el equipo en escenario. En la red privada, ese enlace permite
 consultar el estado y los mandos requieren su propio enlace. Si el control se
 ejecuta solo en esta computadora, la página está en `/stage-display` de la
 dirección que muestra la consola.
+
+Para recibir comandos Open Sound Control desde otra aplicación en la misma
+computadora, inicia la consola con `IH_OSC_PORT=8766`. Envía mensajes OSC
+individuales sin argumentos a `127.0.0.1:8766` por UDP.
+
+| Dirección | Acción |
+| --- | --- |
+| `/iglesia-hub/preview/previous` | Diapositiva anterior en la previa |
+| `/iglesia-hub/preview/next` | Diapositiva siguiente en la previa |
+| `/iglesia-hub/program/take` | Enviar la previa a programa |
+| `/iglesia-hub/program/black` | Poner el programa en negro |
