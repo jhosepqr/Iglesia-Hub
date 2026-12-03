@@ -116,7 +116,20 @@ impl Console {
     pub(super) fn document_controls(&self, index: usize, cx: &mut Context<Self>) -> gpui::Div {
         let mut row = div().flex().items_center().gap(px(8.));
         if let Some(error) = &self.document.error {
-            return row.text_color(rgb(super::PROGRAM)).child(error.clone());
+            return row
+                .flex_wrap()
+                .child(div().text_color(rgb(super::PROGRAM)).child(error.clone()))
+                .child(action_button(
+                    "reintentar-documento",
+                    "Reintentar",
+                    CARD,
+                    TEXT,
+                    cx.listener(|console, _: &MouseDownEvent, _, cx| {
+                        console.document.requested = None;
+                        console.document.loaded = None;
+                        console.wake_stage(cx);
+                    }),
+                ));
         }
         let Some((_, document)) = &self.document.loaded else {
             return row.text_color(rgb(MUTED)).child("Abriendo documento…");
