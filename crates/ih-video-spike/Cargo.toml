@@ -1,0 +1,44 @@
+[package]
+name = "ih-video-spike"
+version = "0.1.0"
+description = "Spike: decodificar un video y mostrarlo en una ventana GPUI."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+default = ["window"]
+# La ventana es opcional para poder correr los tests del buzón sin linkear GPUI.
+window = ["dep:gpui", "dep:image", "dep:smallvec"]
+
+[dependencies]
+arc-swap = "1.7.1"
+memory-stats = "1.2.0"
+openh264 = "=0.9.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Mismos pins que el rev de GPUI. El comentario del workspace dice por qué.
+libc = { workspace = true }
+mio = { workspace = true }
+
+image = { version = "=0.25.1", default-features = false, optional = true }
+smallvec = { version = "1", optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", optional = true, default-features = false, features = [
+    "font-kit",
+    "wayland",
+    "x11",
+] }
+
+[target.'cfg(windows)'.dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", optional = true, default-features = false, features = [
+    "font-kit",
+    "windows-manifest",
+] }
+
+[lints]
+workspace = true

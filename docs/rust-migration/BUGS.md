@@ -127,6 +127,12 @@ El binario lleva `windows_subsystem = "windows"`. Un `IH_UI_SIZE` mal formado sa
 
 Hay que mostrar el error de tamaño en un `MessageBox` o en el log. El hook tiene que abrir el archivo con `OpenOptions::append` y llamar al hook anterior (`take_hook`).
 
+## M17. Con factor mayor que 1, `prepare_us` mezcla dos mediciones
+
+En `crates/ih-video-spike/src/view.rs`, `prepare_new` llama a `build_image` para el frame entero. Si `upload_factor` es mayor que 1, `image_at_factor` llama a `build_image` otra vez para el escalado. Las dos empujan a `prepare_us`, y el p50/p95 mezcla las dos poblaciones. Con factor 1 hay una sola llamada: es lo que midieron las corridas de Windows (`prepare_p50_us` 0, `prepare_p95_us` 1).
+
+Lo dejó el Revisor en el OK sobre `2f3d864a` (https://github.com/jhosepqr/Iglesia-Hub/pull/10#pullrequestreview-6101458158). No bloquea ese OK. No se cambia el código. Si más adelante hace falta el percentil con factor distinto de 1, se mide solo el `build_image` del job que se pinta.
+
 ## M21. METER_HZ provisorio por WARP
 
 `METER_HZ` en `crates/ih-ui/src/state.rs` está en 1. Esos 1 Hz son solo el gate de CI: en `windows-latest` WARP rasteriza en CPU, y una ventana vacía a 30 Hz ya costaba 51,6 % de un núcleo.
