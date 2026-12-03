@@ -37,14 +37,14 @@ use crate::state::{
 use editor::EditorWindow;
 use projects::ProjectPanel;
 
-const CANVAS: u32 = 0x12141a;
-const PANEL: u32 = 0x1c1f27;
-const CARD: u32 = 0x262a33;
-const LINE: u32 = 0x3a3f4a;
+const CANVAS: u32 = 0x10131c;
+const PANEL: u32 = 0x191f2c;
+const CARD: u32 = 0x242d3e;
+const LINE: u32 = 0x384457;
 const TEXT: u32 = 0xf2f3f5;
 const MUTED: u32 = 0xa8aeb8;
-const PREVIEW: u32 = 0xd4a24c;
-const PROGRAM: u32 = 0xc4453c;
+const PREVIEW: u32 = 0x7bd9e8;
+const PROGRAM: u32 = 0xff817e;
 const INK: u32 = 0x12141a;
 
 const TRACK: f32 = METER_BAR_PX;
@@ -80,6 +80,8 @@ pub struct Console {
     media_notice: Option<String>,
     video: Option<gpui::Task<()>>,
     video_frame: Option<Arc<gpui::RenderImage>>,
+    program_video: Entity<VideoSurface>,
+    source_kind: Option<ItemKind>,
     video_error: Option<String>,
     audio: Option<gpui::Task<()>>,
     track_gain: ih_media::TrackGain,
@@ -357,6 +359,8 @@ impl Console {
             media_notice: None,
             video: None,
             video_frame: None,
+            program_video: cx.new(|_| VideoSurface::default()),
+            source_kind: None,
             video_error: None,
             editor: None,
             scripture: None,
@@ -537,6 +541,9 @@ impl Console {
         if query.is_empty() || self.search_pending {
             return;
         }
+        if self.source_kind == Some(ItemKind::Bible) {
+            self.source_kind = Some(ItemKind::Show);
+        }
         self.search_pending = true;
         self.search_result = None;
         let index = self.search_index.take();
@@ -667,7 +674,7 @@ impl Console {
                     .background_executor()
                     .spawn(async move { ih_media::VideoPlayback::open_with_gain(&path, gain) })
                     .await;
-                let (_playback, mut updates) = match result {
+                let (playback, mut updates) = match result {
                     Ok(result) => result,
                     Err(error) => {
                         let _ = this.update(cx, |console, cx| {
@@ -676,6 +683,13 @@ impl Console {
                         return;
                     }
                 };
+                if let Some(warning) = playback.audio_warning() {
+                    let _ = this.update(cx, |console, cx| {
+                        console.audio_error = Some(warning.to_owned());
+                        console.wake_stage(cx);
+                        cx.notify();
+                    });
+                }
                 while updates.changed().await.is_ok() {
                     let update = updates.borrow_and_update().clone();
                     if this
@@ -694,6 +708,9 @@ impl Console {
                             }
                             Some(ih_media::VideoUpdate::Failed(error)) => {
                                 console.video_failed(error, cx)
+                            }
+                            Some(ih_media::VideoUpdate::AudioFailed(error)) => {
+                                console.audio_failed(error, cx)
                             }
                             Some(ih_media::VideoUpdate::Finished) | None => {}
                         })
@@ -901,6 +918,12 @@ impl Console {
     }
 
     fn wake_outputs(&self, cx: &mut Context<Self>) {
+        self.program_video.update(cx, |surface, cx| {
+            if surface.frame != self.video_frame {
+                surface.frame.clone_from(&self.video_frame);
+                cx.notify();
+            }
+        });
         let monitor = self.state.program_monitor();
         for output in &self.outputs {
             let _ = output.window.update(cx, |projection, _, cx| {
@@ -936,6 +959,44 @@ fn remote_stage(state: &ConsoleState) -> ih_net::Stage {
     ih_net::Stage {
         preview: describe(state.preview_monitor()),
         program: describe(state.program_monitor()),
+    }
+}
+
+#[derive(Default)]
+struct VideoSurface {
+    frame: Option<Arc<gpui::RenderImage>>,
+    painted: Option<Arc<gpui::RenderImage>>,
+}
+
+impl Render for VideoSurface {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        if self.painted != self.frame {
+            if let Some(previous) = self.painted.take() {
+                let _ = window.drop_image(previous);
+            }
+            self.painted.clone_from(&self.frame);
+        }
+        div()
+            .size_full()
+            .bg(rgb(0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .when_some(self.frame.clone(), |surface, frame| {
+                surface.child(
+                    gpui::img(frame)
+                        .size_full()
+                        .object_fit(gpui::ObjectFit::Contain),
+                )
+            })
+            .when(self.frame.is_none(), |surface| {
+                surface.child(
+                    div()
+                        .text_color(rgb(MUTED))
+                        .text_size(px(14.))
+                        .child("Esperando imagen del video…"),
+                )
+            })
     }
 }
 
@@ -1027,15 +1088,16 @@ impl Render for Console {
             .size_full()
             .bg(rgb(CANVAS))
             .text_color(rgb(TEXT))
-            .text_size(px(18.))
+            .text_size(px(14.))
             .child(header)
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .flex_1()
-                    .gap(px(24.))
-                    .p(px(24.))
+                    .min_h(px(0.))
+                    .gap(px(14.))
+                    .p(px(16.))
                     .child(stage)
                     .child(audio),
             )
@@ -1050,7 +1112,7 @@ impl Render for Header {
             .flex_row()
             .items_center()
             .justify_between()
-            .h(px(72.))
+            .h(px(56.))
             .px(px(24.))
             .gap(px(16.))
             .bg(rgb(PANEL))
@@ -1058,14 +1120,14 @@ impl Render for Header {
             .border_color(rgb(LINE))
             .child(
                 div()
-                    .text_size(px(30.))
+                    .text_size(px(21.))
                     .font_weight(gpui::FontWeight::BOLD)
                     .flex_shrink_0()
                     .child("Iglesia Hub"),
             )
             .child(
                 div()
-                    .text_size(px(18.))
+                    .text_size(px(14.))
                     .text_color(rgb(MUTED))
                     .min_w(px(0.))
                     .truncate()
@@ -1098,8 +1160,8 @@ impl Render for Header {
 
 impl Console {
     fn stage(&self, now: Duration, cx: &mut Context<Self>) -> AnyElement {
-        let preview = monitor("PREVIEW", PREVIEW, &self.state.preview_monitor());
-        let program = program_monitor(&self.state.picture(now));
+        let preview = monitor("Previa", PREVIEW, &self.state.preview_monitor());
+        let program = program_monitor(&self.state.picture(now), &self.program_video);
         let cards = self.cards(cx);
         let navigation = match self.state.preview_media_position() {
             Some((index, count)) => format!("Medio {index} de {count} · ← y → cambian de archivo"),
@@ -1109,19 +1171,19 @@ impl Console {
             .flex()
             .flex_col()
             .flex_1()
-            .gap(px(24.))
+            .gap(px(12.))
             .child(
                 div()
                     .flex()
                     .flex_row()
-                    .gap(px(24.))
+                    .gap(px(12.))
                     .child(preview)
                     .child(program),
             )
             .child(self.actions(cx))
             .child(
                 div()
-                    .text_size(px(18.))
+                    .text_size(px(14.))
                     .text_color(rgb(MUTED))
                     .child(navigation),
             );
@@ -1223,14 +1285,60 @@ impl Console {
         if let Some(banner) = self.banner(cx) {
             column = column.child(banner);
         }
+        let mut library = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .gap(px(8.))
+            .p(px(12.))
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(LINE))
+            .bg(rgb(PANEL));
+        let mut tabs = div().flex().flex_wrap().items_center().gap(px(8.)).child(
+            div()
+                .text_size(px(16.))
+                .font_weight(gpui::FontWeight::BOLD)
+                .child("Biblioteca"),
+        );
+        for (index, (kind, label)) in [
+            (None, "Todas"),
+            (Some(ItemKind::Show), "Presentaciones"),
+            (Some(ItemKind::Bible), "Biblias"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (fill, ink) = if self.source_kind == kind {
+                (PREVIEW, INK)
+            } else {
+                (CARD, TEXT)
+            };
+            tabs = tabs.child(action_button(
+                ("tipo-fuente", index),
+                label,
+                fill,
+                ink,
+                cx.listener(move |console, _: &MouseDownEvent, _, cx| {
+                    console.source_kind = kind;
+                    console.search_epoch += 1;
+                    console.search_result = None;
+                    console.search_text.clear();
+                    console.wake_stage(cx);
+                    cx.notify();
+                }),
+            ));
+        }
+        library = library.child(tabs);
         if self.library.data_path().is_some() {
-            column = column.child(self.search_bar(cx));
+            library = library.child(self.search_bar(cx));
             if let Some(status) = &self.import_status {
-                column = column.child(div().text_color(rgb(MUTED)).child(status.clone()));
+                library = library.child(div().text_color(rgb(MUTED)).child(status.clone()));
             }
         }
         if self.library.loaded_show_id().is_some() {
-            column = column.child(action_button(
+            library = library.child(action_button(
                 "editar-show",
                 "Editar presentación",
                 CARD,
@@ -1259,11 +1367,11 @@ impl Console {
                         }),
                     ));
                 }
-                column = column.child(div().child("Orden de la previa").child(choices));
+                library = library.child(div().child("Orden de la previa").child(choices));
             }
         }
         if self.library.loaded_bible().is_some() {
-            column = column.child(action_button(
+            library = library.child(action_button(
                 "consulta-biblia",
                 "Consultar Biblia",
                 CARD,
@@ -1272,9 +1380,9 @@ impl Console {
             ));
         }
         if let Some(panel) = self.project_panel(cx) {
-            column = column.child(panel);
+            library = library.child(panel);
         }
-        column.child(cards).into_any_element()
+        column.child(library.child(cards)).into_any_element()
     }
 
     fn banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1498,6 +1606,7 @@ impl Console {
             .cards()
             .iter()
             .enumerate()
+            .filter(|(_, card)| self.source_kind.is_none_or(|kind| kind == card.kind))
             .filter(|(_, card)| match &self.search_result {
                 Some(Ok(hits)) => {
                     card.kind == ItemKind::Show
@@ -1562,11 +1671,11 @@ impl Console {
         let border = if selected { PREVIEW } else { LINE };
         let mut card = div()
             .id(("fuente", index))
-            .w(px(300.))
-            .min_h(px(132.))
+            .w(px(205.))
+            .min_h(px(77.))
             .flex_shrink_0()
-            .p(px(16.))
-            .gap(px(8.))
+            .p(px(10.))
+            .gap(px(3.))
             .flex()
             .flex_col()
             .justify_center()
@@ -1577,26 +1686,28 @@ impl Console {
             .border_color(rgb(border))
             .child(
                 div()
-                    .text_size(px(28.))
+                    .text_size(px(16.))
                     .font_weight(gpui::FontWeight::BOLD)
+                    .truncate()
                     .child(title),
             )
             .child(
                 div()
-                    .text_size(px(18.))
+                    .text_size(px(12.))
                     .text_color(rgb(MUTED))
+                    .truncate()
                     .child(file_name),
             )
             .child(
                 div()
-                    .text_size(px(18.))
+                    .text_size(px(12.))
                     .text_color(rgb(status_color))
                     .child(status),
             );
         if on_air {
             card = card.child(
                 div()
-                    .text_size(px(18.))
+                    .text_size(px(12.))
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(rgb(PROGRAM))
                     .child("AL AIRE"),
@@ -1639,8 +1750,8 @@ fn action_button(
 ) -> AnyElement {
     div()
         .id(id)
-        .min_h(px(56.))
-        .px(px(24.))
+        .min_h(px(34.))
+        .px(px(12.))
         .flex()
         .items_center()
         .justify_center()
@@ -1648,12 +1759,8 @@ fn action_button(
         .cursor_pointer()
         .bg(rgb(background))
         .border_2()
-        .border_color(rgb(if background == CARD {
-            PROGRAM
-        } else {
-            background
-        }))
-        .text_size(px(22.))
+        .border_color(rgb(if background == CARD { LINE } else { background }))
+        .text_size(px(14.))
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(rgb(foreground))
         .child(label.into())
@@ -1666,10 +1773,10 @@ fn monitor(label: &'static str, accent: u32, content: &Monitor) -> AnyElement {
         .flex()
         .flex_col()
         .flex_1()
-        .gap(px(12.))
+        .gap(px(6.))
         .child(
             div()
-                .text_size(px(28.))
+                .text_size(px(16.))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(rgb(accent))
                 .child(label),
@@ -1678,24 +1785,24 @@ fn monitor(label: &'static str, accent: u32, content: &Monitor) -> AnyElement {
         .into_any_element()
 }
 
-fn program_monitor(picture: &Picture) -> AnyElement {
+fn program_monitor(picture: &Picture, video: &Entity<VideoSurface>) -> AnyElement {
     div()
         .flex()
         .flex_col()
         .flex_1()
-        .gap(px(12.))
+        .gap(px(6.))
         .child(
             div()
-                .text_size(px(28.))
+                .text_size(px(16.))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(rgb(PROGRAM))
-                .child("PROGRAMA"),
+                .child("Programa"),
         )
-        .child(widescreen(program_frame(picture)))
+        .child(widescreen(program_frame(picture, video)))
         .into_any_element()
 }
 
-fn program_frame(picture: &Picture) -> gpui::Div {
+fn program_frame(picture: &Picture, video: &Entity<VideoSurface>) -> gpui::Div {
     let mut frame = div()
         .relative()
         .w_full()
@@ -1705,7 +1812,16 @@ fn program_frame(picture: &Picture) -> gpui::Div {
         .rounded_md()
         .overflow_hidden();
     for layer in &picture.layers {
-        frame = frame.child(program_layer(layer));
+        frame = frame.child(if matches!(&layer.monitor, Monitor::Video(_)) {
+            div()
+                .absolute()
+                .inset_0()
+                .opacity(layer.opacity)
+                .child(video.clone())
+                .into_any_element()
+        } else {
+            program_layer(layer)
+        });
     }
     frame
 }
@@ -1860,6 +1976,7 @@ impl Console {
             .channels()
             .iter()
             .enumerate()
+            .take(1)
             .map(|(index, channel)| {
                 (
                     index,
@@ -1887,12 +2004,12 @@ impl Console {
         let faders = AnyView::from(self.faders.clone()).cached(fader_cache_style());
         div()
             .id("audio")
-            .w(px(420.))
+            .w(px(180.))
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap(px(24.))
-            .p(px(24.))
+            .gap(px(14.))
+            .p(px(14.))
             .bg(rgb(PANEL))
             .border_2()
             .border_color(rgb(LINE))
@@ -2103,7 +2220,7 @@ fn meter(bars_px: [i32; 2]) -> AnyElement {
 }
 
 fn header_cache_style() -> StyleRefinement {
-    StyleRefinement::default().h(px(72.)).flex_shrink_0()
+    StyleRefinement::default().h(px(56.)).flex_shrink_0()
 }
 
 fn stage_cache_style() -> StyleRefinement {

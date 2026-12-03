@@ -21,6 +21,7 @@ const FRAME_BYTES: usize = (WIDTH * HEIGHT * 4) as usize;
 pub enum VideoUpdate {
     Frame(Arc<[u8]>),
     Finished,
+    AudioFailed(String),
     Failed(String),
 }
 
@@ -28,6 +29,7 @@ pub enum VideoUpdate {
 pub struct VideoPlayback {
     child: Arc<Mutex<Child>>,
     audio: Option<Arc<Mutex<Child>>>,
+    audio_warning: Option<String>,
 }
 
 impl VideoPlayback {
@@ -46,7 +48,15 @@ impl VideoPlayback {
                 "el video debe ser un archivo",
             ));
         }
-        let with_audio = has_audio(&path);
+        let audio_command = has_audio(&path).then(|| media_command("IH_FFPLAY", "ffplay"));
+        Self::start(&path, gain, audio_command)
+    }
+
+    fn start(
+        path: &Path,
+        gain: TrackGain,
+        audio_command: Option<Command>,
+    ) -> io::Result<(Self, watch::Receiver<Option<VideoUpdate>>)> {
         let mut command = media_command("IH_FFMPEG", "ffmpeg");
         command
             .args(["-nostdin", "-hide_banner", "-loglevel", "quiet", "-re", "-threads", "2",
@@ -57,7 +67,7 @@ impl VideoPlayback {
                 "-threads", "1", "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
-        if with_audio {
+        if audio_command.is_some() {
             // Both streams are paced by the same input demuxer. Pad an audio
             // stream that starts late instead of shifting it to the first frame.
             command
@@ -81,21 +91,39 @@ impl VideoPlayback {
         } else {
             command.stderr(Stdio::null());
         }
-        let mut child = command.spawn()?;
+        let mut child = command.spawn().map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                io::Error::new(
+                    error.kind(),
+                    "No se encontró FFmpeg para reproducir el video. Instálalo o configura IH_FFMPEG.",
+                )
+            } else {
+                error
+            }
+        })?;
         let audio = match child
             .stderr
             .take()
-            .map(|input| play_pcm(input, gain))
+            .zip(audio_command)
+            .map(|(input, command)| play_pcm(command, input, gain.clone()))
             .transpose()
         {
             Ok(audio) => audio,
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(error);
+                let (mut playback, updates) = Self::start(path, gain, None)?;
+                playback.audio_warning = Some(format!(
+                    "Video sin sonido: FFplay no se pudo iniciar ({error})"
+                ));
+                return Ok((playback, updates));
             }
         };
         Self::from_child(child, audio)
+    }
+
+    pub fn audio_warning(&self) -> Option<&str> {
+        self.audio_warning.as_deref()
     }
 
     fn from_child(
@@ -114,7 +142,11 @@ impl VideoPlayback {
         let child = Arc::new(Mutex::new(child));
         let worker_child = child.clone();
         let worker_audio = audio.clone();
-        let playback = Self { child, audio };
+        let playback = Self {
+            child,
+            audio,
+            audio_warning: None,
+        };
         let (updates, receiver) = watch::channel(None);
         std::thread::Builder::new()
             .name("ih-video".into())
@@ -142,7 +174,7 @@ impl VideoPlayback {
                                 Ok(status) if status.success() => {
                                     match worker_audio.as_deref().map(wait_for_exit).transpose() {
                                         Ok(Some(status)) if !status.success() => {
-                                            VideoUpdate::Failed(format!(
+                                            VideoUpdate::AudioFailed(format!(
                                                 "FFplay terminó con {status}"
                                             ))
                                         }
@@ -196,8 +228,12 @@ fn has_audio(path: &Path) -> bool {
         .is_ok_and(|output| output.status.success() && !output.stdout.is_empty())
 }
 
-fn play_pcm(input: impl Read + Send + 'static, gain: TrackGain) -> io::Result<Child> {
-    let mut playback = media_command("IH_FFPLAY", "ffplay")
+fn play_pcm(
+    mut command: Command,
+    mut input: impl Read + Send + 'static,
+    gain: TrackGain,
+) -> io::Result<Child> {
+    let mut playback = command
         .args([
             "-nodisp",
             "-autoexit",
@@ -227,7 +263,10 @@ fn play_pcm(input: impl Read + Send + 'static, gain: TrackGain) -> io::Result<Ch
     if let Err(error) = std::thread::Builder::new()
         .name("ih-audio".to_owned())
         .spawn(move || {
-            let _ = gain::stream(input, output, &gain);
+            if gain::stream(&mut input, output, &gain).is_err() {
+                // Keep decoding video even if the audio player closes the pipe.
+                let _ = io::copy(&mut input, &mut io::sink());
+            }
         })
     {
         let _ = playback.kill();
@@ -313,7 +352,7 @@ impl AudioPlayback {
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("FFmpeg no abrió la salida de audio"))
-            .and_then(|input| play_pcm(input, gain));
+            .and_then(|input| play_pcm(media_command("IH_FFPLAY", "ffplay"), input, gain));
         match player {
             Ok(player) => Ok(Self { decoder, player }),
             Err(error) => {
@@ -436,7 +475,9 @@ mod tests {
                         }
                     }
                     VideoUpdate::Finished => break,
-                    VideoUpdate::Failed(error) => panic!("{error}"),
+                    VideoUpdate::Failed(error) | VideoUpdate::AudioFailed(error) => {
+                        panic!("{error}")
+                    }
                 }
             }
             std::thread::sleep(Duration::from_millis(4));
@@ -444,5 +485,27 @@ mod tests {
         assert!(muted_at.is_some(), "no audio reached FFplay before mute");
         assert!(muted_frames > 0, "no video frames reached Rust after mute");
         assert!(audio.lock().unwrap().try_wait().unwrap().unwrap().success());
+
+        let missing_player = Command::new(dir.path().join("missing-ffplay.exe"));
+        let (playback, mut updates) =
+            VideoPlayback::start(&path, gain, Some(missing_player)).unwrap();
+        assert!(playback.audio_warning().is_some());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no video without FFplay"
+            );
+            if updates.has_changed().unwrap_or(true) {
+                match updates.borrow_and_update().as_ref() {
+                    Some(VideoUpdate::Frame(bytes)) => {
+                        assert_eq!(bytes.len(), FRAME_BYTES);
+                        break;
+                    }
+                    update => panic!("expected frames without FFplay, got {update:?}"),
+                }
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
     }
 }
