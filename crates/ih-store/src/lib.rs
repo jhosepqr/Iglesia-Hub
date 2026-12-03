@@ -172,6 +172,7 @@
 
 #![forbid(unsafe_code)]
 
+mod bible_sqlite;
 mod document;
 mod error;
 mod header;
@@ -184,6 +185,7 @@ mod search_index;
 #[cfg(test)]
 mod qa_fuzz;
 
+pub use bible_sqlite::{MyBibleError, read_mybible};
 pub use document::{
     BIBLES_FOLDER, BibleRecord, CONFIG_FOLDER, ConfigFiles, Document, LoadedBible, LoadedShow,
     ProjectRef, SHOWS_FOLDER, ShowRecord, StartupConfig,

@@ -2,19 +2,16 @@
 
 Extrae el ZIP y abre `ih-ui.exe`. Usa **Agregar medios** para cargar un video, una imagen o una pista local. Para usar presentaciones y proyectos de FreeShow, ve a **Fuentes → Presentaciones → Vincular datos de FreeShow** y elige la carpeta que contiene `Shows`, `Bibles` y `Config`. Para la primera prueba con datos de FreeShow, usa una copia. También puedes pasar la ruta desde PowerShell.
 
-En **Previa**, el primer cuadro del video aparece al seleccionarlo. Usa **Reproducir previa** o **Pausar previa** para revisarlo en silencio. **Enviar en vivo** inicia el video desde el principio en Programa y abre una salida si todavía no hay una. Usa **Pantallas** para elegir un monitor. En **Fuentes → Biblias** puedes abrir un `.fsb` local para buscar y preparar versículos.
+Al pasar el puntero por el video de **Previa** aparecen los controles de reproducción y la línea de tiempo. La previa siempre es silenciosa. **Enviar en vivo** inicia el video desde el principio en Programa y abre la proyección a pantalla completa cuando detecta un solo monitor adicional. Si solo hay una pantalla, Programa se actualiza en la consola. Puedes elegir otro monitor o abrir una ventana de salida desde **Pantallas**.
+
+En **Fuentes → Biblias** viene instalada la Reina-Valera 1909. Puedes abrir un archivo local FSB o un SQLite de MyBible, incluido `.SQLite3.gz`. La aplicación consulta los archivos locales en modo de solo lectura. [Origen de la Reina-Valera 1909](https://github.com/develop4God/bible_versions/blob/6abc60ede9177e6cbbdb1842b785e4edb1cafbec/es/RVR1909_es.SQLite3.gz)
 
 ```powershell
 .\ih-ui.exe --data "C:\Datos\FreeShow"
 .\ih-cli.exe "C:\Datos\FreeShow" open ID_PROYECTO next snapshot
 ```
 
-La consola incluye edición, consulta bíblica y proyección de texto e imágenes. Para reproducir video o pistas de audio, instala FFmpeg y sus herramientas
-FFprobe y FFplay. Pon los ejecutables en `PATH` o configura `IH_FFMPEG`,
-`IH_FFPROBE` e `IH_FFPLAY` con sus rutas. Los videos con pista de audio
-detectada comparten la lectura de FFmpeg para proyección y sonido. Si FFprobe
-no está disponible, el video se reproduce en silencio. La latencia entre
-la pantalla y el dispositivo de audio está pendiente de medir en Windows.
+Para reproducir video o audio instala FFmpeg y FFprobe. Pon los ejecutables en `PATH` o configura sus rutas con `IH_FFMPEG` e `IH_FFPROBE`. FFprobe permite detectar el audio del video y consultar su duración. En Windows, la aplicación aplica el volumen en el búfer de salida del dispositivo. FFplay se usa como alternativa cuando esa salida falla al abrirse o cuando se configura `IH_FFPLAY`. La latencia audiovisual con equipo físico sigue pendiente de medir.
 
 El ZIP es una compilación de prueba sin firma digital. Consulta `FUENTE.txt` para encontrar la revisión exacta del código y `LICENSE` para los términos de distribución. Iglesia Hub deriva de FreeShow, de ChurchApps y sus colaboradores.
 

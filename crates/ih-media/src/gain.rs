@@ -33,7 +33,7 @@ impl TrackGain {
         self.0.gain.store(gain.to_bits(), Ordering::Relaxed);
     }
 
-    fn get(&self) -> f32 {
+    pub(crate) fn get(&self) -> f32 {
         f32::from_bits(self.0.gain.load(Ordering::Relaxed))
     }
 
@@ -42,7 +42,7 @@ impl TrackGain {
         peak_channels(self.0.peaks.swap(0, Ordering::Relaxed)).map(|peak| f32::from(peak) / 32768.0)
     }
 
-    fn record_peaks(&self, peaks: [u16; 2]) {
+    pub(crate) fn record_peaks(&self, peaks: [u16; 2]) {
         let _ = self
             .0
             .peaks

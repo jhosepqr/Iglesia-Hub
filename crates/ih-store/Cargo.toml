@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 camino = "1.2.6"
 dunce = "1.0.5"
+flate2 = "1.1.11"
 ih-model = { path = "../ih-model" }
 rusqlite = { version = "0.41", features = ["bundled"] }
 # Mismas features que ih-model. Sin `arbitrary_precision`.

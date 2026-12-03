@@ -7,7 +7,42 @@ use gpui::{
     Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, PathPromptOptions, Render,
     WeakEntity, Window, div, prelude::*, px, rgb,
 };
-use std::sync::Arc;
+use std::{io::Read, sync::Arc};
+
+pub(super) const BUNDLED_BIBLE_NAME: &str = "Reina-Valera 1909";
+
+fn bundled_bible() -> Result<ih_store::LoadedBible, String> {
+    let compressed = include_bytes!("../../assets/rvr1909.fsb.gz");
+    let mut fsb = Vec::new();
+    flate2::read::GzDecoder::new(compressed.as_slice())
+        .read_to_end(&mut fsb)
+        .map_err(|error| error.to_string())?;
+    let parsed = ih_model::parse_bible(&fsb).map_err(|error| error.to_string())?;
+    Ok(ih_store::LoadedBible {
+        file: parsed.value,
+        diagnostics: parsed.diagnostics,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn bundled_bible_contains_both_testaments() {
+        let file = super::bundled_bible().unwrap();
+        let bible = file.file.bible().as_valid().unwrap();
+        assert_eq!(bible.books.typed().unwrap().len(), 66);
+        assert!(
+            ih_bible::verse(bible, "Génesis", 1, 3)
+                .unwrap()
+                .contains("Sea la luz")
+        );
+        assert!(
+            !ih_bible::verse(bible, "Apocalipsis", 22, 21)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
 
 #[derive(Clone)]
 struct Verse {
@@ -26,6 +61,31 @@ pub(super) struct ScriptureWindow {
 }
 
 impl Console {
+    pub(super) fn open_bundled_bible(&mut self, cx: &mut Context<Self>) {
+        if self.bible_open_pending || self.folder_pending {
+            return;
+        }
+        self.bible_open_pending = true;
+        self.wake_stage(cx);
+        cx.spawn(async move |this, cx| {
+            let loaded = cx
+                .background_executor()
+                .spawn(async { bundled_bible() })
+                .await;
+            let _ = this.update(cx, |console, cx| {
+                console.bible_open_pending = false;
+                match loaded {
+                    Ok(bible) => console.show_scripture(Arc::new(bible), cx),
+                    Err(error) => {
+                        console.editor_error =
+                            Some(format!("No se pudo abrir Reina-Valera 1909: {error}"))
+                    }
+                }
+                console.wake_stage(cx);
+            });
+        })
+        .detach();
+    }
     pub(super) fn choose_bible(&mut self, cx: &mut Context<Self>) {
         if self.bible_open_pending || self.folder_pending {
             return;
@@ -36,7 +96,7 @@ impl Console {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Selecciona una Biblia .fsb".into()),
+            prompt: Some("Selecciona un archivo FSB o SQLite de MyBible".into()),
         });
         self.wake_stage(cx);
         cx.spawn(async move |this, cx| {
@@ -45,19 +105,32 @@ impl Console {
                     Some(path) => {
                         cx.background_executor()
                             .spawn(async move {
-                                let path =
-                                    camino::Utf8PathBuf::from_path_buf(path).map_err(|_| {
-                                        "La ruta de la Biblia no está en UTF-8.".to_owned()
-                                    })?;
-                                if !path
-                                    .extension()
-                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("fsb"))
-                                    || !path.is_file()
-                                {
-                                    return Err("Selecciona un archivo .fsb disponible.".to_owned());
+                                if !path.is_file() {
+                                    return Err("El archivo bíblico no está disponible.".to_owned());
                                 }
-                                let loaded = ih_store::read_local_bible(&path)
-                                    .map_err(|error| error.to_string())?;
+                                let filename = path
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .to_lowercase();
+                                let loaded = if filename.ends_with(".fsb") {
+                                    let path =
+                                        camino::Utf8PathBuf::from_path_buf(path).map_err(|_| {
+                                            "La ruta de la Biblia no está en UTF-8.".to_owned()
+                                        })?;
+                                    ih_store::read_local_bible(&path)
+                                        .map_err(|error| error.to_string())?
+                                } else if [".sqlite", ".sqlite3", ".sqlite.gz", ".sqlite3.gz"]
+                                    .iter()
+                                    .any(|ext| filename.ends_with(ext))
+                                {
+                                    ih_store::read_mybible(&path, filename.ends_with(".gz"))
+                                        .map_err(|error| error.to_string())?
+                                } else {
+                                    return Err(
+                                        "Selecciona un archivo FSB o SQLite de MyBible.".to_owned()
+                                    );
+                                };
                                 if loaded.file.bible().as_valid().is_none() {
                                     return Err("Biblia no válida.".to_owned());
                                 }

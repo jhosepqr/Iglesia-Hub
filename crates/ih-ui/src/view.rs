@@ -670,14 +670,17 @@ impl Console {
     fn on_take(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.outputs
             .retain(|output| output.window.update(cx, |_, _, _| ()).is_ok());
-        if self.take_preview(cx) && self.outputs.is_empty() {
-            let console_display = window.display(cx).map(|display| display.id());
-            let external = cx
+        if self.take_preview(cx)
+            && self.outputs.is_empty()
+            && let Some(console_display) = window.display(cx)
+        {
+            let mut external = cx
                 .displays()
                 .into_iter()
-                .find(|display| Some(display.id()) != console_display && console_display.is_some())
-                .map(|display| display.id());
-            self.open_output(false, external, cx);
+                .filter(|display| display.id() != console_display.id());
+            if let (Some(display), None) = (external.next(), external.next()) {
+                self.open_output(false, Some(display.id()), cx);
+            }
         }
         self.focus.focus(window);
         self.wake_stage(cx);
@@ -739,7 +742,11 @@ impl Console {
                             Some(ih_media::VideoUpdate::AudioFailed(error)) => {
                                 console.audio_failed(error, cx)
                             }
-                            Some(ih_media::VideoUpdate::Finished) | None => {}
+                            Some(
+                                ih_media::VideoUpdate::Finished
+                                | ih_media::VideoUpdate::PreviewFrame { .. },
+                            )
+                            | None => {}
                         })
                         .is_err()
                     {
@@ -824,31 +831,29 @@ impl Console {
     }
 
     fn check_output_displays(&mut self, cx: &mut Context<Self>) {
-        if !self
-            .outputs
-            .iter()
-            .any(|output| output.assigned_display.is_some())
-        {
+        if self.outputs.is_empty() {
             return;
         }
         let displays = cx.displays();
         let count = self.outputs.len();
+        let mut disconnected = false;
         self.outputs.retain(|output| {
             let missing = output
                 .assigned_display
                 .is_some_and(|id| !displays.iter().any(|display| display.id() == id));
             // Windows can move the fullscreen window onto the console display.
             if missing {
+                disconnected = true;
                 let _ = output
                     .window
                     .update(cx, |_, window, _| window.remove_window());
             }
-            !missing
+            !missing && output.window.update(cx, |_, _, _| ()).is_ok()
         });
         if self.outputs.len() != count {
-            self.output_error = Some(
-                "Se desconectó un monitor. Elige un monitor para reabrir su proyección.".to_owned(),
-            );
+            if disconnected {
+                self.output_error = Some("Se desconectó una pantalla de proyección.".to_owned());
+            }
             self.wake_stage(cx);
             cx.notify();
         }
@@ -901,6 +906,7 @@ impl Console {
                 cx,
             )));
             options.focus = false;
+            options.titlebar = None;
         }
         if let Some(titlebar) = &mut options.titlebar {
             let title = if self.outputs.is_empty() {
@@ -1054,10 +1060,12 @@ impl Render for Projection {
             .id("proyeccion")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "f11" {
-                    window.toggle_fullscreen();
-                    cx.stop_propagation();
+                match event.keystroke.key.as_str() {
+                    "f11" => window.toggle_fullscreen(),
+                    "escape" => window.remove_window(),
+                    _ => return,
                 }
+                cx.stop_propagation();
             }))
             .size_full()
             .bg(rgb(0))
@@ -1130,6 +1138,11 @@ impl Render for Console {
                 }
             }))
             .on_mouse_move(cx.listener(|console, event: &MouseMoveEvent, _, cx| {
+                if event.pressed_button == Some(MouseButton::Left) {
+                    console.move_scrub(event.position, cx);
+                } else {
+                    console.cancel_scrub(cx);
+                }
                 if let Some((index, bounds)) = console.grab {
                     if event.pressed_button == Some(MouseButton::Left) {
                         console.drag_fader(index, &bounds, event.position);
@@ -1140,6 +1153,9 @@ impl Render for Console {
                 }
             }))
             .capture_any_mouse_up(cx.listener(|console, event: &MouseUpEvent, _, cx| {
+                if event.button == MouseButton::Left {
+                    console.finish_scrub(event.position, cx);
+                }
                 if event.button == MouseButton::Left
                     && let Some((index, bounds)) = console.grab.take()
                 {
@@ -1210,48 +1226,8 @@ impl Render for Header {
 impl Console {
     fn stage(&self, now: Duration, cx: &mut Context<Self>) -> AnyElement {
         let source = self.state.preview_monitor();
-        let mut preview = monitor(&source, &self.preview_surface);
-        if let Monitor::Video(path) = &source {
-            let label = if self.preview_video.playing {
-                "Pausar previa"
-            } else if self.preview_video.finished {
-                "Reproducir de nuevo"
-            } else {
-                "Reproducir previa"
-            };
-            let name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            preview = preview.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .child(action_button(
-                        "play-previa",
-                        label,
-                        CARD,
-                        TEXT,
-                        cx.listener(|console, _: &MouseDownEvent, _, cx| {
-                            console.toggle_video_preview(cx)
-                        }),
-                    ))
-                    .child(div().text_color(rgb(MUTED)).child("Sin sonido"))
-                    .child(
-                        div()
-                            .min_w(px(0.))
-                            .text_color(rgb(MUTED))
-                            .truncate()
-                            .child(name),
-                    ),
-            );
-            if let Some(error) = &self.preview_video.error {
-                preview = preview.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
-            }
-        }
+        let transport = matches!(source, Monitor::Video(_)).then(|| self.preview_transport(cx));
+        let preview = monitor(&source, &self.preview_surface, transport);
         let program = program_monitor(&self.state.picture(now), &self.program_video);
         let mut column = div()
             .id("mesa")
@@ -1265,12 +1241,21 @@ impl Console {
                 div()
                     .flex()
                     .flex_row()
-                    .items_start()
+                    .items_center()
                     .gap(px(12.))
                     .child(preview)
+                    .child(self.actions(cx))
                     .child(program),
             )
-            .child(self.actions(cx));
+            .children(self.screen_settings(cx));
+        if let Some(error) = &self.preview_video.error {
+            column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
+        }
+        if self.outputs.is_empty() && !matches!(self.state.program_monitor(), Monitor::Black) {
+            column = column.child(div().text_color(rgb(MUTED)).child(
+                "Programa activo · Conecta un proyector o selecciona una salida en Pantallas.",
+            ));
+        }
         if let Some(cues) = self.slide_cues(cx) {
             column = column.child(cues);
         }
@@ -1427,21 +1412,31 @@ impl Console {
             return library.child(self.media_sources(cx)).into_any_element();
         }
         if self.source_kind == Some(ItemKind::Bible) {
-            library = library.child(action_button(
-                "abrir-biblia-local",
-                if self.bible_open_pending {
-                    "Abriendo Biblia…"
-                } else {
-                    "Abrir archivo bíblico (.fsb)"
-                },
-                CARD,
-                TEXT,
-                cx.listener(|console, _: &MouseDownEvent, _, cx| console.choose_bible(cx)),
-            ));
+            library = library
+                .child(action_button(
+                    "biblia-incluida",
+                    bible::BUNDLED_BIBLE_NAME,
+                    CARD,
+                    TEXT,
+                    cx.listener(|console, _: &MouseDownEvent, _, cx| {
+                        console.open_bundled_bible(cx)
+                    }),
+                ))
+                .child(action_button(
+                    "abrir-biblia-local",
+                    if self.bible_open_pending {
+                        "Abriendo Biblia…"
+                    } else {
+                        "Abrir archivo bíblico"
+                    },
+                    CARD,
+                    TEXT,
+                    cx.listener(|console, _: &MouseDownEvent, _, cx| console.choose_bible(cx)),
+                ));
         }
         if self.library.data_path().is_none() {
             let help = if self.source_kind == Some(ItemKind::Bible) {
-                "Puedes abrir una Biblia local o vincular las versiones de FreeShow."
+                "También puedes vincular tus versiones de FreeShow."
             } else {
                 "Vincula tus datos de FreeShow para ver tus presentaciones y proyectos."
             };
@@ -1649,10 +1644,10 @@ impl Console {
     fn actions(&self, cx: &mut Context<Self>) -> AnyElement {
         let row = div()
             .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(px(16.))
+            .flex_col()
+            .flex_shrink_0()
+            .justify_center()
+            .gap(px(6.))
             .child(action_button(
                 "mandar",
                 "Enviar en vivo",
@@ -1667,7 +1662,7 @@ impl Console {
                 |row| {
                     row.child(action_button(
                         "negro",
-                        "Dejar pantalla en negro",
+                        "Poner en negro",
                         CARD,
                         PROGRAM,
                         cx.listener(|console, _: &MouseDownEvent, window, cx| {
@@ -1680,7 +1675,7 @@ impl Console {
         row = row.child(action_button(
             "elegir-monitor",
             if self.choosing_display {
-                "Cerrar ajustes de pantalla"
+                "Cerrar panel"
             } else {
                 "Pantallas"
             },
@@ -1692,7 +1687,11 @@ impl Console {
                 cx.notify();
             }),
         ));
-        let mut content = div().flex().flex_col().gap(px(12.)).child(row);
+        row.into_any_element()
+    }
+
+    fn screen_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mut content = div().flex().flex_col().gap(px(8.));
         if self.choosing_display {
             let displays = cx.displays();
             let mut choices = div().flex().flex_wrap().gap(px(8.)).child(action_button(
@@ -1712,6 +1711,21 @@ impl Console {
                     TEXT,
                     cx.listener(|console, _: &MouseDownEvent, _, cx| {
                         console.open_output(true, None, cx)
+                    }),
+                ));
+                choices = choices.child(action_button(
+                    "cerrar-salidas",
+                    "Cerrar salidas",
+                    CARD,
+                    TEXT,
+                    cx.listener(|console, _: &MouseDownEvent, _, cx| {
+                        for output in console.outputs.drain(..) {
+                            let _ = output
+                                .window
+                                .update(cx, |_, window, _| window.remove_window());
+                        }
+                        console.output_error = None;
+                        console.wake_stage(cx);
                     }),
                 ));
             }
@@ -1736,7 +1750,7 @@ impl Console {
             }
             content = content.child(choices);
         }
-        content.into_any_element()
+        self.choosing_display.then(|| content.into_any_element())
     }
 
     fn search_bar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1978,9 +1992,16 @@ fn action_button(
         .into_any_element()
 }
 
-fn monitor(content: &Monitor, video: &Entity<VideoSurface>) -> gpui::Div {
+fn monitor(
+    content: &Monitor,
+    video: &Entity<VideoSurface>,
+    transport: Option<gpui::Div>,
+) -> gpui::Div {
     let visual = if matches!(content, Monitor::Video(_)) {
         div()
+            .id("video-previa")
+            .group("video-previa")
+            .size_full()
             .relative()
             .bg(rgb(CANVAS))
             .border_1()
@@ -1988,8 +2009,10 @@ fn monitor(content: &Monitor, video: &Entity<VideoSurface>) -> gpui::Div {
             .rounded_md()
             .overflow_hidden()
             .child(div().absolute().inset_0().child(video.clone()))
+            .children(transport)
+            .into_any_element()
     } else {
-        frame(PREVIEW, content)
+        frame(PREVIEW, content).size_full().into_any_element()
     };
     div()
         .flex()
@@ -2004,7 +2027,11 @@ fn monitor(content: &Monitor, video: &Entity<VideoSurface>) -> gpui::Div {
                 .text_color(rgb(PREVIEW))
                 .child("Previa"),
         )
-        .child(widescreen(visual))
+        .child(widescreen(
+            div()
+                .relative()
+                .child(div().absolute().inset_0().child(visual)),
+        ))
 }
 
 fn program_monitor(picture: &Picture, video: &Entity<VideoSurface>) -> AnyElement {
@@ -2051,7 +2078,8 @@ fn program_frame(picture: &Picture, video: &Entity<VideoSurface>) -> gpui::Div {
 
 fn program_layer(layer: &Layer) -> AnyElement {
     let fill = match &layer.monitor {
-        Monitor::Black | Monitor::Image(_) | Monitor::Video(_) | Monitor::Audio(_) => CANVAS,
+        Monitor::Black => 0,
+        Monitor::Image(_) | Monitor::Video(_) | Monitor::Audio(_) => CANVAS,
         Monitor::Empty | Monitor::Slide { .. } => PANEL,
     };
     div()
@@ -2131,19 +2159,7 @@ fn frame_body(content: &Monitor) -> AnyElement {
                     .child("Elegí una fuente"),
             )
             .into_any_element(),
-        Monitor::Black => div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .text_size(px(32.))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(rgb(PROGRAM))
-                    .child("NEGRO"),
-            )
-            .into_any_element(),
+        Monitor::Black => div().size_full().bg(rgb(0)).into_any_element(),
         Monitor::Slide {
             title,
             group,
