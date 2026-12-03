@@ -1,0 +1,189 @@
+{
+  "shows": [
+    {
+      "id": "9b64796815f",
+      "name": "CANCIÓN ALELUYA",
+      "activeLayout": "9ab9b647968",
+      "slides": [
+        {
+          "id": "ab9b6479681",
+          "index": 0,
+          "parentId": null,
+          "lines": [
+            "Señor, tú eres fiel ❤️",
+            "La canción del ñandú"
+          ]
+        },
+        {
+          "id": "b9b64796815",
+          "index": 1,
+          "parentId": null,
+          "lines": [
+            "Grande es tu fidelidad ✨",
+            "Aleluya, aleluya"
+          ]
+        }
+      ],
+      "events": [
+        {
+          "command": "open",
+          "program": null
+        },
+        {
+          "command": "start",
+          "program": {
+            "id": "9b64796815f",
+            "layout": "9ab9b647968",
+            "index": 0,
+            "line": 0
+          }
+        },
+        {
+          "command": "previous",
+          "program": {
+            "id": "9b64796815f",
+            "layout": "9ab9b647968",
+            "index": 0,
+            "line": 0
+          }
+        },
+        {
+          "command": "next",
+          "program": {
+            "layout": "9ab9b647968",
+            "index": 1,
+            "id": "9b64796815f"
+          }
+        },
+        {
+          "command": "next",
+          "program": {
+            "layout": "9ab9b647968",
+            "index": 1,
+            "id": "9b64796815f"
+          }
+        },
+        {
+          "command": "previous",
+          "program": {
+            "layout": "9ab9b647968",
+            "index": 0,
+            "id": "9b64796815f",
+            "revealCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "default",
+      "name": "Welcome",
+      "activeLayout": "default",
+      "slides": [
+        {
+          "id": "one",
+          "index": 0,
+          "parentId": null,
+          "lines": [
+            "Welcome!"
+          ]
+        }
+      ],
+      "events": [
+        {
+          "command": "open",
+          "program": null
+        },
+        {
+          "command": "start",
+          "program": {
+            "id": "default",
+            "layout": "default",
+            "index": 0,
+            "line": 0
+          }
+        },
+        {
+          "command": "previous",
+          "program": {
+            "id": "default",
+            "layout": "default",
+            "index": 0,
+            "line": 0
+          }
+        },
+        {
+          "command": "next",
+          "program": {
+            "id": "default",
+            "layout": "default",
+            "index": 0,
+            "line": 0
+          }
+        },
+        {
+          "command": "next",
+          "program": {
+            "id": "default",
+            "layout": "default",
+            "index": 0,
+            "line": 0
+          }
+        },
+        {
+          "command": "previous",
+          "program": {
+            "id": "default",
+            "layout": "default",
+            "index": 0,
+            "line": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "796815fc992",
+      "name": "Vacío",
+      "activeLayout": "4796815fc99",
+      "slides": [],
+      "events": [
+        {
+          "command": "open",
+          "program": null
+        },
+        {
+          "command": "start",
+          "program": null
+        },
+        {
+          "command": "previous",
+          "program": null
+        },
+        {
+          "command": "next",
+          "program": null
+        },
+        {
+          "command": "next",
+          "program": null
+        },
+        {
+          "command": "previous",
+          "program": null
+        }
+      ]
+    }
+  ],
+  "switching": {
+    "afterOpen": {
+      "id": "default",
+      "layout": "default",
+      "index": 0,
+      "line": 0
+    },
+    "afterAdvance": {
+      "layout": "9ab9b647968",
+      "index": 0,
+      "id": "9b64796815f"
+    }
+  }
+}
