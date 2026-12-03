@@ -142,6 +142,13 @@ impl Console {
                                 "image" => self.state.preview_image(path),
                                 "video" => self.state.preview_video(path),
                                 "audio" => self.state.preview_audio(path),
+                                "pdf" | "ppt" => {
+                                    self.state
+                                        .preview_media_list(vec![super::Monitor::Document {
+                                            path,
+                                            page: 0,
+                                        }])
+                                }
                                 _ => {}
                             }
                         }

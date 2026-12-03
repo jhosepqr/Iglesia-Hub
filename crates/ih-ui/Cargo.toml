@@ -17,6 +17,7 @@ ih-bible = { path = "../ih-bible" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync"] }
 ih-model = { path = "../ih-model" }
 ih-media = { path = "../ih-media" }
+ih-render = { path = "../ih-render" }
 ih-import = { path = "../ih-import" }
 getrandom = "0.4.3"
 ih-net = { path = "../ih-net" }

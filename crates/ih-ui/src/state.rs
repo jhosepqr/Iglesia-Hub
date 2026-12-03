@@ -59,6 +59,10 @@ pub enum Monitor {
     Image(std::path::PathBuf),
     Video(std::path::PathBuf),
     Audio(std::path::PathBuf),
+    Document {
+        path: std::path::PathBuf,
+        page: usize,
+    },
     /// Una diapositiva del show.
     Slide {
         title: String,
@@ -442,10 +446,17 @@ impl ConsoleState {
         if self.preview.is_none() && self.preview_media.is_empty() {
             return false;
         }
-        let from = self.picture(now).layers;
+        let next_media = self.preview_media.get(self.preview_media_index).cloned();
+        let cut = matches!(self.program_media, Some(Monitor::Document { .. }))
+            || matches!(next_media, Some(Monitor::Document { .. }));
+        let from = (!cut).then(|| self.picture(now).layers);
         self.program = self.preview;
-        self.program_media = self.preview_media.get(self.preview_media_index).cloned();
-        self.fade_to(from, self.program_monitor(), now);
+        self.program_media = next_media;
+        if let Some(from) = from {
+            self.fade_to(from, self.program_monitor(), now);
+        } else {
+            self.fade = None;
+        }
         true
     }
 
@@ -456,10 +467,15 @@ impl ConsoleState {
 
     /// Programa en negro, con fundido. La previa no se toca.
     pub fn clear_at(&mut self, now: Duration) {
-        let from = self.picture(now).layers;
+        let from = (!matches!(self.program_media, Some(Monitor::Document { .. })))
+            .then(|| self.picture(now).layers);
         self.program = None;
         self.program_media = None;
-        self.fade_to(from, self.program_monitor(), now);
+        if let Some(from) = from {
+            self.fade_to(from, self.program_monitor(), now);
+        } else {
+            self.fade = None;
+        }
     }
 
     /// Igual que [`Self::clear_at`] en el instante cero.
@@ -542,6 +558,15 @@ impl ConsoleState {
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
+    pub(crate) fn set_document_page(&mut self, index: usize) {
+        if let Some(Monitor::Document { page, .. }) =
+            self.preview_media.get_mut(self.preview_media_index)
+        {
+            *page = index;
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
     pub(crate) fn preview_cues(&self) -> Vec<(String, String)> {
         let Some(show) = self.preview.and_then(|slot| self.shows.get(slot.show)) else {
             return Vec::new();
@@ -569,6 +594,12 @@ impl ConsoleState {
 
     fn step(&mut self, delta: i32) -> bool {
         if !self.preview_media.is_empty() {
+            if matches!(
+                self.preview_media.get(self.preview_media_index),
+                Some(Monitor::Document { .. })
+            ) {
+                return false;
+            }
             let Some(index) = self.preview_media_index.checked_add_signed(delta as isize) else {
                 return false;
             };
@@ -729,6 +760,7 @@ mod tests {
             | Monitor::Black
             | Monitor::Image(_)
             | Monitor::Video(_)
+            | Monitor::Document { .. }
             | Monitor::Audio(_) => {
                 panic!("se esperaba una diapositiva")
             }
@@ -941,6 +973,7 @@ mod tests {
                 | Monitor::Black
                 | Monitor::Image(_)
                 | Monitor::Video(_)
+                | Monitor::Document { .. }
                 | Monitor::Audio(_) => String::new(),
             },
             "suelto"
@@ -994,6 +1027,7 @@ mod tests {
                 | Monitor::Black
                 | Monitor::Image(_)
                 | Monitor::Video(_)
+                | Monitor::Document { .. }
                 | Monitor::Audio(_),
             )
             | None => None,
@@ -1273,6 +1307,7 @@ mod tests {
             | Monitor::Black
             | Monitor::Image(_)
             | Monitor::Video(_)
+            | Monitor::Document { .. }
             | Monitor::Audio(_) => {
                 panic!("el programa se vació")
             }

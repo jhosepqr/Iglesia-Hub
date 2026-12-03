@@ -29,7 +29,7 @@ impl Console {
                 if folders {
                     "Selecciona una carpeta con medios"
                 } else {
-                    "Selecciona imágenes, videos, audio o una lista M3U"
+                    "Selecciona imágenes, video, audio, PDF, PowerPoint o una lista M3U"
                 }
                 .into(),
             ),
@@ -236,6 +236,7 @@ impl Console {
 fn media_path(item: &Monitor) -> Option<&Path> {
     match item {
         Monitor::Image(path) | Monitor::Video(path) | Monitor::Audio(path) => Some(path),
+        Monitor::Document { path, .. } => Some(path),
         _ => None,
     }
 }
@@ -252,7 +253,7 @@ fn open_media_folder(path: &Path) -> Result<Vec<Monitor>, String> {
         .filter_map(|path| classify(path).ok())
         .collect();
     if media.is_empty() {
-        return Err("La carpeta no contiene imágenes, videos o audios compatibles.".to_owned());
+        return Err("La carpeta no contiene archivos compatibles.".to_owned());
     }
     Ok(media)
 }
@@ -351,6 +352,7 @@ fn classify(path: PathBuf) -> Result<Monitor, String> {
         "png" | "jpg" | "jpeg" | "webp" => Ok(Monitor::Image(path)),
         "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v" => Ok(Monitor::Video(path)),
         "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "opus" => Ok(Monitor::Audio(path)),
+        "pdf" | "ppt" | "pptx" => Ok(Monitor::Document { path, page: 0 }),
         _ => Err("El formato del medio no es compatible.".to_owned()),
     }
 }

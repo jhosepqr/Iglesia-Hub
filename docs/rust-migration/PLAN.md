@@ -1,5 +1,7 @@
 # Iglesia Hub: plan maestro de migración a Rust (v1, 28/11/2026)
 
+La [hoja de ruta de paridad funcional](PARIDAD.md) vincula las funciones de FreeShow con entregas pendientes de backend, frontend y verificación.
+
 Repo: https://github.com/jhosepqr/Iglesia-Hub (FreeShow, GPL-3.0)
 Hoy: src/electron (motor Node: data, output, audio, ndi, blackmagic, capture, streaming, timecode, contentProviders, cloud, ai, IPC, servers), src/frontend (Svelte, ~590 componentes), src/server (remote, stage, controller, cam, output_stream: web apps servidas por express + socket.io), src/types (modelos: Show, Bible, Scripture, Projects, Output, Stage, Audio, Settings, Save...).
 Deps nativas clave: better-sqlite3, grandiose (NDI), macadam (Blackmagic), openmediatransport, sharp, libltc-wrapper, jzz (MIDI), osc-js, mdb-reader, word-extractor, yauzl/yazl, mp4box, music-metadata, socket.io/ws/express, bonjour, electron-store, electron-updater.

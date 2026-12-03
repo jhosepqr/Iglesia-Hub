@@ -24,6 +24,7 @@ use ih_store::SearchIndex;
 
 use crate::library::{Apply, Choice, ItemKind, Library, Phase};
 mod bible;
+mod document;
 mod editor;
 mod folders;
 mod imports;
@@ -81,10 +82,11 @@ pub struct Console {
     media_open_error: Option<String>,
     media_notice: Option<String>,
     video: Option<gpui::Task<()>>,
-    video_frame: Option<Arc<gpui::RenderImage>>,
-    program_video: Entity<VideoSurface>,
+    program_pixels: Option<Arc<gpui::RenderImage>>,
+    program_surface: Entity<VideoSurface>,
     preview_video: preview::PreviewVideo,
     preview_surface: Entity<VideoSurface>,
+    document: document::DocumentPreview,
     session_media: Vec<Monitor>,
     source_kind: Option<ItemKind>,
     video_error: Option<String>,
@@ -365,10 +367,11 @@ impl Console {
             media_open_error: None,
             media_notice: None,
             video: None,
-            video_frame: None,
-            program_video: cx.new(|_| VideoSurface::default()),
+            program_pixels: None,
+            program_surface: cx.new(|_| VideoSurface::default()),
             preview_video: preview::PreviewVideo::default(),
             preview_surface: cx.new(|_| VideoSurface::default()),
+            document: document::DocumentPreview::new(cx),
             session_media: Vec::new(),
             source_kind: None,
             video_error: None,
@@ -417,7 +420,12 @@ impl Console {
                         match action {
                             ih_net::Action::Previous | ih_net::Action::Next => {
                                 let previous = action == ih_net::Action::Previous;
-                                if console.projects.is_active() {
+                                if matches!(
+                                    console.state.preview_monitor(),
+                                    Monitor::Document { .. }
+                                ) {
+                                    console.step_document(if previous { -1 } else { 1 }, cx);
+                                } else if console.projects.is_active() {
                                     let direction = if previous {
                                         ih_core::Direction::Previous
                                     } else {
@@ -495,6 +503,14 @@ impl Console {
             return;
         }
         if event.keystroke.modifiers.modified() {
+            return;
+        }
+        if matches!(self.state.preview_monitor(), Monitor::Document { .. }) {
+            match key.key.as_str() {
+                "left" => self.step_document(-1, cx),
+                "right" => self.step_document(1, cx),
+                _ => {}
+            }
             return;
         }
         if self.projects.is_active() {
@@ -688,6 +704,14 @@ impl Console {
     }
 
     fn take_preview(&mut self, cx: &mut Context<Self>) -> bool {
+        let document = if matches!(self.state.preview_monitor(), Monitor::Document { .. }) {
+            let Some(pixels) = self.document_pixels(cx) else {
+                return false;
+            };
+            Some(pixels)
+        } else {
+            None
+        };
         if self.projects.is_pending() || !self.state.take_at(self.elapsed()) {
             return false;
         }
@@ -701,7 +725,7 @@ impl Console {
         }
 
         self.video = None;
-        self.video_frame = None;
+        self.program_pixels = document;
         self.video_error = None;
         if let Monitor::Video(path) = self.state.program_monitor() {
             let gain = self.track_gain.clone();
@@ -732,7 +756,7 @@ impl Console {
                         .update(cx, |console, cx| match update {
                             Some(ih_media::VideoUpdate::Frame(bytes)) => {
                                 if let Some(frame) = video_image(&bytes) {
-                                    console.video_frame = Some(frame);
+                                    console.program_pixels = Some(frame);
                                     console.wake_outputs(cx);
                                 }
                             }
@@ -802,7 +826,7 @@ impl Console {
 
     fn video_failed(&mut self, error: String, cx: &mut Context<Self>) {
         self.video_error = Some(format!("No se pudo reproducir el video: {error}"));
-        self.video_frame = None;
+        self.program_pixels = None;
         self.wake_stage(cx);
         cx.notify();
     }
@@ -822,7 +846,7 @@ impl Console {
 
     fn clear_program(&mut self) {
         self.video = None;
-        self.video_frame = None;
+        self.program_pixels = None;
         self.video_error = None;
         self.audio = None;
         self.audio_error = None;
@@ -883,7 +907,7 @@ impl Console {
             None
         };
         let monitor = self.state.program_monitor();
-        let frame = self.video_frame.clone();
+        let frame = self.program_pixels.clone();
         let mut options = window_options(
             WindowSize {
                 width: 960,
@@ -945,6 +969,7 @@ impl Console {
 
     fn wake_stage(&mut self, cx: &mut Context<Self>) {
         self.sync_video_preview(cx);
+        self.sync_document_preview(cx);
         self.board.update(cx, |_, cx| cx.notify());
         self.sources.update(cx, |_, cx| cx.notify());
         if let Some(remote) = &self.remote {
@@ -954,18 +979,18 @@ impl Console {
     }
 
     fn wake_outputs(&self, cx: &mut Context<Self>) {
-        self.program_video.update(cx, |surface, cx| {
-            if surface.frame != self.video_frame {
-                surface.frame.clone_from(&self.video_frame);
+        self.program_surface.update(cx, |surface, cx| {
+            if surface.frame != self.program_pixels {
+                surface.frame.clone_from(&self.program_pixels);
                 cx.notify();
             }
         });
         let monitor = self.state.program_monitor();
         for output in &self.outputs {
             let _ = output.window.update(cx, |projection, _, cx| {
-                if projection.monitor != monitor || projection.frame != self.video_frame {
+                if projection.monitor != monitor || projection.frame != self.program_pixels {
                     projection.monitor.clone_from(&monitor);
-                    projection.frame.clone_from(&self.video_frame);
+                    projection.frame.clone_from(&self.program_pixels);
                     cx.notify();
                 }
             });
@@ -990,6 +1015,11 @@ fn remote_stage(state: &ConsoleState) -> ih_net::Stage {
             Monitor::Slide { lines, .. } => lines.join("\n"),
             Monitor::Black => "Negro".to_owned(),
             Monitor::Empty => String::new(),
+            Monitor::Document { path, page } => format!(
+                "{} · Página {}",
+                path.file_name().unwrap_or_default().to_string_lossy(),
+                page + 1
+            ),
             Monitor::Image(path) | Monitor::Video(path) | Monitor::Audio(path) => path
                 .file_name()
                 .unwrap_or_default()
@@ -1035,7 +1065,7 @@ impl Render for VideoSurface {
                     div()
                         .text_color(rgb(MUTED))
                         .text_size(px(14.))
-                        .child("Esperando imagen del video…"),
+                        .child("Cargando imagen…"),
                 )
             })
     }
@@ -1227,8 +1257,13 @@ impl Console {
     fn stage(&self, now: Duration, cx: &mut Context<Self>) -> AnyElement {
         let source = self.state.preview_monitor();
         let transport = matches!(source, Monitor::Video(_)).then(|| self.preview_transport(cx));
-        let preview = monitor(&source, &self.preview_surface, transport);
-        let program = program_monitor(&self.state.picture(now), &self.program_video);
+        let surface = if matches!(source, Monitor::Document { .. }) {
+            &self.document.surface
+        } else {
+            &self.preview_surface
+        };
+        let preview = monitor(&source, surface, transport);
+        let program = program_monitor(&self.state.picture(now), &self.program_surface);
         let mut column = div()
             .id("mesa")
             .flex()
@@ -1248,6 +1283,9 @@ impl Console {
                     .child(program),
             )
             .children(self.screen_settings(cx));
+        if let Monitor::Document { page, .. } = source {
+            column = column.child(self.document_controls(page, cx));
+        }
         if let Some(error) = &self.preview_video.error {
             column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
         }
@@ -1997,7 +2035,7 @@ fn monitor(
     video: &Entity<VideoSurface>,
     transport: Option<gpui::Div>,
 ) -> gpui::Div {
-    let visual = if matches!(content, Monitor::Video(_)) {
+    let visual = if matches!(content, Monitor::Video(_) | Monitor::Document { .. }) {
         div()
             .id("video-previa")
             .group("video-previa")
@@ -2062,16 +2100,18 @@ fn program_frame(picture: &Picture, video: &Entity<VideoSurface>) -> gpui::Div {
         .rounded_md()
         .overflow_hidden();
     for layer in &picture.layers {
-        frame = frame.child(if matches!(&layer.monitor, Monitor::Video(_)) {
-            div()
-                .absolute()
-                .inset_0()
-                .opacity(layer.opacity)
-                .child(video.clone())
-                .into_any_element()
-        } else {
-            program_layer(layer)
-        });
+        frame = frame.child(
+            if matches!(&layer.monitor, Monitor::Video(_) | Monitor::Document { .. }) {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .opacity(layer.opacity)
+                    .child(video.clone())
+                    .into_any_element()
+            } else {
+                program_layer(layer)
+            },
+        );
     }
     frame
 }
@@ -2079,7 +2119,9 @@ fn program_frame(picture: &Picture, video: &Entity<VideoSurface>) -> gpui::Div {
 fn program_layer(layer: &Layer) -> AnyElement {
     let fill = match &layer.monitor {
         Monitor::Black => 0,
-        Monitor::Image(_) | Monitor::Video(_) | Monitor::Audio(_) => CANVAS,
+        Monitor::Image(_) | Monitor::Video(_) | Monitor::Audio(_) | Monitor::Document { .. } => {
+            CANVAS
+        }
         Monitor::Empty | Monitor::Slide { .. } => PANEL,
     };
     div()
@@ -2104,7 +2146,11 @@ fn widescreen(mut frame: gpui::Div) -> gpui::Div {
 
 fn frame(accent: u32, content: &Monitor) -> gpui::Div {
     let fill = match content {
-        Monitor::Black | Monitor::Image(_) | Monitor::Video(_) | Monitor::Audio(_) => CANVAS,
+        Monitor::Black
+        | Monitor::Image(_)
+        | Monitor::Video(_)
+        | Monitor::Audio(_)
+        | Monitor::Document { .. } => CANVAS,
         Monitor::Empty | Monitor::Slide { .. } => PANEL,
     };
     div()
@@ -2159,7 +2205,9 @@ fn frame_body(content: &Monitor) -> AnyElement {
                     .child("Elegí una fuente"),
             )
             .into_any_element(),
-        Monitor::Black => div().size_full().bg(rgb(0)).into_any_element(),
+        Monitor::Black | Monitor::Document { .. } => {
+            div().size_full().bg(rgb(0)).into_any_element()
+        }
         Monitor::Slide {
             title,
             group,

@@ -6,6 +6,8 @@ Al pasar el puntero por el video de **Previa** aparecen los controles de reprodu
 
 En **Fuentes → Biblias** viene instalada la Reina-Valera 1909. Puedes abrir un archivo local FSB o un SQLite de MyBible, incluido `.SQLite3.gz`. La aplicación consulta los archivos locales en modo de solo lectura. [Origen de la Reina-Valera 1909](https://github.com/develop4God/bible_versions/blob/6abc60ede9177e6cbbdb1842b785e4edb1cafbec/es/RVR1909_es.SQLite3.gz)
 
+Para presentar un PDF o una presentación `.ppt` o `.pptx`, usa **Agregar medios** y elige el archivo. Selecciona la página con **Anterior**, **Siguiente** o las flechas izquierda y derecha. **Enviar en vivo** proyecta la página preparada. PowerPoint requiere LibreOffice instalado y se presenta como páginas de PDF. Si LibreOffice está en una ubicación personalizada, configura `IH_SOFFICE` con la ruta a su ejecutable.
+
 ```powershell
 .\ih-ui.exe --data "C:\Datos\FreeShow"
 .\ih-cli.exe "C:\Datos\FreeShow" open ID_PROYECTO next snapshot
