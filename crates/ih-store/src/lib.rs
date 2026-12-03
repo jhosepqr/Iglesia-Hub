@@ -97,22 +97,32 @@
 //!
 //! # Ids y nombres
 //!
-//! `open_root` no arma el árbol. De cada show y cada biblia lee hasta el
-//! `id` y el primer `name` string no vacío del objeto de arriba (bloques de
-//! 8 KiB, y corta ahí). Un `name` `""` no corta: se sigue, porque
-//! `JSON.parse` (`files.ts:1377`) se queda con la última clave. Un `name`
-//! adentro de `slides` o de `books` no cuenta. Si el objeto trae dos `name`
-//! no vacíos en la raíz, el índice se queda con el primero y FreeShow con
-//! el último (M24). El parseo completo, en `load_show` / `load_bible`, es
-//! last-wins.
+//! `open_root` no arma el árbol. De cada show recorre las claves del objeto
+//! de arriba y se queda con el último `name` string, como `JSON.parse`
+//! (`files.ts:1377`, `parseJSON` en `files.ts:1373-1390`). Un `name` adentro
+//! de `slides` o de `books` no cuenta. La lectura es de a 8 KiB y suelta lo ya
+//! consumido. Si el archivo se corta después de un valor de la raíz, el
+//! registro igual entra (M28). El parseo completo, en `load_show` /
+//! `load_bible`, también es last-wins.
+//!
+//! Un `name` `""` que es el último gana, como `JSON.parse`. El índice no
+//! lo muestra: usa el tallo. FreeShow, al abrir (`loadShow`,
+//! `responsesMain.ts:348-353` → `parseJSON`), se queda con el vacío. Es
+//! divergencia de presentación.
+//!
+//! Decisión aprobada para un `.fsb`: el listado usa el último `name` de la
+//! raíz que aparece antes de `books` y no lee ese valor. `readBiblesFolder`
+//! (`responsesMain.ts:338-345`) lista por el archivo y no parsea. Un `name`
+//! posterior a `books` lo ve `load_bible`, que es `loadScripture`
+//! (`responsesMain.ts:311-319`) → `loadFile` → `parseJSON`
+//! (`files.ts:1373-1390`) y se queda con el último.
 //! Un par `\uD83D\uDE4C` se lee igual que el parser completo. Un surrogate
 //! suelto en el `name` no tira el id: el nombre del registro es el tallo y
 //! queda un [`ih_model::DiagnosticKind::NameFallback`].
-//! El costo es lineal en esos bytes: si `name` está antes de
-//! `slides` o de `books`, el resto del archivo no se lee. Si `name` viene
-//! después, esos bytes se saltean sin construir el modelo. La memoria extra
-//! del índice es el id y el nombre. [`DataRoot::load_show`] y
-//! [`DataRoot::load_bible`] parsean el archivo completo cuando se piden.
+//! El costo es lineal en el objeto de arriba: los valores se saltean sin
+//! construir el modelo, y la memoria extra del índice es el id y el nombre.
+//! [`DataRoot::load_show`] y [`DataRoot::load_bible`] parsean el archivo
+//! completo cuando se piden.
 //!
 //! `read_show` busca por el id de la tupla, no por el nombre del archivo.
 //! Un id vacío no entra al índice (FreeShow lo reescribiría; acá no).
@@ -155,8 +165,10 @@
 //! (`files.ts:133-139`) devuelven `[]`. Esa sección queda vacía,
 //! [`DataRoot::diagnostics`] trae el path y el error, y el resto carga.
 //! `Bibles` es el valor de `dataFolderNames.scriptures` (`files.ts:359`):
-//! no se busca una carpeta llamada `scriptures`. `open_root` devuelve
-//! `Err` solo si no se puede leer la raíz misma.
+//! no se busca una carpeta llamada `scriptures`. Si la raíz misma no se
+//! puede listar (`chmod 000`), `open_root` igual es `Ok` y el diagnóstico
+//! trae ese path. `Err` es que no exista, que no sea una carpeta, que
+//! `metadata` falle, o que el path no se pueda resolver.
 
 #![forbid(unsafe_code)]
 
