@@ -1,0 +1,24 @@
+{
+  "escenario": {
+    "name": "Escenario",
+    "disabled": false,
+    "password": "ensayo",
+    "modified": 1700000000000,
+    "settings": {
+      "color": "#111111",
+      "labels": true,
+      "resolution": { "width": 1920, "height": 1080 }
+    },
+    "items": {
+      "reloj": {
+        "type": "clock",
+        "style": "top:10px;left:10px;",
+        "align": "center",
+        "label": "Reloj",
+        "slideOffset": -1,
+        "enabled": true
+      }
+    },
+    "futureField": "queda"
+  }
+}

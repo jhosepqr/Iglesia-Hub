@@ -34,6 +34,50 @@ pub enum DiagnosticKind {
     /// El número no entra en `f64` (`34000e0040000`). El token se conserva.
     /// FreeShow lo leería como Infinity y al guardar escribiría `null`.
     NumberOutOfRange,
+    /// Dos archivos de la carpeta comparten la clave NFC + minúsculas.
+    ///
+    /// Es un aviso de Iglesia Hub. FreeShow no lo tiene: `normalizeFileNameForMatch`
+    /// (`src/electron/utils/files.ts:822`, `main`) solo se usa en `fileNamesMatch`
+    /// (`files.ts:819`), y eso solo en la búsqueda de medios perdidos
+    /// (`files.ts:923`), no al cargar shows. En Linux `A.show` y `a.show` son
+    /// dos shows válidos: los dos se listan, `read_show` los encuentra por id
+    /// y `load_show` parsea cada uno. La UI usa el id, nunca el nombre, así
+    /// que ninguno queda
+    /// inaccesible. `AmbiguousName` solo aplica a la búsqueda por nombre.
+    /// Lo escribe `ih-store` sobre el registro. El parser de un JSON no lo emite.
+    NameCollision,
+    /// El archivo está en la lista de biblias, pero `loadScripture`
+    /// (`src/electron/IPC/responsesMain.ts:311-319`, `main`) abre
+    /// `<tallo>.fsb` con la extensión en minúsculas. En este sistema de
+    /// archivos ese path no es este archivo. `readBiblesFolder`
+    /// (`responsesMain.ts:338-345`) igual lo lista. Lo escribe `ih-store`.
+    /// El parser de un JSON no lo emite.
+    ScriptureCase,
+    /// El archivo está en la lista de shows, pero `loadShowsCache`
+    /// (`src/electron/utils/files.ts:1209-1229`, `main`) y `loadShowsAsync`
+    /// (`files.ts:1269-1311`) reabren `<tallo>.show` con la extensión en
+    /// minúsculas (`files.ts:1229` y `:1311`). En este sistema de archivos
+    /// ese path no es este archivo. `loadShows` (`files.ts:1078-1087`) sí
+    /// lee el `fileName` original: es la excepción, y no es el camino de
+    /// carga normal. Lo escribe `ih-store`. El parser de un JSON no lo emite.
+    ShowCase,
+    /// El `name` del objeto de arriba no se pudo leer (un surrogate suelto
+    /// u otro escape inválido). El índice conserva el id y usa el tallo del
+    /// archivo. El parser completo rechaza el archivo
+    /// ([`crate::ParseError::Encoding`] o un error de sintaxis). Lo escribe
+    /// `ih-store`.
+    NameFallback,
+    /// El archivo empieza con BOM UTF-8 (`EF BB BF`). `readFile`
+    /// (`src/electron/utils/files.ts:49-58`, `main`) y `safeBufferToString`
+    /// (`files.ts:107-122`) hacen `buffer.toString("utf8")` y dejan
+    /// `\uFEFF` adelante. `parseJSON` (`files.ts:1373-1390`) llama
+    /// `JSON.parse` en `files.ts:1377`, que lo rechaza, y el rescate
+    /// `slice(0, indexOf("}}]") + 3)` no lo saca. FreeShow no abre el
+    /// archivo. `loadFile` (`files.ts:447-459`) usa ese `parseJSON`, y
+    /// `loadScripture` abre el `.fsb` por `loadFile`. Lo escribe
+    /// `ih-store`. El parser de `ih-model` sí quita el BOM; el store no
+    /// usa ese atajo para shows ni biblias.
+    LeadingBom,
 }
 
 /// Resultado de leer: el valor y los avisos, en ese orden de recorrido.
@@ -82,6 +126,19 @@ fn raw_message(kind: DiagnosticKind) -> &'static str {
         DiagnosticKind::RawFallback => "el token no entra en el campo; se conserva",
         DiagnosticKind::DuplicateKey => "clave duplicada; queda la última",
         DiagnosticKind::NumberOutOfRange => "el número no entra en f64; se conserva el token",
+        DiagnosticKind::NameCollision => "el nombre del archivo colisiona con otro",
+        DiagnosticKind::ScriptureCase => {
+            "loadScripture abre <tallo>.fsb en minúsculas y este archivo no es ese path"
+        }
+        DiagnosticKind::ShowCase => {
+            "loadShowsCache y loadShowsAsync reabren <tallo>.show en minúsculas y este archivo no es ese path"
+        }
+        DiagnosticKind::NameFallback => {
+            "el name no se pudo leer; el índice usa el tallo del archivo"
+        }
+        DiagnosticKind::LeadingBom => {
+            "parseJSON (files.ts:1377) rechaza el BOM UTF-8 y FreeShow no abre el archivo"
+        }
     }
 }
 
