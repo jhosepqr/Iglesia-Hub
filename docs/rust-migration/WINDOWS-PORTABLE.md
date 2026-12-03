@@ -1,6 +1,8 @@
 # Iglesia Hub · Portable para Windows x64
 
-Extrae el ZIP y abre `ih-ui.exe`. En **Abrir carpeta**, elige la carpeta de datos de FreeShow que contiene `Shows`, `Bibles` y `Config`. Para probar la migración por primera vez, usa una copia de tus datos. También puedes pasar la ruta desde PowerShell.
+Extrae el ZIP y abre `ih-ui.exe`. Usa **Agregar medios** para cargar un video, una imagen o una pista local. Para usar presentaciones y proyectos de FreeShow, ve a **Fuentes → Presentaciones → Vincular datos de FreeShow** y elige la carpeta que contiene `Shows`, `Bibles` y `Config`. Para la primera prueba con datos de FreeShow, usa una copia. También puedes pasar la ruta desde PowerShell.
+
+En **Previa**, el primer cuadro del video aparece al seleccionarlo. Usa **Reproducir previa** o **Pausar previa** para revisarlo en silencio. **Enviar en vivo** inicia el video desde el principio en Programa y abre una salida si todavía no hay una. Usa **Pantallas** para elegir un monitor. En **Fuentes → Biblias** puedes abrir un `.fsb` local para buscar y preparar versículos.
 
 ```powershell
 .\ih-ui.exe --data "C:\Datos\FreeShow"
@@ -23,7 +25,7 @@ Se instala para el usuario actual y agrega **Iglesia Hub** al menú Inicio.
 La desinstalación retira los ejecutables y deja la carpeta de datos de
 FreeShow en su ubicación original.
 
-La consola recuerda la última carpeta que elegiste con **Abrir carpeta**.
+La consola recuerda la última carpeta de datos de FreeShow que vinculaste.
 Puedes abrir otra para una sesión con `--data`, que tiene prioridad.
 
 ## Medir la latencia audiovisual con equipo físico

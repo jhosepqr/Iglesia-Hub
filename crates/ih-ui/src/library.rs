@@ -917,7 +917,7 @@ fn bible_lines(bible: &Bible) -> Vec<String> {
             let Some(chapter) = chapter.as_valid() else {
                 continue;
             };
-            let chapter_no = chapter.number.typed().copied();
+            let chapter_no = chapter.reference_number();
             let Some(verses) = chapter.verses.typed() else {
                 continue;
             };
@@ -936,7 +936,7 @@ fn bible_lines(bible: &Bible) -> Vec<String> {
                     .filter(|text| !text.is_empty())
                     .or_else(|| verse.value.typed().map(String::as_str))
                     .unwrap_or("");
-                let verse_no = verse.number.typed().copied();
+                let verse_no = verse.reference_number();
                 let line = match (chapter_no, verse_no) {
                     (Some(chapter_no), Some(verse_no)) => {
                         format!("{book_name} {chapter_no}:{verse_no} {text}")

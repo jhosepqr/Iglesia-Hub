@@ -396,6 +396,13 @@ impl ConsoleState {
         self.preview_media_index = 0;
     }
 
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
+    pub(crate) fn select_media(&mut self, index: usize) {
+        if index < self.preview_media.len() {
+            self.preview_media_index = index;
+        }
+    }
+
     #[cfg(any(
         test,
         target_os = "linux",
@@ -405,19 +412,6 @@ impl ConsoleState {
     pub(crate) fn preview_media_position(&self) -> Option<(usize, usize)> {
         let count = self.preview_media.len();
         (count > 1).then_some((self.preview_media_index + 1, count))
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
-    pub(crate) fn media_paths(&self) -> Vec<std::path::PathBuf> {
-        self.preview_media
-            .iter()
-            .filter_map(|medium| match medium {
-                Monitor::Image(path) | Monitor::Video(path) | Monitor::Audio(path) => {
-                    Some(path.clone())
-                }
-                _ => None,
-            })
-            .collect()
     }
 
     /// Saca la previa. El programa no se toca.
@@ -545,6 +539,32 @@ impl ConsoleState {
     /// Diapositiva anterior de la previa. En la primera, no se mueve.
     pub fn preview_prev(&mut self) -> bool {
         self.step(-1)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
+    pub(crate) fn preview_cues(&self) -> Vec<(String, String)> {
+        let Some(show) = self.preview.and_then(|slot| self.shows.get(slot.show)) else {
+            return Vec::new();
+        };
+        show.playback()
+            .iter()
+            .map(|slide| {
+                let first_line = slide
+                    .plain_lines()
+                    .into_iter()
+                    .find(|line| !line.trim().is_empty());
+                (slide.group.clone(), first_line.unwrap_or_default())
+            })
+            .collect()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
+    pub(crate) fn select_preview_slide(&mut self, index: usize) {
+        if let Some(slot) = &mut self.preview
+            && index < self.shows[slot.show].playback().len()
+        {
+            slot.slide = index;
+        }
     }
 
     fn step(&mut self, delta: i32) -> bool {

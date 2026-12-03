@@ -117,6 +117,29 @@ pub struct Verse {
     pub extra: IndexMap<String, JsonValue>,
 }
 
+impl Chapter {
+    #[must_use]
+    pub fn reference_number(&self) -> Option<u64> {
+        reference_number(&self.number)
+    }
+}
+
+impl Verse {
+    #[must_use]
+    pub fn reference_number(&self) -> Option<u64> {
+        reference_number(&self.number)
+    }
+}
+
+fn reference_number(field: &Open<u64>) -> Option<u64> {
+    // FreeShow's XML importers can write chapter and verse numbers as strings.
+    // Resolve them for lookup while preserving the original JSON for writes.
+    field.typed().copied().or_else(|| {
+        let text = serde_json::from_str::<String>(field.raw_json()?).ok()?;
+        text.trim().parse().ok()
+    })
+}
+
 /// Lee un `.fsb`. Acepta objeto suelto o tupla `[id, bible, ...]`.
 ///
 /// Si el objeto no trae `books`, el archivo igual abre y se reescribe igual.

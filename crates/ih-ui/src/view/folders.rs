@@ -125,12 +125,7 @@ impl Console {
                 self.editor_error = None;
                 self.import_status = None;
                 self.state.clear_preview();
-                let folder = library.folder_label();
                 self.library = library;
-                self.header.update(cx, |header, cx| {
-                    header.folder = folder;
-                    cx.notify();
-                });
             }
             Ok(None) => {}
             Err(error) => self.folder_error = Some(format!("No se pudo abrir la carpeta: {error}")),

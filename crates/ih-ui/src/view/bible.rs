@@ -4,8 +4,8 @@ use crate::{
     size::WindowSize,
 };
 use gpui::{
-    Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Render, WeakEntity, Window,
-    div, prelude::*, px, rgb,
+    Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, PathPromptOptions, Render,
+    WeakEntity, Window, div, prelude::*, px, rgb,
 };
 use std::sync::Arc;
 
@@ -21,18 +21,93 @@ pub(super) struct ScriptureWindow {
     focus: FocusHandle,
     query: String,
     results: Vec<Verse>,
-    pending: bool,
+    lookup_task: Option<gpui::Task<()>>,
     message: String,
 }
 
 impl Console {
+    pub(super) fn choose_bible(&mut self, cx: &mut Context<Self>) {
+        if self.bible_open_pending || self.folder_pending {
+            return;
+        }
+        self.bible_open_pending = true;
+        self.editor_error = None;
+        let selected = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Selecciona una Biblia .fsb".into()),
+        });
+        self.wake_stage(cx);
+        cx.spawn(async move |this, cx| {
+            let result = match selected.await {
+                Ok(Ok(Some(paths))) => match paths.into_iter().next() {
+                    Some(path) => {
+                        cx.background_executor()
+                            .spawn(async move {
+                                let path =
+                                    camino::Utf8PathBuf::from_path_buf(path).map_err(|_| {
+                                        "La ruta de la Biblia no está en UTF-8.".to_owned()
+                                    })?;
+                                if !path
+                                    .extension()
+                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("fsb"))
+                                    || !path.is_file()
+                                {
+                                    return Err("Selecciona un archivo .fsb disponible.".to_owned());
+                                }
+                                let loaded = ih_store::read_local_bible(&path)
+                                    .map_err(|error| error.to_string())?;
+                                if loaded.file.bible().as_valid().is_none() {
+                                    return Err("Biblia no válida.".to_owned());
+                                }
+                                Ok(Some(loaded))
+                            })
+                            .await
+                    }
+                    None => Ok(None),
+                },
+                Ok(Ok(None)) => Ok(None),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            let _ = this.update(cx, |console, cx| {
+                console.bible_open_pending = false;
+                match result {
+                    Ok(Some(bible)) => console.show_scripture(Arc::new(bible), cx),
+                    Ok(None) => {}
+                    Err(error) => {
+                        console.editor_error = Some(format!("No se pudo abrir la Biblia: {error}"))
+                    }
+                }
+                console.wake_stage(cx);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn open_scripture(&mut self, cx: &mut Context<Self>) {
         if self.folder_pending {
             return;
         }
+        let Some(bible) = self.library.loaded_bible().cloned() else {
+            return;
+        };
+        self.show_scripture(bible, cx);
+    }
+
+    fn show_scripture(&mut self, bible: Arc<ih_store::LoadedBible>, cx: &mut Context<Self>) {
         if let Some(handle) = self.scripture
             && handle
-                .update(cx, |scripture, window, _| {
+                .update(cx, |scripture, window, cx| {
+                    if !Arc::ptr_eq(&scripture.bible, &bible) {
+                        scripture.bible = bible.clone();
+                        scripture.query.clear();
+                        scripture.results.clear();
+                        scripture.message.clear();
+                        scripture.lookup_task = None;
+                        cx.notify();
+                    }
                     window.activate_window();
                     scripture.focus.focus(window);
                 })
@@ -40,9 +115,6 @@ impl Console {
         {
             return;
         }
-        let Some(bible) = self.library.loaded_bible().cloned() else {
-            return;
-        };
         let parent = cx.weak_entity();
         let mut options = window_options(
             WindowSize {
@@ -64,7 +136,7 @@ impl Console {
                     focus,
                     query: String::new(),
                     results: Vec::new(),
-                    pending: false,
+                    lookup_task: None,
                     message: String::new(),
                 }
             })
@@ -107,15 +179,14 @@ fn lookup(bible: &ih_model::Bible, query: &str) -> Result<Vec<Verse>, String> {
 impl ScriptureWindow {
     fn submit(&mut self, cx: &mut Context<Self>) {
         let query = self.query.trim().to_owned();
-        if self.pending || query.is_empty() {
+        if self.lookup_task.is_some() || query.is_empty() {
             return;
         }
-        self.pending = true;
         self.results.clear();
         self.message = "Buscando…".to_owned();
         let bible = self.bible.clone();
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        self.lookup_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
@@ -124,7 +195,7 @@ impl ScriptureWindow {
                 })
                 .await;
             let _ = this.update(cx, |scripture, cx| {
-                scripture.pending = false;
+                scripture.lookup_task = None;
                 match result {
                     Ok(results) => {
                         scripture.message = if results.is_empty() {
@@ -138,12 +209,11 @@ impl ScriptureWindow {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if self.pending {
+        if self.lookup_task.is_some() {
             return;
         }
         let key = &event.keystroke;

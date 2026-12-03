@@ -190,7 +190,7 @@ pub use document::{
 };
 pub use error::{DocumentKind, EntryKind, FileFailure, IoFailure, ShowId, StoreError};
 pub use paths::MAX_DOCUMENT_BYTES;
-pub use root::{DataRoot, FolderDiagnostic, open_root};
+pub use root::{DataRoot, FolderDiagnostic, open_root, read_local_bible};
 pub use search_index::{SearchHit, SearchIndex, SearchIndexError};
 
 pub use save::{SaveError, ShowDocument};

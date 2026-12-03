@@ -1,14 +1,19 @@
-use super::Console;
+use super::{CARD, Console, INK, MUTED, PREVIEW, TEXT, action_button};
 use crate::state::Monitor;
-use gpui::{Context, PathPromptOptions};
+use gpui::{AnyElement, Context, MouseDownEvent, PathPromptOptions, div, prelude::*, px, rgb};
 use std::{
-    fs::File,
+    collections::BTreeMap,
+    fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
 };
 
 impl Console {
     pub(super) fn choose_media(&mut self, cx: &mut Context<Self>) {
+        self.choose_media_paths(false, cx);
+    }
+
+    fn choose_media_paths(&mut self, folders: bool, cx: &mut Context<Self>) {
         if self.media_pending || self.folder_pending || self.projects.is_pending() {
             return;
         }
@@ -17,16 +22,29 @@ impl Console {
         self.media_notice = None;
         let epoch = self.folder_epoch;
         let selection = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Selecciona imágenes, videos, audio o una lista M3U".into()),
+            files: !folders,
+            directories: folders,
+            multiple: !folders,
+            prompt: Some(
+                if folders {
+                    "Selecciona una carpeta con medios"
+                } else {
+                    "Selecciona imágenes, videos, audio o una lista M3U"
+                }
+                .into(),
+            ),
         });
         cx.spawn(async move |this, cx| {
             let opened = match selection.await {
                 Ok(Ok(Some(paths))) if !paths.is_empty() => {
                     cx.background_executor()
-                        .spawn(async move { open_selection(paths).map(Some) })
+                        .spawn(async move {
+                            if folders {
+                                open_media_folder(&paths[0]).map(Some)
+                            } else {
+                                open_selection(paths).map(Some)
+                            }
+                        })
                         .await
                 }
                 Ok(Ok(_)) => Ok(None),
@@ -40,9 +58,10 @@ impl Console {
                 }
                 match opened {
                     Ok(Some(media)) => {
-                        console.projects.leave();
-                        console.library.clear_selection();
-                        console.state.preview_media_list(media);
+                        let index = console.session_media.len();
+                        console.session_media.extend(media);
+                        console.source_kind = None;
+                        console.select_session_media(index);
                     }
                     Ok(None) => {}
                     Err(error) => console.media_open_error = Some(error),
@@ -53,11 +72,128 @@ impl Console {
         })
         .detach();
     }
+
+    fn select_session_media(&mut self, index: usize) {
+        if !self.projects.is_pending() {
+            self.projects.leave();
+            self.library.clear_selection();
+            self.state.preview_media_list(self.session_media.clone());
+            self.state.select_media(index);
+        }
+    }
+
+    pub(super) fn media_sources(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut groups = BTreeMap::<&Path, Vec<(usize, &Path)>>::new();
+        for (index, item) in self.session_media.iter().enumerate() {
+            let Some(path) = media_path(item) else {
+                continue;
+            };
+            if let Some(parent) = path.parent() {
+                groups.entry(parent).or_default().push((index, path));
+            }
+        }
+        let selected = self
+            .state
+            .preview_media_position()
+            .map(|(position, _)| position - 1)
+            .or_else(|| {
+                (self.session_media.len() == 1
+                    && media_path(&self.state.preview_monitor()).is_some())
+                .then_some(0)
+            });
+        let list = div()
+            .id("lista-de-medios")
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .flex_1()
+            .overflow_y_scroll()
+            .when(groups.is_empty(), |list| {
+                list.child(
+                    div()
+                        .text_color(rgb(MUTED))
+                        .child("Agrega archivos o una carpeta de medios."),
+                )
+            })
+            .children(groups.into_iter().map(|(directory, paths)| {
+                let name = directory
+                    .file_name()
+                    .unwrap_or(directory.as_os_str())
+                    .to_string_lossy()
+                    .into_owned();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_color(rgb(MUTED))
+                            .text_size(px(12.))
+                            .truncate()
+                            .child(name),
+                    )
+                    .children(paths.into_iter().map(|(index, path)| {
+                        let label = path
+                            .file_name()
+                            .unwrap_or(path.as_os_str())
+                            .to_string_lossy()
+                            .into_owned();
+                        let (fill, ink) = if selected == Some(index) {
+                            (PREVIEW, INK)
+                        } else {
+                            (CARD, TEXT)
+                        };
+                        action_button(
+                            ("medio-local", index),
+                            label,
+                            fill,
+                            ink,
+                            cx.listener(move |console, _: &MouseDownEvent, window, cx| {
+                                console.select_session_media(index);
+                                console.focus.focus(window);
+                                console.wake_stage(cx);
+                            }),
+                        )
+                    }))
+            }));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(7.))
+            .flex_1()
+            .min_h(px(0.))
+            .child(list)
+            .child(action_button(
+                "carpeta-de-medios",
+                "Agregar carpeta de medios",
+                CARD,
+                TEXT,
+                cx.listener(|console, _: &MouseDownEvent, _, cx| {
+                    console.choose_media_paths(true, cx)
+                }),
+            ))
+            .when(self.session_media.len() > 1, |panel| {
+                panel.child(action_button(
+                    "guardar-lista-medios",
+                    "Guardar lista M3U",
+                    CARD,
+                    TEXT,
+                    cx.listener(|console, _: &MouseDownEvent, _, cx| console.save_media_list(cx)),
+                ))
+            })
+            .into_any_element()
+    }
+
     pub(super) fn save_media_list(&mut self, cx: &mut Context<Self>) {
         if self.media_pending {
             return;
         }
-        let paths = self.state.media_paths();
+        let paths: Vec<_> = self
+            .session_media
+            .iter()
+            .filter_map(media_path)
+            .map(Path::to_path_buf)
+            .collect();
         if paths.len() < 2 {
             return;
         }
@@ -95,6 +231,30 @@ impl Console {
         })
         .detach();
     }
+}
+
+fn media_path(item: &Monitor) -> Option<&Path> {
+    match item {
+        Monitor::Image(path) | Monitor::Video(path) | Monitor::Audio(path) => Some(path),
+        _ => None,
+    }
+}
+
+fn open_media_folder(path: &Path) -> Result<Vec<Monitor>, String> {
+    let mut paths = fs::read_dir(path)
+        .map_err(|e| format!("No se pudo abrir la carpeta de medios: {e}"))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("No se pudo leer la carpeta de medios: {e}"))?;
+    paths.sort();
+    let media: Vec<_> = paths
+        .into_iter()
+        .filter_map(|path| classify(path).ok())
+        .collect();
+    if media.is_empty() {
+        return Err("La carpeta no contiene imágenes, videos o audios compatibles.".to_owned());
+    }
+    Ok(media)
 }
 
 fn open_selection(paths: Vec<PathBuf>) -> Result<Vec<Monitor>, String> {

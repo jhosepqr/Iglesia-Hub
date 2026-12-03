@@ -54,7 +54,7 @@ pub fn verse<'a>(
         .into_iter()
         .flatten()
         .filter_map(Lenient::as_valid)
-        .find(|record| record.number.typed() == Some(&chapter))
+        .find(|record| record.reference_number() == Some(chapter))
         .ok_or(ReferenceError::Chapter(chapter))?;
     chapter_record
         .verses
@@ -62,7 +62,7 @@ pub fn verse<'a>(
         .into_iter()
         .flatten()
         .filter_map(Lenient::as_valid)
-        .find(|record| record.number.typed() == Some(&verse))
+        .find(|record| record.reference_number() == Some(verse))
         .and_then(verse_text)
         .ok_or(ReferenceError::Verse(verse))
 }
@@ -97,7 +97,7 @@ pub fn search<'a>(bible: &'a Bible, query: &str) -> Vec<Match<'a>> {
             .flatten()
             .filter_map(Lenient::as_valid)
         {
-            let Some(&number) = chapter.number.typed() else {
+            let Some(number) = chapter.reference_number() else {
                 continue;
             };
             for verse in chapter
@@ -107,7 +107,7 @@ pub fn search<'a>(bible: &'a Bible, query: &str) -> Vec<Match<'a>> {
                 .flatten()
                 .filter_map(Lenient::as_valid)
             {
-                if let (Some(&verse), Some(text)) = (verse.number.typed(), verse_text(verse))
+                if let (Some(verse), Some(text)) = (verse.reference_number(), verse_text(verse))
                     && normalized(text).contains(&query)
                 {
                     found.push(Match {
@@ -136,4 +136,26 @@ fn normalized(text: &str) -> String {
         .filter(|&letter| !is_combining_mark(letter))
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn resolves_numbers_as_strings_and_integers_from_fsb() {
+        let file = ih_model::parse_bible(include_bytes!(
+            "../../../qa-fixtures/freeshow-real/FreeShow/Bibles/RV1909 muestra.fsb"
+        ))
+        .unwrap()
+        .value;
+        let bible = file.bible().as_valid().unwrap();
+        assert_eq!(
+            super::verse(bible, "Genesis", 1, 3).unwrap(),
+            "Y dijo Dios: Sea la luz: y fué la luz."
+        );
+        assert!(
+            super::search(bible, "sea la luz")
+                .iter()
+                .any(|verse| verse.chapter == 1 && verse.verse == 3)
+        );
+    }
 }

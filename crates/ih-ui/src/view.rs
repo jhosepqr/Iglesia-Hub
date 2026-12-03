@@ -28,11 +28,12 @@ mod editor;
 mod folders;
 mod imports;
 mod media;
+mod preview;
 mod projects;
 use crate::size::{WindowMode, WindowSize};
 use crate::state::{
-    ConsoleState, Layer, METER_BAR_PX, METER_TICK, Mixer, Monitor, Picture, drag_follows,
-    format_db, grab_after, meter_bar_px, meter_bars_moved,
+    ConsoleState, Layer, METER_BAR_PX, METER_TICK, Mixer, Monitor, Picture, format_db,
+    meter_bar_px, meter_bars_moved,
 };
 use editor::EditorWindow;
 use projects::ProjectPanel;
@@ -47,12 +48,12 @@ const PREVIEW: u32 = 0x7bd9e8;
 const PROGRAM: u32 = 0xff817e;
 const INK: u32 = 0x12141a;
 
-const TRACK: f32 = METER_BAR_PX;
+const TRACK: f32 = 68.0;
 
 /// Alto de los tres faders: dos líneas de 18, tres separaciones de 8, la
 /// pista y el botón de 44. El cache usa este alto fijo: en un acierto GPUI
 /// no vuelve a medir el contenido.
-const FADER_COL_H: f32 = 18.0 + 8.0 + 18.0 + 8.0 + TRACK + 8.0 + 44.0;
+const FADER_COL_H: f32 = 14.0 + 4.0 + TRACK;
 
 struct ProjectionOutput {
     window: WindowHandle<Projection>,
@@ -73,6 +74,7 @@ pub struct Console {
     choosing_display: bool,
     editor: Option<WindowHandle<EditorWindow>>,
     scripture: Option<WindowHandle<bible::ScriptureWindow>>,
+    bible_open_pending: bool,
     editor_error: Option<String>,
     output_error: Option<String>,
     media_pending: bool,
@@ -81,6 +83,9 @@ pub struct Console {
     video: Option<gpui::Task<()>>,
     video_frame: Option<Arc<gpui::RenderImage>>,
     program_video: Entity<VideoSurface>,
+    preview_video: preview::PreviewVideo,
+    preview_surface: Entity<VideoSurface>,
+    session_media: Vec<Monitor>,
     source_kind: Option<ItemKind>,
     video_error: Option<String>,
     audio: Option<gpui::Task<()>>,
@@ -100,19 +105,23 @@ pub struct Console {
     search_result: Option<Result<HashSet<String>, String>>,
     armed: bool,
     started: Instant,
-    grab: Option<usize>,
+    grab: Option<(usize, Bounds<Pixels>)>,
     header: Entity<Header>,
     board: Entity<Board>,
+    sources: Entity<Sources>,
     faders: Entity<Faders>,
     meter: Entity<Vu>,
 }
 
 struct Header {
-    folder: String,
     console: WeakEntity<Console>,
 }
 
 struct Board {
+    console: WeakEntity<Console>,
+}
+
+struct Sources {
     console: WeakEntity<Console>,
 }
 
@@ -239,11 +248,9 @@ fn open_library(data: Option<Utf8PathBuf>) -> Library {
 impl Console {
     fn new(cx: &mut Context<Self>, muted: bool, data: Option<Utf8PathBuf>) -> Self {
         let library = open_library(data);
-        let folder = library.folder_label();
         let projects = ProjectPanel::new(library.project_choices());
         let console = cx.weak_entity();
         let header = cx.new(|_| Header {
-            folder,
             console: console.clone(),
         });
         let board = cx.new(|_| Board {
@@ -360,10 +367,14 @@ impl Console {
             video: None,
             video_frame: None,
             program_video: cx.new(|_| VideoSurface::default()),
+            preview_video: preview::PreviewVideo::default(),
+            preview_surface: cx.new(|_| VideoSurface::default()),
+            session_media: Vec::new(),
             source_kind: None,
             video_error: None,
             editor: None,
             scripture: None,
+            bible_open_pending: false,
             editor_error: None,
             output_error: None,
             audio: None,
@@ -386,6 +397,10 @@ impl Console {
             grab: None,
             header,
             board,
+            sources: {
+                let console = cx.weak_entity();
+                cx.new(|_| Sources { console })
+            },
             faders,
             meter,
         }
@@ -415,7 +430,9 @@ impl Console {
                                     console.state.preview_next();
                                 }
                             }
-                            ih_net::Action::Take => console.take_preview(cx),
+                            ih_net::Action::Take => {
+                                console.take_preview(cx);
+                            }
                             ih_net::Action::Black => console.clear_program(),
                         }
                         console.wake_stage(cx);
@@ -442,6 +459,8 @@ impl Console {
             (at.y - bounds.origin.y) / height
         };
         self.state.set_fader(index, Mixer::level_from_track(ratio));
+        self.track_gain
+            .set(self.state.mixer().channels()[0].effective());
     }
 
     fn arm(&mut self, window: &mut Window) {
@@ -463,6 +482,7 @@ impl Console {
             return;
         }
         if key.key == "f" && key.modifiers.control && self.library.data_path().is_some() {
+            self.source_kind = Some(ItemKind::Show);
             self.search_focus.focus(window);
             self.wake_stage(cx);
             cx.stop_propagation();
@@ -648,15 +668,28 @@ impl Console {
     }
 
     fn on_take(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.take_preview(cx);
+        self.outputs
+            .retain(|output| output.window.update(cx, |_, _, _| ()).is_ok());
+        if self.take_preview(cx) && self.outputs.is_empty() {
+            let console_display = window.display(cx).map(|display| display.id());
+            let external = cx
+                .displays()
+                .into_iter()
+                .find(|display| Some(display.id()) != console_display && console_display.is_some())
+                .map(|display| display.id());
+            self.open_output(false, external, cx);
+        }
         self.focus.focus(window);
         self.wake_stage(cx);
         cx.notify();
     }
 
-    fn take_preview(&mut self, cx: &mut Context<Self>) {
+    fn take_preview(&mut self, cx: &mut Context<Self>) -> bool {
         if self.projects.is_pending() || !self.state.take_at(self.elapsed()) {
-            return;
+            return false;
+        }
+        if self.preview_video.playing {
+            self.toggle_video_preview(cx);
         }
         if self.projects.is_active() {
             self.library.clear_aired();
@@ -695,14 +728,8 @@ impl Console {
                     if this
                         .update(cx, |console, cx| match update {
                             Some(ih_media::VideoUpdate::Frame(bytes)) => {
-                                if let Some(image) = image::RgbaImage::from_raw(
-                                    ih_media::WIDTH,
-                                    ih_media::HEIGHT,
-                                    bytes.to_vec(),
-                                ) {
-                                    console.video_frame = Some(Arc::new(gpui::RenderImage::new([
-                                        image::Frame::new(image),
-                                    ])));
+                                if let Some(frame) = video_image(&bytes) {
+                                    console.video_frame = Some(frame);
                                     console.wake_outputs(cx);
                                 }
                             }
@@ -763,6 +790,7 @@ impl Console {
                 }
             }));
         }
+        true
     }
 
     fn video_failed(&mut self, error: String, cx: &mut Context<Self>) {
@@ -909,8 +937,10 @@ impl Console {
         cx.notify();
     }
 
-    fn wake_stage(&self, cx: &mut Context<Self>) {
+    fn wake_stage(&mut self, cx: &mut Context<Self>) {
+        self.sync_video_preview(cx);
         self.board.update(cx, |_, cx| cx.notify());
+        self.sources.update(cx, |_, cx| cx.notify());
         if let Some(remote) = &self.remote {
             remote.update(remote_stage(&self.state));
         }
@@ -941,6 +971,11 @@ impl Console {
             .set(self.state.mixer().channels()[0].effective());
         self.faders.update(cx, |_, cx| cx.notify());
     }
+}
+
+fn video_image(bytes: &[u8]) -> Option<Arc<gpui::RenderImage>> {
+    let image = image::RgbaImage::from_raw(ih_media::WIDTH, ih_media::HEIGHT, bytes.to_vec())?;
+    Some(Arc::new(gpui::RenderImage::new([image::Frame::new(image)])))
 }
 
 fn remote_stage(state: &ConsoleState) -> ih_net::Stage {
@@ -1076,10 +1111,42 @@ impl Render for Console {
         self.meter.update(cx, |vu, cx| vu.set_active(playing, cx));
         let header = AnyView::from(self.header.clone()).cached(header_cache_style());
         let stage = AnyView::from(self.board.clone()).cached(stage_cache_style());
-        let audio = self.audio_column();
+        let sources = AnyView::from(self.sources.clone()).cached(stage_cache_style());
+        let sidebar = div()
+            .w(px(320.))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .min_h(px(0.))
+            .gap(px(10.))
+            .child(sources)
+            .child(self.audio_column());
         div()
             .id("consola")
             .track_focus(&self.focus)
+            .capture_any_mouse_down(cx.listener(|console, event: &MouseDownEvent, _, _| {
+                if event.button == MouseButton::Left {
+                    console.grab = None;
+                }
+            }))
+            .on_mouse_move(cx.listener(|console, event: &MouseMoveEvent, _, cx| {
+                if let Some((index, bounds)) = console.grab {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        console.drag_fader(index, &bounds, event.position);
+                        console.wake_faders(cx);
+                    } else {
+                        console.grab = None;
+                    }
+                }
+            }))
+            .capture_any_mouse_up(cx.listener(|console, event: &MouseUpEvent, _, cx| {
+                if event.button == MouseButton::Left
+                    && let Some((index, bounds)) = console.grab.take()
+                {
+                    console.drag_fader(index, &bounds, event.position);
+                    console.wake_faders(cx);
+                }
+            }))
             .on_key_down(cx.listener(|console, event: &KeyDownEvent, window, cx| {
                 console.on_key(event, window, cx);
             }))
@@ -1099,7 +1166,7 @@ impl Render for Console {
                     .gap(px(14.))
                     .p(px(16.))
                     .child(stage)
-                    .child(audio),
+                    .child(sidebar),
             )
     }
 }
@@ -1125,29 +1192,10 @@ impl Render for Header {
                     .flex_shrink_0()
                     .child("Iglesia Hub"),
             )
-            .child(
-                div()
-                    .text_size(px(14.))
-                    .text_color(rgb(MUTED))
-                    .min_w(px(0.))
-                    .flex_1()
-                    .truncate()
-                    .child(self.folder.clone()),
-            )
-            .child(action_button(
-                "abrir-carpeta",
-                "Abrir carpeta",
-                CARD,
-                TEXT,
-                cx.listener(|header, _: &MouseDownEvent, _, cx| {
-                    let _ = header
-                        .console
-                        .update(cx, |console, cx| console.choose_folder(cx));
-                }),
-            ))
+            .child(div().flex_1())
             .child(action_button(
                 "abrir-medio",
-                "Abrir medio",
+                "Agregar medios",
                 CARD,
                 TEXT,
                 cx.listener(|header, _: &MouseDownEvent, _, cx| {
@@ -1161,42 +1209,77 @@ impl Render for Header {
 
 impl Console {
     fn stage(&self, now: Duration, cx: &mut Context<Self>) -> AnyElement {
-        let preview = monitor("Previa", PREVIEW, &self.state.preview_monitor());
+        let source = self.state.preview_monitor();
+        let mut preview = monitor(&source, &self.preview_surface);
+        if let Monitor::Video(path) = &source {
+            let label = if self.preview_video.playing {
+                "Pausar previa"
+            } else if self.preview_video.finished {
+                "Reproducir de nuevo"
+            } else {
+                "Reproducir previa"
+            };
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            preview = preview.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(action_button(
+                        "play-previa",
+                        label,
+                        CARD,
+                        TEXT,
+                        cx.listener(|console, _: &MouseDownEvent, _, cx| {
+                            console.toggle_video_preview(cx)
+                        }),
+                    ))
+                    .child(div().text_color(rgb(MUTED)).child("Sin sonido"))
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .text_color(rgb(MUTED))
+                            .truncate()
+                            .child(name),
+                    ),
+            );
+            if let Some(error) = &self.preview_video.error {
+                preview = preview.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
+            }
+        }
         let program = program_monitor(&self.state.picture(now), &self.program_video);
-        let cards = self.cards(cx);
-        let navigation = match self.state.preview_media_position() {
-            Some((index, count)) => format!("Medio {index} de {count} · ← y → cambian de archivo"),
-            None => "← y → cambian la diapositiva de la previa".to_owned(),
-        };
         let mut column = div()
+            .id("mesa")
             .flex()
             .flex_col()
             .size_full()
             .min_w(px(0.))
             .gap(px(12.))
+            .overflow_y_scroll()
             .child(
                 div()
                     .flex()
                     .flex_row()
+                    .items_start()
                     .gap(px(12.))
                     .child(preview)
                     .child(program),
             )
-            .child(self.actions(cx))
-            .child(
+            .child(self.actions(cx));
+        if let Some(cues) = self.slide_cues(cx) {
+            column = column.child(cues);
+        }
+        if let Some((index, count)) = self.state.preview_media_position() {
+            column = column.child(
                 div()
-                    .text_size(px(14.))
                     .text_color(rgb(MUTED))
-                    .child(navigation),
+                    .child(format!("Medio {index} de {count} · ← →")),
             );
-        if self.state.preview_media_position().is_some() {
-            column = column.child(action_button(
-                "guardar-lista-medios",
-                "Guardar lista",
-                CARD,
-                TEXT,
-                cx.listener(|console, _: &MouseDownEvent, _, cx| console.save_media_list(cx)),
-            ));
         }
         if let Some(notice) = &self.media_notice {
             column = column.child(div().text_color(rgb(MUTED)).child(notice.clone()));
@@ -1217,77 +1300,83 @@ impl Console {
         {
             column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
         }
-        if let Some(remote) = &self.remote {
-            column = column.child(
-                div()
-                    .text_color(rgb(MUTED))
-                    .child(format!("Control web · http://{}", remote.address())),
-            );
-            if let Some(url) = remote.pairing_url() {
-                let stage_url = remote.stage_url();
-                column = column.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(12.))
-                        .child(action_button(
-                            "copiar-enlace-escenario",
-                            "Copiar enlace de escenario",
-                            CARD,
-                            TEXT,
-                            move |_: &MouseDownEvent, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                    stage_url.clone(),
-                                ));
-                            },
-                        ))
-                        .child(action_button(
-                            "copiar-enlace-control",
-                            "Copiar enlace de control",
-                            CARD,
-                            TEXT,
-                            move |_: &MouseDownEvent, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
-                            },
-                        )),
-                );
-            }
-        }
-        if let Some(error) = &self.remote_error {
-            column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
-        }
-        if let Some(osc) = &self.osc {
-            column = column.child(
-                div()
-                    .text_color(rgb(MUTED))
-                    .child(format!("Control OSC · 127.0.0.1:{} (UDP)", osc.port())),
-            );
-        }
-        if let Some(error) = &self.osc_error {
-            column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
-        }
-        #[cfg(windows)]
-        match &self.midi {
-            Ok(Some(midi)) => {
+        if self.choosing_display {
+            if let Some(remote) = &self.remote {
                 column = column.child(
                     div()
                         .text_color(rgb(MUTED))
-                        .child(format!("Control MIDI · {}", midi.name())),
+                        .child(format!("Control web · http://{}", remote.address())),
                 );
+                if let Some(url) = remote.pairing_url() {
+                    let stage_url = remote.stage_url();
+                    column = column.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(12.))
+                            .child(action_button(
+                                "copiar-enlace-escenario",
+                                "Copiar enlace de escenario",
+                                CARD,
+                                TEXT,
+                                move |_: &MouseDownEvent, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        stage_url.clone(),
+                                    ));
+                                },
+                            ))
+                            .child(action_button(
+                                "copiar-enlace-control",
+                                "Copiar enlace de control",
+                                CARD,
+                                TEXT,
+                                move |_: &MouseDownEvent, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        url.clone(),
+                                    ));
+                                },
+                            )),
+                    );
+                }
             }
-            Err(error) => {
+            if let Some(error) = &self.remote_error {
+                column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
+            }
+            if let Some(osc) = &self.osc {
                 column = column.child(
                     div()
-                        .text_color(rgb(PROGRAM))
-                        .child(format!("No se pudo iniciar el control MIDI: {error}")),
+                        .text_color(rgb(MUTED))
+                        .child(format!("Control OSC · 127.0.0.1:{} (UDP)", osc.port())),
                 );
             }
-            Ok(None) => {}
+            if let Some(error) = &self.osc_error {
+                column = column.child(div().text_color(rgb(PROGRAM)).child(error.clone()));
+            }
+            #[cfg(windows)]
+            match &self.midi {
+                Ok(Some(midi)) => {
+                    column = column.child(
+                        div()
+                            .text_color(rgb(MUTED))
+                            .child(format!("Control MIDI · {}", midi.name())),
+                    );
+                }
+                Err(error) => {
+                    column = column.child(
+                        div()
+                            .text_color(rgb(PROGRAM))
+                            .child(format!("No se pudo iniciar el control MIDI: {error}")),
+                    );
+                }
+                Ok(None) => {}
+            }
         }
-        if let Some(banner) = self.banner(cx) {
-            column = column.child(banner);
-        }
+        column.into_any_element()
+    }
+
+    fn sources(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut library = div()
+            .size_full()
             .flex()
             .flex_col()
             .flex_1()
@@ -1298,14 +1387,15 @@ impl Console {
             .border_1()
             .border_color(rgb(LINE))
             .bg(rgb(PANEL));
-        let mut tabs = div().flex().flex_wrap().items_center().gap(px(8.)).child(
+        library = library.child(
             div()
                 .text_size(px(16.))
                 .font_weight(gpui::FontWeight::BOLD)
-                .child("Biblioteca"),
+                .child("Fuentes"),
         );
+        let mut tabs = div().flex().flex_wrap().items_center().gap(px(4.));
         for (index, (kind, label)) in [
-            (None, "Todas"),
+            (None, "Medios"),
             (Some(ItemKind::Show), "Presentaciones"),
             (Some(ItemKind::Bible), "Biblias"),
         ]
@@ -1333,13 +1423,40 @@ impl Console {
             ));
         }
         library = library.child(tabs);
-        if self.library.data_path().is_some() {
+        if self.source_kind.is_none() {
+            return library.child(self.media_sources(cx)).into_any_element();
+        }
+        if self.source_kind == Some(ItemKind::Bible) {
+            library = library.child(action_button(
+                "abrir-biblia-local",
+                if self.bible_open_pending {
+                    "Abriendo Biblia…"
+                } else {
+                    "Abrir archivo bíblico (.fsb)"
+                },
+                CARD,
+                TEXT,
+                cx.listener(|console, _: &MouseDownEvent, _, cx| console.choose_bible(cx)),
+            ));
+        }
+        if self.library.data_path().is_none() {
+            let help = if self.source_kind == Some(ItemKind::Bible) {
+                "Puedes abrir una Biblia local o vincular las versiones de FreeShow."
+            } else {
+                "Vincula tus datos de FreeShow para ver tus presentaciones y proyectos."
+            };
+            return library
+                .child(div().text_color(rgb(MUTED)).child(help))
+                .child(self.link_library_button(cx))
+                .into_any_element();
+        }
+        if self.source_kind == Some(ItemKind::Show) {
             library = library.child(self.search_bar(cx));
             if let Some(status) = &self.import_status {
                 library = library.child(div().text_color(rgb(MUTED)).child(status.clone()));
             }
         }
-        if self.library.loaded_show_id().is_some() {
+        if self.source_kind == Some(ItemKind::Show) && self.library.loaded_show_id().is_some() {
             library = library.child(action_button(
                 "editar-show",
                 "Editar presentación",
@@ -1348,7 +1465,7 @@ impl Console {
                 cx.listener(|console, _: &MouseDownEvent, _, cx| console.open_editor(cx)),
             ));
         }
-        if !self.projects.is_active() {
+        if self.source_kind == Some(ItemKind::Show) && !self.projects.is_active() {
             let layouts = self.library.show_layout_choices();
             if layouts.len() > 1 {
                 let mut choices = div().flex().flex_wrap().gap(px(12.));
@@ -1372,7 +1489,7 @@ impl Console {
                 library = library.child(div().child("Orden de la previa").child(choices));
             }
         }
-        if self.library.loaded_bible().is_some() {
+        if self.source_kind == Some(ItemKind::Bible) && self.library.loaded_bible().is_some() {
             library = library.child(action_button(
                 "consulta-biblia",
                 "Consultar Biblia",
@@ -1381,10 +1498,87 @@ impl Console {
                 cx.listener(|console, _: &MouseDownEvent, _, cx| console.open_scripture(cx)),
             ));
         }
-        if let Some(panel) = self.project_panel(cx) {
+        if self.source_kind == Some(ItemKind::Show)
+            && let Some(panel) = self.project_panel(cx)
+        {
             library = library.child(panel);
         }
-        column.child(library.child(cards)).into_any_element()
+        if let Some(banner) = self.banner(cx) {
+            library = library.child(banner);
+        }
+        library
+            .child(self.cards(cx))
+            .child(self.link_library_button(cx))
+            .into_any_element()
+    }
+
+    fn slide_cues(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let slot = self.state.preview_slot()?;
+        let cues = self.state.preview_cues();
+        (cues.len() > 1).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(div().text_color(rgb(MUTED)).child(format!(
+                    "Diapositiva {} de {}",
+                    slot.slide + 1,
+                    cues.len()
+                )))
+                .child(div().flex().flex_wrap().gap(px(6.)).children(
+                    cues.into_iter().enumerate().map(|(index, (group, text))| {
+                        let selected = slot.slide == index;
+                        let label = if text.is_empty() { group.clone() } else { text };
+                        div()
+                            .id(("diapositiva-previa", index))
+                            .w(px(170.))
+                            .p(px(9.))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(if selected { PREVIEW } else { LINE }))
+                            .bg(rgb(PANEL))
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(MUTED))
+                                    .truncate()
+                                    .child(format!("{}  {}", index + 1, group)),
+                            )
+                            .child(div().truncate().child(label))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |console, event: &MouseDownEvent, window, cx| {
+                                    console.state.select_preview_slide(index);
+                                    if event.click_count >= 2 {
+                                        console.on_take(window, cx);
+                                    } else {
+                                        console.focus.focus(window);
+                                        console.wake_stage(cx);
+                                    }
+                                }),
+                            )
+                    }),
+                ))
+                .into_any_element()
+        })
+    }
+
+    fn link_library_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let label = if self.folder_pending {
+            "Abriendo datos de FreeShow…".to_owned()
+        } else if self.library.data_path().is_some() {
+            format!("Cambiar datos · {}", self.library.folder_label())
+        } else {
+            "Vincular datos de FreeShow".to_owned()
+        };
+        action_button(
+            "abrir-carpeta",
+            label,
+            CARD,
+            TEXT,
+            cx.listener(|console, _: &MouseDownEvent, _, cx| console.choose_folder(cx)),
+        )
     }
 
     fn banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1392,7 +1586,11 @@ impl Console {
         if banner.notices().is_empty() {
             return None;
         }
-        let summary = banner.summary();
+        let summary = if banner.expanded() {
+            "Ocultar detalles de importación".to_owned()
+        } else {
+            format!("Ver detalles de importación · {}", banner.summary())
+        };
         let accent = if banner.has_error() { PROGRAM } else { PREVIEW };
         let lines: Vec<String> = if banner.expanded() {
             banner
@@ -1410,27 +1608,26 @@ impl Console {
         let mut row = div()
             .id("avisos")
             .w_full()
-            .min_h(px(56.))
-            .p(px(16.))
+            .max_h(px(120.))
+            .overflow_y_scroll()
+            .p(px(6.))
             .flex()
             .flex_col()
             .gap(px(8.))
             .bg(rgb(PANEL))
-            .border_2()
-            .border_color(rgb(accent))
             .rounded_md()
             .cursor_pointer()
             .child(
                 div()
-                    .text_size(px(28.))
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_size(px(12.))
+                    .text_color(rgb(accent))
                     .child(summary),
             );
         for (index, line) in lines.into_iter().enumerate() {
             row = row.child(
                 div()
                     .id(("aviso", index))
-                    .text_size(px(18.))
+                    .text_size(px(12.))
                     .text_color(rgb(TEXT))
                     .child(line),
             );
@@ -1458,46 +1655,35 @@ impl Console {
             .gap(px(16.))
             .child(action_button(
                 "mandar",
-                "Mandar a programa",
+                "Enviar en vivo",
                 PREVIEW,
                 INK,
                 cx.listener(|console, _: &MouseDownEvent, window, cx| {
                     console.on_take(window, cx);
                 }),
             ))
-            .child(action_button(
-                "proyectar",
-                "Proyección",
-                CARD,
-                TEXT,
-                cx.listener(|console, _: &MouseDownEvent, _, cx| {
-                    console.open_output(false, None, cx)
-                }),
-            ))
-            .child(action_button(
-                "negro",
-                "Negro/Limpiar",
-                CARD,
-                PROGRAM,
-                cx.listener(|console, _: &MouseDownEvent, window, cx| {
-                    console.on_clear(window, cx);
-                }),
-            ));
+            .when(
+                !matches!(self.state.program_monitor(), Monitor::Black),
+                |row| {
+                    row.child(action_button(
+                        "negro",
+                        "Dejar pantalla en negro",
+                        CARD,
+                        PROGRAM,
+                        cx.listener(|console, _: &MouseDownEvent, window, cx| {
+                            console.on_clear(window, cx);
+                        }),
+                    ))
+                },
+            );
         let mut row = row;
-        if !self.outputs.is_empty() {
-            row = row.child(action_button(
-                "otra-proyeccion",
-                "Otra salida",
-                CARD,
-                TEXT,
-                cx.listener(|console, _: &MouseDownEvent, _, cx| {
-                    console.open_output(true, None, cx)
-                }),
-            ));
-        }
         row = row.child(action_button(
             "elegir-monitor",
-            "Elegir monitor",
+            if self.choosing_display {
+                "Cerrar ajustes de pantalla"
+            } else {
+                "Pantallas"
+            },
             CARD,
             TEXT,
             cx.listener(|console, _: &MouseDownEvent, _, cx| {
@@ -1509,7 +1695,26 @@ impl Console {
         let mut content = div().flex().flex_col().gap(px(12.)).child(row);
         if self.choosing_display {
             let displays = cx.displays();
-            let mut choices = div().flex().flex_wrap().gap(px(12.));
+            let mut choices = div().flex().flex_wrap().gap(px(8.)).child(action_button(
+                "proyectar",
+                "Abrir ventana de salida",
+                CARD,
+                TEXT,
+                cx.listener(|console, _: &MouseDownEvent, _, cx| {
+                    console.open_output(false, None, cx)
+                }),
+            ));
+            if !self.outputs.is_empty() {
+                choices = choices.child(action_button(
+                    "otra-proyeccion",
+                    "Agregar otra salida",
+                    CARD,
+                    TEXT,
+                    cx.listener(|console, _: &MouseDownEvent, _, cx| {
+                        console.open_output(true, None, cx)
+                    }),
+                ));
+            }
             for (index, display) in displays.into_iter().enumerate() {
                 let id = display.id();
                 let bounds = display.bounds();
@@ -1541,19 +1746,18 @@ impl Console {
             self.search_text.clone()
         };
         let status = if self.search_pending {
-            "Buscando…".to_owned()
+            Some("Buscando…".to_owned())
         } else {
-            match &self.search_result {
-                Some(Ok(hits)) if hits.is_empty() => "Sin presentaciones coincidentes".to_owned(),
-                Some(Ok(hits)) => format!("Coincidencias: {}", hits.len()),
-                Some(Err(error)) => format!("No se pudo buscar: {error}"),
-                None => "Ctrl+F para enfocar · Esc para mostrar todo".to_owned(),
-            }
+            self.search_result.as_ref().map(|result| match result {
+                Ok(hits) if hits.is_empty() => "Sin presentaciones coincidentes".to_owned(),
+                Ok(hits) => format!("{} coincidencias", hits.len()),
+                Err(error) => format!("No se pudo buscar: {error}"),
+            })
         };
-        div()
+        let search = div()
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(px(5.))
             .child(
                 div()
                     .id("consulta-biblioteca")
@@ -1573,7 +1777,7 @@ impl Console {
                             console.wake_stage(cx);
                         }),
                     )
-                    .child(label),
+                    .child(div().truncate().child(label)),
             )
             .child(action_button(
                 "buscar-biblioteca",
@@ -1584,14 +1788,16 @@ impl Console {
                     console.search_focus.focus(window);
                     console.submit_search(cx);
                 }),
-            ))
-            .child(
-                div()
-                    .max_w(px(190.))
-                    .text_size(px(14.))
-                    .text_color(rgb(MUTED))
-                    .child(status),
-            )
+            ));
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(5.))
+            .child(search.w_full())
+            .when_some(status, |panel, message| {
+                panel.child(div().text_color(rgb(MUTED)).child(message))
+            })
             .child(action_button(
                 "importar-letra",
                 "Importar letra",
@@ -1658,15 +1864,7 @@ impl Console {
                     },
                 ))
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_start()
-                    .gap(px(16.))
-                    .children(cards),
-            )
+            .child(div().flex().flex_col().gap(px(5.)).children(cards))
             .into_any_element()
     }
 
@@ -1683,8 +1881,8 @@ impl Console {
         let border = if selected { PREVIEW } else { LINE };
         let mut card = div()
             .id(("fuente", index))
-            .w(px(205.))
-            .min_h(px(77.))
+            .w_full()
+            .min_h(px(48.))
             .flex_shrink_0()
             .p(px(10.))
             .gap(px(3.))
@@ -1780,7 +1978,19 @@ fn action_button(
         .into_any_element()
 }
 
-fn monitor(label: &'static str, accent: u32, content: &Monitor) -> AnyElement {
+fn monitor(content: &Monitor, video: &Entity<VideoSurface>) -> gpui::Div {
+    let visual = if matches!(content, Monitor::Video(_)) {
+        div()
+            .relative()
+            .bg(rgb(CANVAS))
+            .border_1()
+            .border_color(rgb(PREVIEW))
+            .rounded_md()
+            .overflow_hidden()
+            .child(div().absolute().inset_0().child(video.clone()))
+    } else {
+        frame(PREVIEW, content)
+    };
     div()
         .flex()
         .flex_col()
@@ -1789,13 +1999,12 @@ fn monitor(label: &'static str, accent: u32, content: &Monitor) -> AnyElement {
         .gap(px(6.))
         .child(
             div()
-                .text_size(px(16.))
+                .text_size(px(15.))
                 .font_weight(gpui::FontWeight::BOLD)
-                .text_color(rgb(accent))
-                .child(label),
+                .text_color(rgb(PREVIEW))
+                .child("Previa"),
         )
-        .child(widescreen(frame(accent, content)))
-        .into_any_element()
+        .child(widescreen(visual))
 }
 
 fn program_monitor(picture: &Picture, video: &Entity<VideoSurface>) -> AnyElement {
@@ -2018,38 +2227,25 @@ impl Console {
         let faders = AnyView::from(self.faders.clone()).cached(fader_cache_style());
         div()
             .id("audio")
-            .w(px(180.))
+            .w_full()
             .flex_shrink_0()
             .flex()
-            .flex_col()
-            .gap(px(14.))
-            .p(px(14.))
+            .flex_row()
+            .items_center()
+            .gap(px(12.))
+            .p(px(10.))
             .bg(rgb(PANEL))
-            .border_2()
+            .border_1()
             .border_color(rgb(LINE))
             .rounded_md()
             .child(
                 div()
-                    .text_size(px(28.))
+                    .text_size(px(15.))
                     .font_weight(gpui::FontWeight::BOLD)
                     .child("Audio"),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_end()
-                    .gap(px(12.))
-                    .w_full()
-                    .child(faders)
-                    .child(self.meter.clone()),
-            )
-            .child(
-                div()
-                    .text_size(px(18.))
-                    .text_color(rgb(MUTED))
-                    .child("Nivel estéreo de pista"),
-            )
+            .child(faders)
+            .child(self.meter.clone())
             .into_any_element()
     }
 }
@@ -2066,20 +2262,24 @@ fn fader(
     let color = if muted { MUTED } else { PREVIEW };
     div()
         .flex()
-        .flex_col()
         .items_center()
-        .gap(px(8.))
+        .justify_between()
+        .gap(px(6.))
         .flex_1()
-        .child(div().text_size(px(18.)).line_height(px(18.)).child(name))
         .child(
             div()
-                .text_size(px(18.))
-                .line_height(px(18.))
-                .font_weight(gpui::FontWeight::BOLD)
-                .child(db),
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(14.))
+                        .child(format!("{name} · {db}")),
+                )
+                .child(mute_button(index, muted, cx)),
         )
         .child(fader_track(index, level, color, view))
-        .child(mute_button(index, muted, cx))
         .into_any_element()
 }
 
@@ -2087,7 +2287,7 @@ fn fader_track(index: usize, level: f32, color: u32, view: Entity<Console>) -> A
     let clamped = level.clamp(0.0, 1.0);
     div()
         .relative()
-        .w(px(44.))
+        .w(px(22.))
         .h(px(TRACK))
         .child(
             div()
@@ -2116,61 +2316,23 @@ fn fader_track(index: usize, level: f32, color: u32, view: Entity<Console>) -> A
 }
 
 fn watch_fader(index: usize, bounds: Bounds<Pixels>, view: Entity<Console>, window: &mut Window) {
-    let down_bounds = bounds;
-    let down_view = view.clone();
     window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
-        if event.button != MouseButton::Left {
-            return;
-        }
-        if phase.capture() {
-            // El mouse-up afuera de la ventana no llega. El próximo click,
-            // en fase capture y antes de que alguien vuelva a agarrar, suelta.
-            down_view.update(cx, |console, _| {
-                console.grab = grab_after(console.grab, None);
-            });
-            return;
-        }
-        if phase.bubble() && down_bounds.contains(&event.position) {
-            down_view.update(cx, |console, cx| {
-                console.grab = grab_after(console.grab, Some(index));
-                console.drag_fader(index, &down_bounds, event.position);
-                console.wake_faders(cx);
-                cx.notify();
-            });
-        }
-    });
-    let move_bounds = bounds;
-    let move_view = view.clone();
-    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-        let left_held = event.pressed_button == Some(MouseButton::Left);
-        if phase.bubble() && left_held {
-            move_view.update(cx, |console, cx| {
-                if drag_follows(console.grab, index, left_held) {
-                    console.drag_fader(index, &move_bounds, event.position);
-                    console.wake_faders(cx);
-                    cx.notify();
-                }
-            });
-        }
-    });
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-        if phase.bubble() && event.button == MouseButton::Left {
+        if phase.bubble() && event.button == MouseButton::Left && bounds.contains(&event.position) {
             view.update(cx, |console, cx| {
-                if console.grab == Some(index) {
-                    console.grab = None;
-                    cx.notify();
-                }
+                console.grab = Some((index, bounds));
+                console.drag_fader(index, &bounds, event.position);
+                console.wake_faders(cx);
             });
         }
     });
 }
 
 fn mute_button(index: usize, muted: bool, cx: &mut Context<Console>) -> AnyElement {
-    let label = if muted { "MUTE" } else { "Mute" };
+    let label = if muted { "Activar" } else { "Silenciar" };
     let color = if muted { PROGRAM } else { TEXT };
     div()
         .id(("mute", index))
-        .min_h(px(44.))
+        .min_h(px(26.))
         .w_full()
         .px(px(8.))
         .flex()
@@ -2181,7 +2343,7 @@ fn mute_button(index: usize, muted: bool, cx: &mut Context<Console>) -> AnyEleme
         .bg(rgb(CARD))
         .border_1()
         .border_color(rgb(color))
-        .text_size(px(18.))
+        .text_size(px(12.))
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(rgb(color))
         .child(label)
@@ -2198,38 +2360,29 @@ fn mute_button(index: usize, muted: bool, cx: &mut Context<Console>) -> AnyEleme
 }
 
 fn meter(bars_px: [i32; 2]) -> AnyElement {
-    let hot = (TRACK * 0.75).round() as i32;
+    let hot = (METER_BAR_PX * 0.75).round() as i32;
     let bars = bars_px.into_iter().map(|height| {
         let color = if height > hot { PROGRAM } else { PREVIEW };
         div()
-            .w(px(12.))
+            .w(px(5.))
             .h(px(TRACK))
             .bg(rgb(CANVAS))
             .rounded_md()
             .flex()
             .flex_col()
             .justify_end()
-            .child(div().w_full().h(px(height.max(0) as f32)).bg(rgb(color)))
+            .child(
+                div()
+                    .w_full()
+                    .h(px(TRACK * height.max(0) as f32 / METER_BAR_PX))
+                    .bg(rgb(color)),
+            )
     });
     div()
         .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(8.))
-        .child(
-            div()
-                .text_size(px(18.))
-                .text_color(rgb(MUTED))
-                .child("medidor"),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_end()
-                .gap(px(4.))
-                .children(bars),
-        )
+        .items_end()
+        .gap(px(3.))
+        .children(bars)
         .into_any_element()
 }
 
@@ -2317,6 +2470,14 @@ impl Render for Board {
         note_frame(b'B');
         self.console
             .update(cx, |console, cx| console.stage(console.elapsed(), cx))
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
+impl Render for Sources {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.console
+            .update(cx, |console, cx| console.sources(cx))
             .unwrap_or_else(|_| div().into_any_element())
     }
 }

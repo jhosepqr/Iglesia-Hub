@@ -352,6 +352,16 @@ impl DataRoot {
     }
 }
 
+/// Read an independent FSB selected by the operator, including a bare Bible object.
+pub fn read_local_bible(path: &Utf8Path) -> Result<LoadedBible, FileFailure> {
+    let bytes = read_shared(path)?;
+    let parsed = parse_bible(&bytes).map_err(FileFailure::Parse)?;
+    Ok(LoadedBible {
+        file: parsed.value,
+        diagnostics: parsed.diagnostics,
+    })
+}
+
 fn project_ref<'a>(id: &'a str, project: &'a Project) -> ProjectRef<'a> {
     ProjectRef {
         id,
