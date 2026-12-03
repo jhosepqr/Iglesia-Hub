@@ -1111,7 +1111,7 @@ impl Render for Header {
             .flex()
             .flex_row()
             .items_center()
-            .justify_between()
+            .w_full()
             .h(px(56.))
             .px(px(24.))
             .gap(px(16.))
@@ -1130,6 +1130,7 @@ impl Render for Header {
                     .text_size(px(14.))
                     .text_color(rgb(MUTED))
                     .min_w(px(0.))
+                    .flex_1()
                     .truncate()
                     .child(self.folder.clone()),
             )
@@ -1170,7 +1171,8 @@ impl Console {
         let mut column = div()
             .flex()
             .flex_col()
-            .flex_1()
+            .size_full()
+            .min_w(px(0.))
             .gap(px(12.))
             .child(
                 div()
@@ -1626,6 +1628,7 @@ impl Console {
                 )
             })
             .collect();
+        let empty = cards.is_empty();
         let cards = cards.into_iter().map(
             |(index, title, file_name, status, status_color, selected, on_air)| {
                 self.card(
@@ -1646,6 +1649,15 @@ impl Console {
             .id("fuentes")
             .flex_1()
             .overflow_y_scroll()
+            .when(empty, |list| {
+                list.child(div().text_color(rgb(MUTED)).child(
+                    if self.library.data_path().is_some() {
+                        "No hay fuentes en esta vista"
+                    } else {
+                        "Abre una carpeta de datos para cargar tus presentaciones y Biblias"
+                    },
+                ))
+            })
             .child(
                 div()
                     .flex()
@@ -1773,6 +1785,7 @@ fn monitor(label: &'static str, accent: u32, content: &Monitor) -> AnyElement {
         .flex()
         .flex_col()
         .flex_1()
+        .min_w(px(0.))
         .gap(px(6.))
         .child(
             div()
@@ -1790,6 +1803,7 @@ fn program_monitor(picture: &Picture, video: &Entity<VideoSurface>) -> AnyElemen
         .flex()
         .flex_col()
         .flex_1()
+        .min_w(px(0.))
         .gap(px(6.))
         .child(
             div()
@@ -2224,7 +2238,7 @@ fn header_cache_style() -> StyleRefinement {
 }
 
 fn stage_cache_style() -> StyleRefinement {
-    StyleRefinement::default().flex_1()
+    StyleRefinement::default().flex_1().min_w(px(0.))
 }
 
 fn fader_cache_style() -> StyleRefinement {
