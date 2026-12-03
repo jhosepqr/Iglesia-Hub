@@ -380,13 +380,13 @@ mod tests {
                 "-f",
                 "lavfi",
                 "-i",
-                "color=magenta:s=320x180:r=24:d=2",
+                "color=magenta:s=320x180:r=24:d=4",
                 "-itsoffset",
                 "0.4",
                 "-f",
                 "lavfi",
                 "-i",
-                "sine=frequency=440:sample_rate=48000:duration=1.6",
+                "sine=frequency=440:sample_rate=48000:duration=3.6",
                 "-c:v",
                 "mpeg4",
                 "-c:a",
@@ -396,18 +396,33 @@ mod tests {
             .status()
             .unwrap();
         assert!(fixture.success(), "FFmpeg fixture: {fixture}");
-        let (playback, mut updates) = VideoPlayback::open(&path).unwrap();
+        let gain = TrackGain::default();
+        gain.set(0.5);
+        let (playback, mut updates) = VideoPlayback::open_with_gain(&path, gain.clone()).unwrap();
         let audio = playback
             .audio
             .as_ref()
             .expect("FFplay should receive the clip's audio");
         let deadline = std::time::Instant::now() + Duration::from_secs(15);
-        let mut frames = 0;
+        let mut muted_at: Option<std::time::Instant> = None;
+        let mut muted_frames = 0;
         loop {
             assert!(
                 std::time::Instant::now() < deadline,
                 "media playback timed out"
             );
+            let peaks = gain.take_peaks();
+            match muted_at {
+                None if peaks.iter().any(|peak| *peak > 0.0) => {
+                    assert!(peaks.iter().all(|peak| *peak <= 0.5));
+                    gain.set(0.0);
+                    muted_at = Some(std::time::Instant::now());
+                }
+                Some(at) if at.elapsed() >= Duration::from_millis(250) => {
+                    assert_eq!(peaks, [0.0; 2], "track still has signal after mute");
+                }
+                _ => {}
+            }
             if updates.has_changed().unwrap_or(true) {
                 match updates
                     .borrow_and_update()
@@ -416,7 +431,9 @@ mod tests {
                 {
                     VideoUpdate::Frame(bytes) => {
                         assert_eq!(bytes.len(), FRAME_BYTES);
-                        frames += 1;
+                        if muted_at.is_some_and(|at| at.elapsed() >= Duration::from_millis(250)) {
+                            muted_frames += 1;
+                        }
                     }
                     VideoUpdate::Finished => break,
                     VideoUpdate::Failed(error) => panic!("{error}"),
@@ -424,7 +441,8 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(4));
         }
-        assert!(frames > 0, "no video frames reached Rust");
+        assert!(muted_at.is_some(), "no audio reached FFplay before mute");
+        assert!(muted_frames > 0, "no video frames reached Rust after mute");
         assert!(audio.lock().unwrap().try_wait().unwrap().unwrap().success());
     }
 }
