@@ -167,7 +167,7 @@ fn abrir_listar_navegar_y_enviar_coincide_con_freeshow() {
                 .unwrap();
             assert!(matches!(
                 response.await.unwrap(),
-                Err(EngineError::Store(StoreError::ShowNotFound { .. }))
+                Err(EngineError::Store(error)) if matches!(*error, StoreError::ShowNotFound { .. })
             ));
             let after_failure = snapshot(&engine).await;
             assert_eq!(after_failure.version, current.version);

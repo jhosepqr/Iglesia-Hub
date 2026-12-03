@@ -29,7 +29,7 @@ pub enum EngineError {
     #[error("el motor está cerrado")]
     Closed,
     #[error(transparent)]
-    Store(#[from] StoreError),
+    Store(#[from] Box<StoreError>),
     #[error("la tarea de lectura terminó inesperadamente")]
     LoadWorker(#[source] tokio::task::JoinError),
 }
@@ -173,7 +173,7 @@ async fn run(
 fn load_show(root: Arc<DataRoot>, sender: mpsc::WeakSender<Message>, id: ShowId, reply: OpenReply) {
     tokio::spawn(async move {
         let loaded = tokio::task::spawn_blocking(move || {
-            let loaded = root.load_show(&id)?;
+            let loaded = root.load_show(&id).map_err(Box::new)?;
             Ok(Arc::new(OpenedShow::new(id, loaded)))
         })
         .await
