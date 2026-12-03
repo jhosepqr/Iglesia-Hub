@@ -1,0 +1,22 @@
+{
+	"default": {
+		"name": "Default",
+		"disabled": false,
+		"password": "",
+		"settings": {},
+		"items": {
+			"textCurrent": {
+				"type": "slide_text",
+				"style": "width:1870px;height:680px;left:25px;top:25px;font-family: Arial;font-weight:bold;",
+				"align": ""
+			},
+			"textNext": {
+				"type": "slide_text",
+				"slideOffset": 1,
+				"lineCount": 2,
+				"style": "width:1870px;height:330px;left:25px;top:725px;font-family: Arial;font-weight:bold;color:#aaaaaa;",
+				"align": ""
+			}
+		}
+	}
+}

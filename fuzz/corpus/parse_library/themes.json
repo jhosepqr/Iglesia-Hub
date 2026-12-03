@@ -1,0 +1,9 @@
+{
+  "default": {
+    "name": "Default",
+    "default": true,
+    "font": { "family": "sans-serif", "size": "80px" },
+    "colors": { "primary": "#F0008C", "secondary": null },
+    "futureField": "queda"
+  }
+}

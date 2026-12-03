@@ -132,3 +132,49 @@ Hay que mostrar el error de tamaño en un `MessageBox` o en el log. El hook tien
 `METER_HZ` en `crates/ih-ui/src/state.rs` está en 1. Esos 1 Hz son solo el gate de CI: en `windows-latest` WARP rasteriza en CPU, y una ventana vacía a 30 Hz ya costaba 51,6 % de un núcleo.
 
 Antes de cerrar la Etapa 3, el medidor vuelve a por lo menos 15 a 20 Hz (ideal 30) y se valida en la Iris Xe con la misma tabla de (a) a (d). Si ahí también sale caro, se ataca con redibujo parcial o entendiendo el costo por cuadro de GPUI, no bajando la frecuencia.
+
+### M22. Fuzz de `.fsb` y de la biblioteca
+
+QA pidió un target para el parseo de `.fsb` y de la biblioteca (proyectos, ajustes, temas, escenario, overlays, templates, eventos). Quedó cubierto en `rust/1-store-read`.
+
+- `crates/ih-model/tests/library_bytes.rs` corre en `cargo test`. Son 64 casos de bytes arbitrarios (0 a 2048) por parser, más los fixtures de `tests/fixtures/`. `ParseError` es una entrada inválida. Si el parse es `Ok`, escribir y volver a leer no paniquea, y `semantic_eq` cierra cuando los dos `to_value` cierran. Los dos `Err` de `to_value` también cierran (M10). Un solo lado `Err` falla el caso.
+- `parse_fsb` entra en ese test y en `fuzz/fuzz_targets/parse_fsb.rs`. No se pide igualdad al reparsear el body: `importFSB` hace `bible[1] || bible`, así que `[[1,2],[3,4]]` deja el body en `[3,4]` y un segundo parse devolvería `4`. El test `un_array_anidado_no_se_reparsea_como_fsb` afirma ese corte.
+- `fuzz/fuzz_targets/parse_library.rs` hace el mismo round-trip con libFuzzer. `fuzz/` es un workspace aparte: pide nightly y no entra en los cuatro jobs ni en `cargo deny` del producto. En CI corre el proptest.
+
+### M24. Dos `name` no vacíos: el índice se queda con el primero
+
+`parseJSON` (`src/electron/utils/files.ts:1373-1390`, `main`) hace `JSON.parse` en `files.ts:1377`. Una clave repetida se queda con el último valor: si la raíz trae `"name": "Primero"` y después `"name": "Segundo"`, FreeShow muestra `Segundo`. El índice de `ih-store` corta en el primer `name` string no vacío y se queda con `Primero`. `load_show` / `load_bible` sí usan el parser completo, que es last-wins.
+
+Un `name` `""` no entra en este caso: no corta, y se sigue hasta un `name` con texto. Si el único `name` está vacío, el índice usa el tallo del archivo.
+
+No se cambia el corte del primer `name` no vacío en este PR.
+
+### M25. La sigma final no entra en la clave de colisión
+
+`collision_key` hace NFC y después `to_lowercase` del nombre entero. `to_lowercase` aplica la sigma final según el contexto: `ΟΔΟΣ.show` baja a `οδοσ.show` (después sigue `.show`, así que la sigma no es final) y `οδος.show` se queda con `ς`. No colisionan. En NTFS la comparación es en mayúsculas y sí serían el mismo archivo. `shows_named("οδος")` cae en el mismo caso.
+
+No se toca en este PR. La propuesta del Revisor: un case fold simple por carácter (`c.to_lowercase()` de a uno, o mapear `ς` → `σ` después de bajar), o armar la clave del tallo y de la extensión por separado.
+
+### M26. `windows_extended_path` no entiende `\\.\`
+
+Un root `\\.\C:\...` entra por la rama UNC y sale `\\?\UNC\.\C:\...`, que no existe. Nadie lo va a tipear, pero `dunce` puede devolver ese prefijo.
+
+No se toca en este PR. La propuesta del Revisor: tratar `\\.\` como `\\?\`, o devolver `None` y usar el path tal cual.
+
+### M27. NTFS con distinción de mayúsculas por carpeta
+
+En Windows, `lowercase_open_is_this_file` trata un `*.SHOW` o un `*.FSB` como el mismo archivo que `<tallo>.show` / `<tallo>.fsb` porque NTFS no distingue mayúsculas y `readdir` devuelve un solo nombre. `fsutil file setCaseSensitiveInfo` (lo usa WSL) hace que esa carpeta sí distinga. Ahí el índice diría que el archivo es legible y FreeShow no lo abriría: `loadShowsCache` (`files.ts:1229`), `loadShowsAsync` (`files.ts:1311`) y `loadScripture` (`responsesMain.ts:313`) reabren la extensión en minúsculas.
+
+No se toca en este PR. La propuesta del Revisor: comparar por `GetFileInformationByHandle` (volume serial + file index) vía `windows-sys`, si eso no mueve `libc`. `file_index` de `std` sigue siendo nightly.
+
+### M28. Un show listado puede fallar al cargar
+
+`open_root` corta en el primer `name` no vacío de la raíz. Un `.show` truncado después de ese nombre entra al índice sin error y `load_show` falla recién ahí. Lo mismo si el resto del JSON es inválido, o si el `name` tenía un surrogate suelto: el índice conserva el id (y en ese caso usa el tallo, con `NameFallback`) y el parser completo rechaza el archivo.
+
+Es el costo de no armar el árbol al abrir. La UI tiene que mostrar el error de `load_show` y no asumir que listado es cargable. Quedó en el doc de `list_shows`, `load_show` y `open_root`. Que FreeShow sí abra ese surrogate suelto es M29.
+
+### M29. Un surrogate suelto que FreeShow acepta
+
+FreeShow escribe con `JSON.stringify`. Desde ES2019 ese llamado deja un surrogate suelto como `\ud800` y `JSON.parse` lo vuelve a leer. Pasa, por ejemplo, con un título cortado por `substring` en medio de un emoji. serde_json, y con él `ih-model`, rechaza ese archivo: el show carga en FreeShow y acá `load_show` devuelve `ShowLoad`.
+
+No viene de este delta. Es el parser de #6/#7. No se toca en este PR. La opción más directa: reemplazar el surrogate por U+FFFD en un preproceso de compat, con un Diagnostic.

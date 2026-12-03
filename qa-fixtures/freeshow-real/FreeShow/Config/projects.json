@@ -1,0 +1,48 @@
+{
+	"projects": {
+		"default": {
+			"name": "Example",
+			"created": 1640995200000,
+			"parent": "default",
+			"shows": [
+				{
+					"id": "default"
+				},
+				{
+					"id": "section",
+					"type": "section",
+					"name": "Example",
+					"notes": "Write notes here"
+				}
+			]
+		},
+		"96815fc992d": {
+			"name": "Culto de prueba",
+			"created": 1795932911865,
+			"parent": "/",
+			"shows": [
+				{
+					"id": "9b64796815f",
+					"index": 0
+				},
+				{
+					"id": "64796815fc9",
+					"index": 1
+				},
+				{
+					"id": "796815fc992",
+					"index": 2
+				}
+			],
+			"modified": 1795932911865,
+			"used": 1795932911865
+		}
+	},
+	"folders": {
+		"default": {
+			"name": "Meetings",
+			"parent": "/"
+		}
+	},
+	"projectTemplates": {}
+}

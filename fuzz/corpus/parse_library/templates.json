@@ -1,0 +1,25 @@
+{
+  "sencilla": {
+    "name": "Sencilla",
+    "color": null,
+    "category": "presentation",
+    "isDefault": false,
+    "settings": {
+      "mode": "default",
+      "resolution": { "width": 1920, "height": 1080 },
+      "maxLinesPerSlide": 3,
+      "breakLongLines": "auto"
+    },
+    "items": [
+      {
+        "style": "top:100px;left:80px;width:1600px;",
+        "lines": [
+          {
+            "align": "left",
+            "text": [{ "value": "Línea de prueba", "style": "" }]
+          }
+        ]
+      }
+    ]
+  }
+}
