@@ -2606,10 +2606,12 @@ name = "ih-store"
 version = "0.1.0"
 dependencies = [
  "camino",
+ "dirs 5.0.1",
  "dunce",
  "ih-model",
  "proptest",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "unicode-normalization",

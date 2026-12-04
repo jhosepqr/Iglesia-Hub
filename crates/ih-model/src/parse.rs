@@ -170,6 +170,66 @@ pub(crate) fn write_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>, ParseError
     Ok(buf)
 }
 
+/// Formato de guardado de FreeShow. Mantiene el orden original de las claves
+/// que siguen presentes y pone primero los índices de array de objetos JS.
+/// `indented` aplica tabs a los stores de Electron, sin salto final.
+pub fn format_freeshow_edit(
+    original: &[u8],
+    edited: &[u8],
+    indented: bool,
+) -> Result<Vec<u8>, ParseError> {
+    let original: JsonValue = serde_json::from_slice(prepare(original)?).map_err(map_json_error)?;
+    let mut edited: JsonValue = serde_json::from_slice(edited).map_err(map_json_error)?;
+    order_object_keys(Some(&original), &mut edited);
+    if !indented {
+        return write_bytes(&edited);
+    }
+    let mut output = Vec::new();
+    let tabs = serde_json::ser::PrettyFormatter::with_indent(b"\t");
+    edited
+        .serialize(&mut serde_json::Serializer::with_formatter(
+            &mut output,
+            tabs,
+        ))
+        .map_err(map_json_error)?;
+    Ok(output)
+}
+
+fn order_object_keys(original: Option<&JsonValue>, edited: &mut JsonValue) {
+    match edited {
+        JsonValue::Object(object) => {
+            let original_positions = match original {
+                Some(JsonValue::Object(keys)) => Some(keys),
+                _ => None,
+            };
+            object.sort_by_cached_key(|key, _| {
+                let index = key
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|&index| index != u32::MAX && index.to_string() == *key)
+                    .unwrap_or(u32::MAX);
+                let position = original_positions
+                    .and_then(|keys| keys.get_index_of(key))
+                    .unwrap_or(usize::MAX);
+                (index, position)
+            });
+            for (key, value) in object.iter_mut() {
+                order_object_keys(original.and_then(|source| source.get(key)), value);
+            }
+        }
+        JsonValue::Array(values) => {
+            let previous = match original {
+                Some(JsonValue::Array(values)) => values.as_slice(),
+                _ => &[],
+            };
+            for (index, value) in values.iter_mut().enumerate() {
+                order_object_keys(previous.get(index), value);
+            }
+        }
+        JsonValue::Value(_) | JsonValue::Raw(_) => {}
+    }
+}
+
 /// Serializa el sobre en JSON compacto, sin BOM y sin newline final.
 /// Los números salen como `JSON.stringify`. Un token fuera de rango que
 /// quedó en crudo se reescribe byte a byte.

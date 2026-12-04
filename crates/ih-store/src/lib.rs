@@ -1,7 +1,7 @@
-//! Lectura de la carpeta de datos de FreeShow (GPL-3.0, ChurchApps / Vassbo).
+//! Lectura y guardado de la carpeta de datos de FreeShow (GPL-3.0, ChurchApps / Vassbo).
 //!
-//! Iglesia Hub lee los mismos archivos que FreeShow y en este crate no los
-//! escribe: no hay rename, no hay id nuevo y no se borra un temporal.
+//! Abrir la raíz indexa en solo lectura. Las sesiones de edición actualizan
+//! archivos existentes mediante un reemplazo atómico.
 //!
 //! # Layout
 //!
@@ -92,8 +92,8 @@
 //! Un symlink a un archivo se sigue. Un symlink roto con la extensión
 //! correcta queda en la lista, con error de I/O, y la carpeta sigue.
 //!
-//! Los `*.tmp-*` de más de 30 minutos no se borran en este crate. Borrarlos
-//! es escritura y queda para el PR de guardado.
+//! El lector ignora los temporales de guardado. La recolección de temporales
+//! abandonados queda pendiente.
 //!
 //! # Ids y nombres
 //!
@@ -165,6 +165,7 @@ mod error;
 mod header;
 mod paths;
 mod root;
+mod save;
 mod scan;
 
 pub use document::{
@@ -174,3 +175,4 @@ pub use document::{
 pub use error::{DocumentKind, EntryKind, FileFailure, IoFailure, ShowId, StoreError};
 pub use paths::MAX_DOCUMENT_BYTES;
 pub use root::{DataRoot, FolderDiagnostic, open_root};
+pub use save::{DocumentEdit, SaveError, SaveOutcome};

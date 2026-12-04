@@ -41,8 +41,8 @@ pub use output::{
 };
 pub use overlay::{Overlay, OverlayFile, parse_overlays, write_overlays};
 pub use parse::{
-    CompatShow, CompatWarning, FsbFile, ShowFile, parse_fsb, parse_show, parse_show_compat,
-    parse_show_parsed, write_show,
+    CompatShow, CompatWarning, FsbFile, ShowFile, format_freeshow_edit, parse_fsb, parse_show,
+    parse_show_compat, parse_show_parsed, write_show,
 };
 pub use presence::Presence;
 pub use project::{Folder, Project, ProjectFile, ProjectItem, parse_projects, write_projects};
