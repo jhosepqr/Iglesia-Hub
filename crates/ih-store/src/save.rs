@@ -37,6 +37,19 @@ pub enum SaveError {
     ChangedId(String),
     #[error("el nombre del show cambió; requiere un renombrado")]
     ChangedName,
+    #[error("nombre de show inválido: {0}")]
+    InvalidShowName(String),
+    #[error("ya existe otro show en {0}")]
+    DestinationExists(Utf8PathBuf),
+    #[error(
+        "no se pudo retirar {original} tras publicar {destination}: {source}. Tampoco se pudo revertir: {rollback}"
+    )]
+    RenameRollback {
+        original: Utf8PathBuf,
+        destination: Utf8PathBuf,
+        source: io::Error,
+        rollback: io::Error,
+    },
     #[error("el documento supera el tamaño máximo de {MAX_DOCUMENT_BYTES} bytes")]
     TooLarge,
     #[error("el archivo {path} sigue bloqueado: {source}")]
@@ -184,11 +197,7 @@ impl<T: PartialEq> DocumentEdit<T> {
             return Ok(SaveOutcome::Unchanged);
         }
         drop(original);
-        let serialized = (self.serialize)(&self.value)?;
-        let bytes = format_freeshow_edit(&self.baseline.bytes, &serialized, self.indented)?;
-        if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
-            return Err(SaveError::TooLarge);
-        }
+        let bytes = self.serialize_value(&self.value)?;
         if bytes == self.baseline.bytes {
             self.baseline.verify(&self.path)?;
             return Ok(SaveOutcome::Unchanged);
@@ -200,19 +209,7 @@ impl<T: PartialEq> DocumentEdit<T> {
             .ok_or_else(|| SaveError::NotRegular(self.path.clone()))?;
         let _lock = lock_document(&self.path)?;
         self.baseline.verify(&self.path)?;
-        let permissions = regular_metadata(&self.path, &path)?.permissions();
-        let mut temp = tempfile::Builder::new()
-            .prefix(".ih-save.tmp-")
-            .tempfile_in(parent)
-            .map_err(|error| io_error(&self.path, error))?;
-        temp.write_all(&bytes)
-            .map_err(|error| io_error(&self.path, error))?;
-        temp.as_file()
-            .set_permissions(permissions)
-            .map_err(|error| io_error(&self.path, error))?;
-        temp.as_file()
-            .sync_all()
-            .map_err(|error| io_error(&self.path, error))?;
+        let mut temp = prepare_replacement(&self.path, parent, &bytes)?;
         before_replace().map_err(|error| io_error(&self.path, error))?;
 
         let mut backoff = [20, 40, 80, 160, 320, 500, 500].into_iter();
@@ -222,10 +219,7 @@ impl<T: PartialEq> DocumentEdit<T> {
                 Ok(file) => {
                     // Windows puede actualizar la fecha al cerrar el último handle de escritura.
                     drop(file);
-                    self.baseline.bytes = bytes;
-                    self.baseline.modified = fs::metadata(&path)
-                        .and_then(|metadata| metadata.modified())
-                        .ok();
+                    self.set_baseline(bytes);
                     sync_directory(&self.path, parent)?;
                     return Ok(SaveOutcome::Written);
                 }
@@ -238,6 +232,210 @@ impl<T: PartialEq> DocumentEdit<T> {
                 }
             }
         }
+    }
+
+    fn serialize_value(&self, value: &T) -> Result<Vec<u8>, SaveError> {
+        let serialized = (self.serialize)(value)?;
+        let bytes = format_freeshow_edit(&self.baseline.bytes, &serialized, self.indented)?;
+        if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+            return Err(SaveError::TooLarge);
+        }
+        Ok(bytes)
+    }
+
+    fn set_baseline(&mut self, bytes: Vec<u8>) {
+        self.baseline.bytes = bytes;
+        // Windows puede actualizar la fecha al cerrar el último handle de escritura.
+        self.baseline.modified = fs::metadata(path_for_os(&self.path))
+            .and_then(|metadata| metadata.modified())
+            .ok();
+    }
+}
+
+fn prepare_replacement(
+    path: &Utf8Path,
+    parent: &Path,
+    bytes: &[u8],
+) -> Result<tempfile::NamedTempFile, SaveError> {
+    let permissions = regular_metadata(path, &path_for_os(path))?.permissions();
+    let mut temp = tempfile::Builder::new()
+        .prefix(".ih-save.tmp-")
+        .tempfile_in(parent)
+        .map_err(|error| io_error(path, error))?;
+    temp.as_file()
+        .lock()
+        .map_err(|error| io_error(path, error))?;
+    temp.write_all(bytes)
+        .map_err(|error| io_error(path, error))?;
+    temp.as_file()
+        .set_permissions(permissions)
+        .map_err(|error| io_error(path, error))?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|error| io_error(path, error))?;
+    Ok(temp)
+}
+
+impl DocumentEdit<ShowFile> {
+    /// `save.ts:76-86` y `utils/shows.ts:13-20`: destino `(name || id).show`.
+    /// Publica primero el archivo completo y retira el anterior. Si no se
+    /// puede retirar el anterior revierte el destino recién publicado.
+    pub fn rename(&mut self, name: &str, value: ShowFile) -> Result<Utf8PathBuf, SaveError> {
+        let original = parse_show(&self.baseline.bytes)?;
+        if original.id != value.id {
+            return Err(SaveError::ChangedId(original.id));
+        }
+        let stored_name = value.show.name.typed().map(String::as_str).unwrap_or("");
+        if stored_name != name {
+            return Err(SaveError::ChangedName);
+        }
+        let stem = if name.is_empty() {
+            value.id.as_str()
+        } else {
+            name
+        };
+        let filename = show_filename(stem)?;
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| SaveError::NotRegular(self.path.clone()))?
+            .to_owned();
+        let destination = parent.join(&filename);
+        let (first, second) = if self.path <= destination {
+            (&self.path, &destination)
+        } else {
+            (&destination, &self.path)
+        };
+        let _first = lock_document(first)?;
+        let _second = (first != second)
+            .then(|| lock_document(second))
+            .transpose()?;
+        self.baseline.verify(&self.path)?;
+        let alias = check_rename_collision(&self.path, &destination)?;
+        let bytes = self.serialize_value(&value)?;
+        if destination == self.path && bytes == self.baseline.bytes {
+            return Ok(destination);
+        }
+        let temp = prepare_replacement(&self.path, &path_for_os(&parent), &bytes)?;
+        self.baseline.verify(&self.path)?;
+        let source_os = path_for_os(&self.path);
+        let destination_os = path_for_os(&destination);
+        if alias && self.path != destination {
+            // En NTFS esta operación cambia la grafía de la misma entrada.
+            fs::rename(&source_os, &destination_os)
+                .map_err(|error| replace_error(&self.path, error))?;
+        }
+        if alias {
+            match temp.persist(&destination_os) {
+                Ok(file) => drop(file),
+                Err(error) => {
+                    if self.path != destination
+                        && let Err(rollback) = fs::rename(&destination_os, &source_os)
+                    {
+                        return Err(SaveError::RenameRollback {
+                            original: self.path.clone(),
+                            destination: destination.clone(),
+                            source: error.error,
+                            rollback,
+                        });
+                    }
+                    return Err(replace_error(&destination, error.error));
+                }
+            }
+        } else {
+            let file = temp.persist_noclobber(&destination_os).map_err(|error| {
+                if error.error.kind() == io::ErrorKind::AlreadyExists {
+                    SaveError::DestinationExists(destination.clone())
+                } else {
+                    replace_error(&destination, error.error)
+                }
+            })?;
+            drop(file);
+            if let Err(source) = self.baseline.verify(&self.path).and_then(|_| {
+                fs::remove_file(&source_os).map_err(|error| replace_error(&self.path, error))
+            }) {
+                remove_published_copy(&destination, &bytes).map_err(|rollback| {
+                    SaveError::RenameRollback {
+                        original: self.path.clone(),
+                        destination: destination.clone(),
+                        source: io::Error::other(source.to_string()),
+                        rollback,
+                    }
+                })?;
+                return Err(source);
+            }
+        }
+        self.path = destination.clone();
+        self.value = value;
+        self.set_baseline(bytes);
+        sync_directory(&self.path, &path_for_os(&parent))?;
+        Ok(destination)
+    }
+}
+
+fn remove_published_copy(path: &Utf8Path, expected: &[u8]) -> io::Result<()> {
+    let current = read_shared(path).map_err(|error| io::Error::other(format!("{error:?}")))?;
+    if current != expected {
+        return Err(io::Error::other(
+            "otro escritor modificó el destino del rename",
+        ));
+    }
+    fs::remove_file(path_for_os(path))
+}
+
+fn show_filename(stem: &str) -> Result<String, SaveError> {
+    let initial = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let reserved = matches!(
+        initial.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        initial.strip_prefix(prefix).is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    });
+    if stem.is_empty()
+        || reserved
+        || stem.ends_with([' ', '.'])
+        || stem
+            .chars()
+            .any(|ch| ch.is_control() || "<>:\"/\\|?*".contains(ch))
+    {
+        return Err(SaveError::InvalidShowName(stem.to_owned()));
+    }
+    Ok(format!("{stem}.show"))
+}
+
+fn check_rename_collision(source: &Utf8Path, destination: &Utf8Path) -> Result<bool, SaveError> {
+    let name = destination
+        .file_name()
+        .ok_or_else(|| SaveError::NotRegular(destination.to_owned()))?;
+    let parent = destination
+        .parent()
+        .ok_or_else(|| SaveError::NotRegular(destination.to_owned()))?;
+    let key = crate::scan::collision_key(name);
+    let entries = fs::read_dir(path_for_os(parent)).map_err(|error| io_error(parent, error))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| io_error(parent, error))?;
+        let filename = entry.file_name();
+        if filename.to_str().is_some_and(|name| {
+            Some(name) != source.file_name() && crate::scan::collision_key(name) == key
+        }) {
+            return Err(SaveError::DestinationExists(destination.to_owned()));
+        }
+    }
+    match dunce::canonicalize(path_for_os(destination)) {
+        Ok(actual) if actual == source.as_std_path() => Ok(true),
+        Ok(_) => Err(SaveError::DestinationExists(destination.to_owned())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_error(destination, error)),
     }
 }
 
@@ -297,14 +495,14 @@ fn regular_metadata(path: &Utf8Path, os: &Path) -> Result<Metadata, SaveError> {
 }
 
 #[cfg(windows)]
-fn is_reparse_point(metadata: &Metadata) -> bool {
+pub(crate) fn is_reparse_point(metadata: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 #[cfg(not(windows))]
-fn is_reparse_point(_: &Metadata) -> bool {
+pub(crate) fn is_reparse_point(_: &Metadata) -> bool {
     false
 }
 
