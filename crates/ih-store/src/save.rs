@@ -41,6 +41,11 @@ pub enum SaveError {
     InvalidShowName(String),
     #[error("ya existe otro show en {0}")]
     DestinationExists(Utf8PathBuf),
+    #[error("el movimiento a {destination} dejó el origen {original} intacto")]
+    RenameAliases {
+        original: Utf8PathBuf,
+        destination: Utf8PathBuf,
+    },
     #[error("se movió el show a {path}, pero falta guardar su contenido: {source}")]
     RenameContent {
         path: Utf8PathBuf,
@@ -389,7 +394,16 @@ fn move_noclobber(source: &Utf8Path, destination: &Utf8Path) -> Result<(), SaveE
             } else {
                 replace_error(source, error.error)
             }
-        })
+        })?;
+    // Algunos sistemas usan link/unlink y tempfile no propaga un error al
+    // retirar el enlace viejo. No convertir ambas copias en shows divergentes.
+    if fs::symlink_metadata(path_for_os(source)).is_ok() {
+        return Err(SaveError::RenameAliases {
+            original: source.to_owned(),
+            destination: destination.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 fn show_filename(stem: &str) -> Result<String, SaveError> {
