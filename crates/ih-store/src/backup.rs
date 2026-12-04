@@ -1,7 +1,7 @@
 //! Copias locales de FreeShow. Entradas y nombre: `backup.ts:12-55,59-62,77-87`,
 //! `store.ts:30-43` y `files.ts:358,428-434`. ZIP: `zip.ts:13-63`.
 
-use crate::paths::{open_shared, path_for_os};
+use crate::paths::{path_for_os, read_shared};
 use camino::{Utf8Path, Utf8PathBuf};
 use jiff::{ZonedDateTime, tz::TimeZone};
 use std::fs;
@@ -33,8 +33,18 @@ pub enum BackupError {
     Io(#[from] io::Error),
     #[error("error al escribir el ZIP: {0}")]
     Zip(#[from] zip::result::ZipError),
-    #[error("nombre de archivo no válido para el ZIP: {0}")]
-    InvalidEntry(String),
+}
+
+#[derive(Debug)]
+pub struct BackupReport {
+    pub path: Utf8PathBuf,
+    pub skipped: Vec<SkippedBackupEntry>,
+}
+
+#[derive(Debug)]
+pub struct SkippedBackupEntry {
+    pub name: String,
+    pub reason: String,
 }
 
 /// Crea un ZIP local. `user_data` ubica el `settings.json` de Electron.
@@ -43,7 +53,7 @@ pub fn create_backup(
     root: &Utf8Path,
     user_data: Option<&Utf8Path>,
     kind: BackupKind,
-) -> Result<Utf8PathBuf, BackupError> {
+) -> Result<BackupReport, BackupError> {
     create_backup_at(root, user_data, kind, &ZonedDateTime::now())
 }
 
@@ -53,7 +63,7 @@ pub fn create_backup_at(
     user_data: Option<&Utf8Path>,
     kind: BackupKind,
     time: &ZonedDateTime,
-) -> Result<Utf8PathBuf, BackupError> {
+) -> Result<BackupReport, BackupError> {
     let suffix = if kind == BackupKind::Automatic {
         "_auto"
     } else {
@@ -76,29 +86,45 @@ pub fn create_backup_at(
         .tempfile_in(&dir)?;
     temp.as_file().lock()?;
     let mut archive = zip::ZipWriter::new(temp.as_file_mut());
+    let mut skipped = Vec::new();
     let config = root.join(crate::CONFIG_FOLDER);
     for (name, file) in STORES {
-        add_file(&mut archive, name, &config.join(file))?;
+        let path = config.join(file);
+        if path_for_os(&path).try_exists().unwrap_or(true) {
+            add_file(&mut archive, name, &path, &mut skipped)?;
+        }
     }
     add_file(
         &mut archive,
         "SETTINGS.json",
         &user_data.unwrap_or(root).join("settings.json"),
+        &mut skipped,
     )?;
 
     let shows = root.join(crate::SHOWS_FOLDER);
-    for name in show_names(&path_for_os(&shows))? {
-        add_file(&mut archive, &format!("SHOWS/{name}"), &shows.join(name))?;
+    for name in show_names(&path_for_os(&shows), &mut skipped)? {
+        add_file(
+            &mut archive,
+            &format!("SHOWS/{name}"),
+            &shows.join(name),
+            &mut skipped,
+        )?;
     }
     archive.finish()?;
     temp.as_file().sync_all()?;
     let destination = directory.join(filename);
     temp.persist(path_for_os(&destination))
         .map_err(|error| error.error)?;
-    Ok(destination)
+    Ok(BackupReport {
+        path: destination,
+        skipped,
+    })
 }
 
-fn show_names(directory: &Path) -> Result<Vec<String>, BackupError> {
+fn show_names(
+    directory: &Path,
+    skipped: &mut Vec<SkippedBackupEntry>,
+) -> Result<Vec<String>, BackupError> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -115,13 +141,18 @@ fn show_names(directory: &Path) -> Result<Vec<String>, BackupError> {
         {
             continue;
         }
-        let name = name
-            .into_string()
-            .map_err(|name| BackupError::InvalidEntry(name.to_string_lossy().into_owned()))?;
-        if name.contains('\\') {
-            return Err(BackupError::InvalidEntry(name));
+        match name.into_string() {
+            Ok(name) if !name.contains(['\\', ':']) && !name.chars().any(char::is_control) => {
+                names.push(name)
+            }
+            invalid => {
+                let invalid = invalid.unwrap_or_else(|name| name.to_string_lossy().into_owned());
+                skipped.push(SkippedBackupEntry {
+                    name: format!("SHOWS/{invalid}"),
+                    reason: "nombre de entrada inválido".into(),
+                });
+            }
         }
-        names.push(name);
     }
     names.sort_unstable();
     Ok(names)
@@ -131,18 +162,74 @@ fn add_file(
     archive: &mut zip::ZipWriter<&mut fs::File>,
     entry: &str,
     source: &Utf8Path,
+    skipped: &mut Vec<SkippedBackupEntry>,
 ) -> Result<(), BackupError> {
-    let metadata = match fs::metadata(path_for_os(source)) {
-        Ok(metadata) if metadata.is_file() => metadata,
-        Ok(_) => return Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
+    // zip.ts:41-48: una entrada de origen defectuosa no invalida las demás.
+    // Leemos antes de abrir la entrada del ZIP para que un error a mitad de
+    // lectura tampoco deje un miembro incompleto en el archivo.
+    let content = match fs::metadata(path_for_os(source)) {
+        Ok(metadata) if metadata.is_file() => {
+            read_shared(source).map_err(|error| format!("{error:?}"))
+        }
+        Ok(_) => Err("el origen no es un archivo regular".into()),
+        Err(error) => Err(error.to_string()),
     };
-    let mut file = open_shared(source)?;
-    let options = SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
-        .large_file(metadata.len() >= u64::from(u32::MAX));
-    archive.start_file(entry, options)?;
-    io::copy(&mut file, archive)?;
+    match content {
+        Ok(bytes) => {
+            use std::io::Write;
+            archive.start_file(
+                entry,
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+            )?;
+            archive.write_all(&bytes)?;
+        }
+        Err(reason) => skipped.push(SkippedBackupEntry {
+            name: entry.to_owned(),
+            reason,
+        }),
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copia_los_shows_validos_aunque_haya_origenes_rotos_o_nombres_invalidos() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        fs::create_dir(root.join("Shows")).unwrap();
+        fs::create_dir(root.join("Shows/Roto.show")).unwrap();
+        fs::write(root.join("Shows/Sano.show"), br#"["id",{}]"#).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("Shows/Ausente"), root.join("Shows/Enlace.show"))
+                .unwrap();
+            fs::write(root.join("Shows/invalido\\camino.show"), b"datos").unwrap();
+        }
+        let report = create_backup(root, None, BackupKind::Manual).unwrap();
+        let skipped: Vec<_> = report
+            .skipped
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert!(skipped.contains(&"SHOWS/Roto.show"));
+        assert!(skipped.contains(&"SETTINGS.json"));
+        #[cfg(unix)]
+        {
+            assert!(skipped.contains(&"SHOWS/Enlace.show"));
+            assert!(skipped.contains(&"SHOWS/invalido\\camino.show"));
+        }
+        let mut zip = zip::ZipArchive::new(fs::File::open(report.path).unwrap()).unwrap();
+        assert_eq!(zip.len(), 1);
+        let mut bytes = Vec::new();
+        zip.by_name("SHOWS/Sano.show")
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, br#"["id",{}]"#);
+    }
+
+    use std::io::Read;
 }

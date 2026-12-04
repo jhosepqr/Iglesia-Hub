@@ -41,14 +41,10 @@ pub enum SaveError {
     InvalidShowName(String),
     #[error("ya existe otro show en {0}")]
     DestinationExists(Utf8PathBuf),
-    #[error(
-        "no se pudo retirar {original} tras publicar {destination}: {source}. Tampoco se pudo revertir: {rollback}"
-    )]
-    RenameRollback {
-        original: Utf8PathBuf,
-        destination: Utf8PathBuf,
-        source: io::Error,
-        rollback: io::Error,
+    #[error("se movió el show a {path}, pero falta guardar su contenido: {source}")]
+    RenameContent {
+        path: Utf8PathBuf,
+        source: Box<SaveError>,
     },
     #[error("el documento supera el tamaño máximo de {MAX_DOCUMENT_BYTES} bytes")]
     TooLarge,
@@ -77,7 +73,7 @@ pub enum SaveOutcome {
     Written,
 }
 
-type ValidateEdit<T> = fn(&T, &T) -> Result<(), SaveError>;
+type ValidateEdit<T> = fn(&T, &T, &Utf8Path) -> Result<(), SaveError>;
 
 /// Sesión para actualizar un archivo existente. Conserva la base de la
 /// lectura y serializa los reemplazos de Iglesia Hub por ruta.
@@ -140,12 +136,24 @@ impl DataRoot {
     }
 }
 
-fn validate_show(previous: &ShowFile, current: &ShowFile) -> Result<(), SaveError> {
+fn validate_show(
+    previous: &ShowFile,
+    current: &ShowFile,
+    path: &Utf8Path,
+) -> Result<(), SaveError> {
     if previous.id != current.id {
         return Err(SaveError::ChangedId(previous.id.clone()));
     }
     if previous.show.name != current.show.name {
-        return Err(SaveError::ChangedName);
+        let name = current
+            .show
+            .name
+            .typed()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&current.id);
+        if path.file_name() != Some(show_filename(name)?.as_str()) {
+            return Err(SaveError::ChangedName);
+        }
     }
     Ok(())
 }
@@ -189,7 +197,7 @@ impl<T: PartialEq> DocumentEdit<T> {
     ) -> Result<SaveOutcome, SaveError> {
         let original = (self.parse)(&self.baseline.bytes)?;
         if let Some(validate) = self.validate_edit {
-            validate(&original, &self.value)?;
+            validate(&original, &self.value, &self.path)?;
         }
         // El no-op conserva también sangría, orden de claves y fin de línea.
         if original == self.value {
@@ -203,11 +211,19 @@ impl<T: PartialEq> DocumentEdit<T> {
             return Ok(SaveOutcome::Unchanged);
         }
 
+        let _lock = lock_document(&self.path)?;
+        self.replace_locked(bytes, before_replace)
+    }
+
+    fn replace_locked(
+        &mut self,
+        bytes: Vec<u8>,
+        before_replace: impl FnOnce() -> io::Result<()>,
+    ) -> Result<SaveOutcome, SaveError> {
         let path = path_for_os(&self.path);
         let parent = path
             .parent()
             .ok_or_else(|| SaveError::NotRegular(self.path.clone()))?;
-        let _lock = lock_document(&self.path)?;
         self.baseline.verify(&self.path)?;
         let mut temp = prepare_replacement(&self.path, parent, &bytes)?;
         before_replace().map_err(|error| io_error(&self.path, error))?;
@@ -278,9 +294,18 @@ fn prepare_replacement(
 
 impl DocumentEdit<ShowFile> {
     /// `save.ts:76-86` y `utils/shows.ts:13-20`: destino `(name || id).show`.
-    /// Publica primero el archivo completo y retira el anterior. Si no se
-    /// puede retirar el anterior revierte el destino recién publicado.
+    /// Mueve la entrada sin reemplazar un archivo ajeno y guarda en la ruta
+    /// nueva. Si se interrumpe la segunda fase, los bytes previos siguen ahí.
     pub fn rename(&mut self, name: &str, value: ShowFile) -> Result<Utf8PathBuf, SaveError> {
+        self.rename_before_save(name, value, || Ok(()))
+    }
+
+    fn rename_before_save(
+        &mut self,
+        name: &str,
+        value: ShowFile,
+        before_replace: impl FnOnce() -> io::Result<()>,
+    ) -> Result<Utf8PathBuf, SaveError> {
         let original = parse_show(&self.baseline.bytes)?;
         if original.id != value.id {
             return Err(SaveError::ChangedId(original.id));
@@ -316,71 +341,55 @@ impl DocumentEdit<ShowFile> {
         if destination == self.path && bytes == self.baseline.bytes {
             return Ok(destination);
         }
-        let temp = prepare_replacement(&self.path, &path_for_os(&parent), &bytes)?;
-        self.baseline.verify(&self.path)?;
-        let source_os = path_for_os(&self.path);
-        let destination_os = path_for_os(&destination);
-        if alias && self.path != destination {
-            // En NTFS esta operación cambia la grafía de la misma entrada.
-            fs::rename(&source_os, &destination_os)
-                .map_err(|error| replace_error(&self.path, error))?;
-        }
-        if alias {
-            match temp.persist(&destination_os) {
-                Ok(file) => drop(file),
-                Err(error) => {
-                    if self.path != destination
-                        && let Err(rollback) = fs::rename(&destination_os, &source_os)
-                    {
-                        return Err(SaveError::RenameRollback {
-                            original: self.path.clone(),
-                            destination: destination.clone(),
-                            source: error.error,
-                            rollback,
-                        });
-                    }
-                    return Err(replace_error(&destination, error.error));
-                }
+        let path_changed = self.path != destination;
+        if path_changed {
+            if alias {
+                fs::rename(path_for_os(&self.path), path_for_os(&destination))
+                    .map_err(|error| replace_error(&self.path, error))?;
+            } else {
+                move_noclobber(&self.path, &destination)?;
             }
-        } else {
-            let file = temp.persist_noclobber(&destination_os).map_err(|error| {
-                if error.error.kind() == io::ErrorKind::AlreadyExists {
-                    SaveError::DestinationExists(destination.clone())
+            self.path = destination.clone();
+        }
+        self.value = value;
+        self.replace_locked(bytes, before_replace)
+            .map_err(|source| {
+                if path_changed {
+                    SaveError::RenameContent {
+                        path: destination.clone(),
+                        source: Box::new(source),
+                    }
                 } else {
-                    replace_error(&destination, error.error)
+                    source
                 }
             })?;
-            drop(file);
-            if let Err(source) = self.baseline.verify(&self.path).and_then(|_| {
-                fs::remove_file(&source_os).map_err(|error| replace_error(&self.path, error))
-            }) {
-                remove_published_copy(&destination, &bytes).map_err(|rollback| {
-                    SaveError::RenameRollback {
-                        original: self.path.clone(),
-                        destination: destination.clone(),
-                        source: io::Error::other(source.to_string()),
-                        rollback,
-                    }
-                })?;
-                return Err(source);
-            }
-        }
-        self.path = destination.clone();
-        self.value = value;
-        self.set_baseline(bytes);
-        sync_directory(&self.path, &path_for_os(&parent))?;
         Ok(destination)
+    }
+
+    pub fn reload(&mut self) -> Result<(), SaveError> {
+        let reloaded = Self::open(&self.path, self.parse, self.serialize, self.indented)?;
+        if reloaded.value.id != self.value.id {
+            return Err(SaveError::Conflict(self.path.clone()));
+        }
+        self.baseline = reloaded.baseline;
+        self.value = reloaded.value;
+        Ok(())
     }
 }
 
-fn remove_published_copy(path: &Utf8Path, expected: &[u8]) -> io::Result<()> {
-    let current = read_shared(path).map_err(|error| io::Error::other(format!("{error:?}")))?;
-    if current != expected {
-        return Err(io::Error::other(
-            "otro escritor modificó el destino del rename",
-        ));
-    }
-    fs::remove_file(path_for_os(path))
+fn move_noclobber(source: &Utf8Path, destination: &Utf8Path) -> Result<(), SaveError> {
+    let mut path = tempfile::TempPath::try_from_path(path_for_os(source))
+        .map_err(|error| io_error(source, error))?;
+    // Si persist falla, Drop no puede borrar el documento de origen.
+    path.disable_cleanup(true);
+    path.persist_noclobber(path_for_os(destination))
+        .map_err(|error| {
+            if error.error.kind() == io::ErrorKind::AlreadyExists {
+                SaveError::DestinationExists(destination.to_owned())
+            } else {
+                replace_error(source, error.error)
+            }
+        })
 }
 
 fn show_filename(stem: &str) -> Result<String, SaveError> {
@@ -703,5 +712,109 @@ mod tests {
         drop(outside);
         assert_eq!(edit.save().unwrap(), SaveOutcome::Written);
         assert_eq!(edit.save().unwrap(), SaveOutcome::Unchanged);
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::*;
+
+    #[test]
+    fn un_corte_despues_del_movimiento_deja_una_sola_copia_abrible() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let shows = root.join(crate::SHOWS_FOLDER);
+        fs::create_dir(&shows).unwrap();
+        let old_path = shows.join("Viejo.show");
+        let new_path = shows.join("Nuevo.show");
+        let original = br#"["id",{"name":"Viejo"}]"#;
+        fs::write(&old_path, original).unwrap();
+        let id = ShowId::new("id").unwrap();
+        let mut edit = crate::open_root(root).unwrap().edit_show(&id).unwrap();
+        let mut value = edit.value.clone();
+        value.show.name = ih_model::Presence::Value(ih_model::Lenient::Valid("Nuevo".into()));
+        let result = edit.rename_before_save("Nuevo", value, || {
+            assert!(!old_path.exists());
+            assert_eq!(fs::read(&new_path).unwrap(), original);
+            assert_eq!(
+                crate::open_root(root)
+                    .unwrap()
+                    .load_show(&id)
+                    .unwrap()
+                    .file
+                    .id,
+                "id"
+            );
+            Err(io::ErrorKind::Interrupted.into())
+        });
+        assert!(matches!(result, Err(SaveError::RenameContent { .. })));
+        assert_eq!(edit.save().unwrap(), SaveOutcome::Written);
+        assert_eq!(fs::read(new_path).unwrap(), br#"["id",{"name":"Nuevo"}]"#);
+        assert!(!old_path.exists());
+    }
+
+    #[test]
+    fn un_destino_ocupado_no_elimina_el_origen() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let source = root.join("Viejo.show");
+        let destination = root.join("Nuevo.show");
+        fs::write(&source, b"origen").unwrap();
+        fs::write(&destination, b"destino").unwrap();
+        assert!(matches!(
+            move_noclobber(&source, &destination),
+            Err(SaveError::DestinationExists(_))
+        ));
+        assert_eq!(fs::read(source).unwrap(), b"origen");
+        assert_eq!(fs::read(destination).unwrap(), b"destino");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_move_does_not_link_then_unlink() {
+        use std::process::Command;
+
+        if let (Ok(source), Ok(destination)) = (
+            std::env::var("IH_QA_MACOS_RENAME_SOURCE"),
+            std::env::var("IH_QA_MACOS_RENAME_DESTINATION"),
+        ) {
+            move_noclobber(Utf8Path::new(&source), Utf8Path::new(&destination)).unwrap();
+            return;
+        }
+
+        // NOTE_LINK revela cambios en el contador de enlaces del vnode, incluso
+        // si el programa hizo link y unlink antes de consultar el evento.
+        const WATCH: &str = r#"
+import os, select, subprocess, sys
+exe, folder = sys.argv[1:]
+source, dest = [os.path.join(folder, name) for name in ('old.show', 'new.show')]
+open(source, 'wb').close()
+fd = os.open(source, os.O_RDONLY)
+with select.kqueue() as kq:
+    event = select.kevent(fd, filter=select.KQ_FILTER_VNODE,
+                          flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                          fflags=select.KQ_NOTE_LINK)
+    kq.control([event], 0, 0)
+    link = os.path.join(folder, 'control.show')
+    os.link(source, link)
+    os.unlink(link)
+    assert kq.control(None, 1, 1), 'el control link/unlink debe emitir NOTE_LINK'
+    env = dict(os.environ, IH_QA_MACOS_RENAME_SOURCE=source,
+               IH_QA_MACOS_RENAME_DESTINATION=dest)
+    subprocess.run([exe, '--exact', 'save::rename_tests::macos_move_does_not_link_then_unlink'],
+                   env=env, check=True)
+    assert not kq.control(None, 1, 0), 'el rename cambió el contador de enlaces'
+    assert os.path.isfile(dest) and not os.path.exists(source)
+os.close(fd)
+"#;
+        let dir = tempfile::tempdir().unwrap();
+        let status = Command::new("python3")
+            .arg("-c")
+            .arg(WATCH)
+            .arg(std::env::current_exe().unwrap())
+            .arg(dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status}");
     }
 }

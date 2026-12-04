@@ -170,7 +170,9 @@ mod root;
 mod save;
 mod scan;
 
-pub use backup::{BackupError, BackupKind, create_backup, create_backup_at};
+pub use backup::{
+    BackupError, BackupKind, BackupReport, SkippedBackupEntry, create_backup, create_backup_at,
+};
 pub use cleanup::cleanup_stale_temps;
 pub use document::{
     BIBLES_FOLDER, BibleRecord, CONFIG_FOLDER, ConfigFiles, Document, LoadedBible, LoadedShow,

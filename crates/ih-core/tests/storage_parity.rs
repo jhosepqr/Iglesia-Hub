@@ -129,11 +129,12 @@ fn guarda_en_orden_y_renombra_con_los_bytes_de_freeshow() {
         engine.try_send(Command::OpenShow { id, reply }).unwrap();
         assert!(response.await.unwrap().is_ok());
 
-        let StorageReply::Backup(path) = request(storage, StorageCommand::Backup {
+        let StorageReply::Backup(report) = request(storage, StorageCommand::Backup {
             kind: BackupKind::Manual, user_data: None,
         }).await.unwrap() else { panic!("falta el ZIP") };
-        assert_eq!(path.parent(), Some(root.join("Backups").as_path()));
-        compare_entries(&path, &golden);
+        assert!(report.skipped.is_empty());
+        assert_eq!(report.path.parent(), Some(root.join("Backups").as_path()));
+        compare_entries(&report.path, &golden);
     });
 }
 
@@ -185,10 +186,11 @@ fn los_zip_manual_y_automatico_conservan_nombre_y_entradas() {
         (BackupKind::Manual, "manual"),
         (BackupKind::Automatic, "automatic"),
     ] {
-        let path = create_backup_at(&root, None, kind, &time).unwrap();
+        let report = create_backup_at(&root, None, kind, &time).unwrap();
         let expected = Utf8Path::new(golden[key].as_str().unwrap());
-        assert_eq!(path, root.join(expected));
-        compare_entries(&path, &golden);
+        assert!(report.skipped.is_empty());
+        assert_eq!(report.path, root.join(expected));
+        compare_entries(&report.path, &golden);
     }
 }
 
@@ -223,4 +225,73 @@ fn renombrar_solo_las_mayusculas_conserva_una_entrada() {
     assert_eq!(names.len(), 2);
     assert!(names.contains(&format!("{name}.show")));
     assert!(names.contains(&"X.SHOW".to_owned()));
+}
+
+#[test]
+fn recargar_tras_un_conflicto_permite_guardar_sin_perder_la_edicion_externa() {
+    let (_directory, root, id) = data();
+    let path = root.join("Shows").join(format!("{INITIAL}.show"));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let engine = ih_core::spawn(open_root(&root).unwrap());
+        let storage = engine.storage();
+        let StorageReply::Show(file) = request(storage, StorageCommand::OpenShow(id.clone()))
+            .await
+            .unwrap()
+        else {
+            panic!("falta el show");
+        };
+        let mut show = file.show;
+        show.private = Presence::Value(Lenient::Valid(true));
+        request(
+            storage,
+            StorageCommand::EditShow {
+                id: id.clone(),
+                revision: 1,
+                show: Box::new(show),
+                modified_at: CLOCK,
+            },
+        )
+        .await
+        .unwrap();
+
+        let mut external: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        external[1]["extra_externo"] = Value::Bool(true);
+        fs::write(&path, serde_json::to_vec(&external).unwrap()).unwrap();
+        assert!(
+            matches!(request(storage, StorageCommand::SaveShow(id.clone())).await,
+            Err(StorageError::Save(error)) if matches!(*error, SaveError::Conflict(_)))
+        );
+
+        let StorageReply::Show(file) = request(storage, StorageCommand::ReloadShow(id.clone()))
+            .await
+            .unwrap()
+        else {
+            panic!("falta el show recargado");
+        };
+        let mut show = file.show;
+        show.private = Presence::Value(Lenient::Valid(true));
+        request(
+            storage,
+            StorageCommand::EditShow {
+                id: id.clone(),
+                revision: 2,
+                show: Box::new(show),
+                modified_at: CLOCK + 1000,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            request(storage, StorageCommand::SaveShow(id))
+                .await
+                .unwrap(),
+            StorageReply::Saved(SaveOutcome::Written)
+        ));
+    });
+    let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved[1]["extra_externo"], true);
+    assert_eq!(saved[1]["private"], true);
 }

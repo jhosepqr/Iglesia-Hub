@@ -30,6 +30,8 @@ pub enum EngineError {
     Busy,
     #[error("el motor está cerrado")]
     Closed,
+    #[error("la tarea de lectura terminó inesperadamente")]
+    LoadWorker(#[source] tokio::task::JoinError),
     #[error(transparent)]
     Store(#[from] Box<StoreError>),
 }
@@ -100,9 +102,12 @@ impl EngineHandle {
 
 /// Arranca el actor en el runtime de Tokio activo. El disco se lee en un worker.
 pub fn spawn(root: DataRoot) -> EngineHandle {
+    spawn_with_storage(StorageHandle::spawn(root))
+}
+
+fn spawn_with_storage(storage: StorageHandle) -> EngineHandle {
     let (commands, receiver) = mpsc::channel(QUEUE_CAPACITY);
     let (events, _) = broadcast::channel(QUEUE_CAPACITY);
-    let storage = StorageHandle::spawn(root);
     tokio::spawn(run(
         storage.clone(),
         receiver,

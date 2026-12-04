@@ -204,3 +204,7 @@ Si `dirs::cache_dir()` no devuelve una ruta, una escritura devuelve `SaveError::
 ### M38. Los locks locales no coordinan dos máquinas
 
 Dos instancias que usan una carpeta de red compartida tienen locks en sus propias cachés. Solo el chequeo de conflicto detecta las escrituras externas observadas antes del reemplazo. La cola ordena a los escritores del mismo motor. Para editar la misma carpeta, cerrar FreeShow y usar un único escritor.
+
+### M39. Falta purgar los backups automáticos
+
+Los ZIP automáticos se siguen acumulando en `Backups`. Falta portar `pruneAutoBackups`, que usa antigüedad, un mínimo de copias y una fecha de protección. [backup.ts:116](../../src/electron/data/backup.ts#L116)

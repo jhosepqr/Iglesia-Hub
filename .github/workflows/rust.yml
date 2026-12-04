@@ -323,6 +323,19 @@ jobs:
         if: needs.changes.result == 'success' && needs.changes.outputs.rust != 'true'
         run: echo "El diff es solo docs o Markdown. El check queda en success."
 
+  macos-rename:
+    name: macOS rename
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true') }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.1"
+      - name: Verificar rename sin enlace intermedio en APFS
+        run: cargo test --locked -p ih-store --lib save::rename_tests::macos_move_does_not_link_then_unlink -- --exact
+
   cargo-deny:
     name: cargo deny check
     needs: changes
