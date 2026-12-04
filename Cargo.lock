@@ -2606,6 +2606,7 @@ name = "ih-store"
 version = "0.1.0"
 dependencies = [
  "camino",
+ "dirs 5.0.1",
  "dunce",
  "ih-model",
  "proptest",

@@ -88,7 +88,7 @@ async function generate() {
         await context.save(batch);
         const result = Object.fromEntries(Object.keys(files).map((key) => [key, parse(filename(key))]));
         assert.deepEqual(result, { projects, synced, settings, show });
-        process.stdout.write(JSON.stringify(result) + "\n");
+        process.stdout.write(JSON.stringify(snapshot()) + "\n");
     } finally {
         fs.rmSync(directory, { recursive: true, force: true });
     }

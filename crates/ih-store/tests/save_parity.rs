@@ -1,5 +1,5 @@
 use camino::{Utf8Path, Utf8PathBuf};
-use ih_model::{JsonValue, Lenient, Presence, semantic_eq};
+use ih_model::{JsonValue, Lenient, Presence};
 use ih_store::{SaveError, SaveOutcome, ShowId, open_root};
 use serde_json::{Value, json};
 use std::fs;
@@ -92,9 +92,25 @@ fn el_guardado_coincide_con_freeshow_y_preserva_los_campos_futuros() {
         (SYNCED, "synced"),
         (SETTINGS, "settings"),
     ] {
-        assert!(
-            semantic_eq(&read_json(root.join(name)), &golden[key]),
-            "{name} difiere de la salida de FreeShow"
+        let expected = golden[key].as_str().unwrap().as_bytes();
+        assert_eq!(fs::read(root.join(name)).unwrap(), expected, "{name}");
+        if name == SHOW {
+            assert!(!expected.contains(&b'\n'), "el .show sale compacto");
+        } else {
+            assert!(expected.starts_with(b"{\n\t\""));
+            assert_ne!(expected.last(), Some(&b'\n'));
+        }
+    }
+
+    for (directory, count) in [
+        (root.as_path(), 3),
+        (&root.join("Shows"), 1),
+        (&root.join("Config"), 2),
+    ] {
+        assert_eq!(
+            fs::read_dir(directory).unwrap().count(),
+            count,
+            "{directory}"
         );
     }
 

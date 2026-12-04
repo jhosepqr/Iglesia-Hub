@@ -8,9 +8,9 @@ use crate::paths::{path_for_os, read_shared};
 use crate::{CONFIG_FOLDER, DataRoot, FileFailure, MAX_DOCUMENT_BYTES, ShowId, StoreError};
 use camino::{Utf8Path, Utf8PathBuf};
 use ih_model::{
-    ParseError, ProjectFile, Settings, ShowFile, SyncedSettings, parse_projects, parse_settings,
-    parse_show, parse_synced_settings, write_projects, write_settings, write_show,
-    write_synced_settings,
+    ParseError, ProjectFile, Settings, ShowFile, SyncedSettings, format_freeshow_edit,
+    parse_projects, parse_settings, parse_show, parse_synced_settings, write_projects,
+    write_settings, write_show, write_synced_settings,
 };
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, Metadata, OpenOptions};
@@ -49,11 +49,8 @@ pub enum SaveError {
         path: Utf8PathBuf,
         source: io::Error,
     },
-    #[error("se reemplazó {path}, pero no se pudieron leer sus metadatos: {source}")]
-    AfterReplace {
-        path: Utf8PathBuf,
-        source: io::Error,
-    },
+    #[error("no se pudo determinar la carpeta de caché para los locks de guardado")]
+    CacheUnavailable,
     #[error("se reemplazó {path}, pero no se pudo sincronizar su carpeta: {source}")]
     DirectorySync {
         path: Utf8PathBuf,
@@ -71,19 +68,26 @@ type ValidateEdit<T> = fn(&T, &T) -> Result<(), SaveError>;
 
 /// Sesión para actualizar un archivo existente. Conserva la base de la
 /// lectura y serializa los reemplazos de Iglesia Hub por ruta.
+///
+/// Cerrá FreeShow antes de editar la misma carpeta. FreeShow no usa estos
+/// locks y puede escribir entre la última comprobación y el reemplazo.
 pub struct DocumentEdit<T> {
     path: Utf8PathBuf,
     baseline: Baseline,
     parse: fn(&[u8]) -> Result<T, ParseError>,
     serialize: fn(&T) -> Result<Vec<u8>, ParseError>,
     validate_edit: Option<ValidateEdit<T>>,
+    indented: bool,
     pub value: T,
 }
 
 impl DataRoot {
+    /// Actualiza la ruta de origen indexada. FreeShow deriva el destino de
+    /// `name || id` al guardar. El cambio de nombre usa un flujo separado.
+    /// Ante IDs duplicados se devuelve `StoreError::DuplicateShowId`.
     pub fn edit_show(&self, id: &ShowId) -> Result<DocumentEdit<ShowFile>, SaveError> {
         let record = self.read_show(id).map_err(Box::new)?;
-        let mut edit = DocumentEdit::open(&record.path, parse_show, write_show)?;
+        let mut edit = DocumentEdit::open(&record.path, parse_show, write_show, false)?;
         if edit.value.id != id.as_str() {
             return Err(SaveError::Conflict(record.path.clone()));
         }
@@ -97,6 +101,7 @@ impl DataRoot {
             &path,
             |bytes| Ok(parse_projects(bytes)?.value),
             write_projects,
+            true,
         )
     }
 
@@ -106,6 +111,7 @@ impl DataRoot {
             &path,
             |bytes| Ok(parse_synced_settings(bytes)?.value),
             write_synced_settings,
+            true,
         )
     }
 
@@ -116,6 +122,7 @@ impl DataRoot {
             &path,
             |bytes| Ok(parse_settings(bytes)?.value),
             write_settings,
+            true,
         )
     }
 }
@@ -135,6 +142,7 @@ impl<T: PartialEq> DocumentEdit<T> {
         path: &Utf8Path,
         parse: fn(&[u8]) -> Result<T, ParseError>,
         serialize: fn(&T) -> Result<Vec<u8>, ParseError>,
+        indented: bool,
     ) -> Result<Self, SaveError> {
         regular_metadata(path, &path_for_os(path))?;
         let os_path =
@@ -148,6 +156,7 @@ impl<T: PartialEq> DocumentEdit<T> {
             parse,
             serialize,
             validate_edit: None,
+            indented,
             value,
         })
     }
@@ -175,7 +184,8 @@ impl<T: PartialEq> DocumentEdit<T> {
             return Ok(SaveOutcome::Unchanged);
         }
         drop(original);
-        let bytes = (self.serialize)(&self.value)?;
+        let serialized = (self.serialize)(&self.value)?;
+        let bytes = format_freeshow_edit(&self.baseline.bytes, &serialized, self.indented)?;
         if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
             return Err(SaveError::TooLarge);
         }
@@ -188,7 +198,7 @@ impl<T: PartialEq> DocumentEdit<T> {
         let parent = path
             .parent()
             .ok_or_else(|| SaveError::NotRegular(self.path.clone()))?;
-        let _lock = lock_document(&self.path, parent)?;
+        let _lock = lock_document(&self.path)?;
         self.baseline.verify(&self.path)?;
         let permissions = regular_metadata(&self.path, &path)?.permissions();
         let mut temp = tempfile::Builder::new()
@@ -215,10 +225,7 @@ impl<T: PartialEq> DocumentEdit<T> {
                     self.baseline.bytes = bytes;
                     self.baseline.modified = fs::metadata(&path)
                         .and_then(|metadata| metadata.modified())
-                        .map_err(|source| SaveError::AfterReplace {
-                            path: self.path.clone(),
-                            source,
-                        })?;
+                        .ok();
                     sync_directory(&self.path, parent)?;
                     return Ok(SaveOutcome::Written);
                 }
@@ -234,34 +241,38 @@ impl<T: PartialEq> DocumentEdit<T> {
     }
 }
 
-#[derive(PartialEq)]
 struct Baseline {
     bytes: Vec<u8>,
-    modified: SystemTime,
+    modified: Option<SystemTime>,
 }
 
 impl Baseline {
     fn read(path: &Utf8Path) -> Result<Self, SaveError> {
         let os = path_for_os(path);
-        let last_modified = || {
-            regular_metadata(path, &os)?
-                .modified()
-                .map_err(|error| io_error(path, error))
-        };
+        let last_modified = || Ok::<_, SaveError>(regular_metadata(path, &os)?.modified().ok());
         let modified = last_modified()?;
         let bytes = read_shared(path).map_err(|failure| SaveError::Read {
             path: path.to_owned(),
             failure,
         })?;
-        if last_modified()? != modified {
+        let after = last_modified()?;
+        if timestamps_differ(modified, after) {
             return Err(SaveError::Conflict(path.to_owned()));
         }
-        Ok(Self { bytes, modified })
+        Ok(Self {
+            bytes,
+            modified: modified.zip(after).map(|(_, time)| time),
+        })
     }
 
     fn verify(&self, path: &Utf8Path) -> Result<(), SaveError> {
         match Self::read(path) {
-            Ok(current) if *self == current => Ok(()),
+            Ok(current)
+                if self.bytes == current.bytes
+                    && !timestamps_differ(self.modified, current.modified) =>
+            {
+                Ok(())
+            }
             Ok(_) => Err(SaveError::Conflict(path.to_owned())),
             Err(SaveError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
                 Err(SaveError::Conflict(path.to_owned()))
@@ -269,6 +280,12 @@ impl Baseline {
             Err(error) => Err(error),
         }
     }
+}
+
+fn timestamps_differ(first: Option<SystemTime>, second: Option<SystemTime>) -> bool {
+    first
+        .zip(second)
+        .is_some_and(|(first, second)| first != second)
 }
 
 fn regular_metadata(path: &Utf8Path, os: &Path) -> Result<Metadata, SaveError> {
@@ -291,14 +308,17 @@ fn is_reparse_point(_: &Metadata) -> bool {
     false
 }
 
-fn lock_document(path: &Utf8Path, parent: &Path) -> Result<File, SaveError> {
-    // El hash evita exceder el máximo de nombre al añadir un sufijo al show.
-    let name = path
-        .file_name()
-        .ok_or_else(|| SaveError::NotRegular(path.to_owned()))?;
-    let digest = Sha256::digest(name.as_bytes());
-    let key = u128::from_be_bytes(digest[..16].try_into().expect("SHA-256 tiene 32 bytes"));
-    let lock_path = parent.join(format!(".ih-save-{key:032x}.lock"));
+fn lock_document(path: &Utf8Path) -> Result<File, SaveError> {
+    let cache = dirs::cache_dir().ok_or(SaveError::CacheUnavailable)?;
+    let directory = cache.join("iglesia-hub").join("locks");
+    fs::create_dir_all(&directory).map_err(|error| io_error(path, error))?;
+    let digest = Sha256::digest(path.as_str().as_bytes());
+    let key = digest
+        .as_slice()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let lock_path = directory.join(format!("{key}.lock"));
     match fs::symlink_metadata(&lock_path) {
         Ok(metadata) if !metadata.is_file() || is_reparse_point(&metadata) => {
             return Err(SaveError::NotRegular(
@@ -317,7 +337,8 @@ fn lock_document(path: &Utf8Path, parent: &Path) -> Result<File, SaveError> {
         .open(lock_path)
         .map_err(|error| io_error(path, error))?;
     lock.lock().map_err(|error| io_error(path, error))?;
-    // Conservar el archivo permite que todos los escritores esperen en el mismo inode.
+    // Se conserva en caché. Borrarlo permitiría que un escritor que espera
+    // y uno que acaba de llegar tomen locks sobre objetos distintos.
     Ok(lock)
 }
 
@@ -326,7 +347,8 @@ fn is_sharing_violation(error: &io::Error) -> bool {
 }
 
 fn should_retry(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::PermissionDenied || is_sharing_violation(error)
+    cfg!(windows)
+        && (error.kind() == io::ErrorKind::PermissionDenied || is_sharing_violation(error))
 }
 
 fn replace_error(path: &Utf8Path, source: io::Error) -> SaveError {
@@ -432,6 +454,28 @@ mod tests {
             Err(SaveError::Conflict(_))
         ));
         assert_eq!(fs::read(&path).unwrap(), external);
+    }
+
+    #[test]
+    fn el_guardado_funciona_si_no_hay_fecha_de_modificacion() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        fs::write(root.join("settings.json"), b"{}").unwrap();
+        let data = crate::open_root(root).unwrap();
+        let mut edit = data.edit_settings().unwrap();
+        edit.baseline.modified = None;
+        edit.value.initialized = ih_model::Presence::Value(ih_model::Lenient::Valid(true));
+        assert_eq!(edit.save().unwrap(), SaveOutcome::Written);
+        edit.baseline.modified = None;
+        assert_eq!(edit.save().unwrap(), SaveOutcome::Unchanged);
+        fs::write(root.join("settings.json"), b"{\"initialized\":false}").unwrap();
+        assert!(matches!(edit.save(), Err(SaveError::Conflict(_))));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn un_permiso_denegado_en_unix_no_se_reintenta() {
+        assert!(!should_retry(&io::ErrorKind::PermissionDenied.into()));
     }
 
     #[cfg(windows)]
