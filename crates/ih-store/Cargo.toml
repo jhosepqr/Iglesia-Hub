@@ -1,7 +1,7 @@
 [package]
 name = "ih-store"
 version = "0.1.0"
-description = "Lectura de la carpeta de datos de FreeShow."
+description = "Lectura y guardado de la carpeta de datos de FreeShow."
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -14,12 +14,12 @@ dunce = "1.0.5"
 ih-model = { path = "../ih-model" }
 # Mismas features que ih-model. Sin `arbitrary_precision`.
 serde_json = { version = "1.0.154", features = ["float_roundtrip", "preserve_order", "raw_value"] }
+sha2 = "=0.11.3"
+tempfile = "=3.27.0"
 thiserror = "2.0.21"
 unicode-normalization = "0.1.26"
 
 [dev-dependencies]
-# La 3.27.0 ya está en el lock (proptest). El `=` evita subirla.
-tempfile = "=3.27.0"
 # La misma 1.12.0 de ih-model. El `=` evita subirla.
 proptest = "=1.12.0"
 
