@@ -28,8 +28,8 @@ Tamaños en líneas de TypeScript, solo como referencia del esfuerzo.
 
 | # | Crate nuevo | Origen en FreeShow | Líneas | Qué hace |
 |---|---|---|---|---|
-| 1 | `ih-store` (escritura) | `src/electron/data/` | 3.7k | Guardar shows, proyectos, settings y backups sin perder datos. Hoy solo lee. |
-| 2 | `ih-core` | `src/frontend/show/`, `src/frontend/utils/`, `src/frontend/classes/`, `src/frontend/stores.ts` | ~11k + stores | Estado del motor: shows, slides, proyectos, historial deshacer/rehacer, comandos y eventos. Es el API que usa la UI. |
+| 1 | `ih-core` (solo lectura) | `src/frontend/show/`, `src/frontend/utils/`, `src/frontend/classes/`, `src/frontend/stores.ts` | ~11k + stores | Estado del motor: shows, slides, proyectos, historial deshacer/rehacer, comandos y eventos. Es el API que usa la UI. Primero en solo lectura: abrir show, slides, Programa. |
+| 2 | `ih-store` (escritura) | `src/electron/data/` | 3.7k | Guardar shows, proyectos, settings y backups sin perder datos (guardado atómico). |
 | 3 | `ih-bible` | `src/frontend/converters/bible.ts`, `*Bible.ts`, y la lógica de escrituras en `src/electron/data/` | a medir | Cargar biblias, buscar por referencia y por texto. |
 | 4 | `ih-import` | `src/frontend/converters/` | 10.5k | Importadores: txt, ChordPro, OpenLP, OpenSong, ProPresenter, EasyWorship (.mdb), PowerPoint, Quelea, SongBeamer, VideoPsalm, etc. |
 | 5 | `ih-render` | `src/frontend/components/output`, `src/frontend/components/slide` | a medir | Componer slides (texto, imagen, transiciones) a un frame. |
@@ -38,6 +38,8 @@ Tamaños en líneas de TypeScript, solo como referencia del esfuerzo.
 | 8 | `ih-net` | `src/server/` (remote 14k, stage 4.7k, controller, cam, output_stream), `src/electron/servers.ts` | ~22k | Servidores remote, stage y controller con WebSocket. En una primera vuelta se reusan los frontends web de `src/server` servidos por axum. |
 | 9 | `ih-integrations` | `src/electron/ndi`, `blackmagic`, `omt`, `timecode`, `capture`, `streaming` | ~11k | NDI, Blackmagic, OMT, timecode, captura y streaming. Va al final, es lo más dependiente de hardware. |
 | 10 | `ih-cloud`, `ih-ai`, `contentProviders` | `src/electron/cloud` (3.5k), `ai` (1.7k), `contentProviders` (6k) | ~11k | Sincronización con Google Drive, IA y proveedores de contenido. Opcional, después de la paridad básica. |
+
+Estado de las filas 1 y 2: las dos ya están en curso, en ese orden. `ih-core` de solo lectura entró con el PR #19 (mergeado en `rust-migration`). El guardado atómico de `ih-store` está en el PR #20 (abierto); la cola de guardado, los backups (`src/electron/data/backup.ts`) y la limpieza de temporales quedan para un PR siguiente.
 
 La UI en sí (`src/frontend/components`, ~126k líneas de Svelte) es del frontend y se rehace en GPUI consumiendo la API de `ih-core`. No se porta línea por línea.
 
