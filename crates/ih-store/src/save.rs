@@ -796,29 +796,28 @@ mod rename_tests {
             return;
         }
 
-        // NOTE_LINK revela cambios en el contador de enlaces del vnode, incluso
-        // si el programa hizo link y unlink antes de consultar el evento.
+        // El vnode original debe emitir NOTE_RENAME. Crear un hard link y
+        // luego borrar el nombre viejo no emite ese evento.
         const WATCH: &str = r#"
 import os, select, subprocess, sys
 exe, folder = sys.argv[1:]
 source, dest = [os.path.join(folder, name) for name in ('old.show', 'new.show')]
 open(source, 'wb').close()
 fd = os.open(source, os.O_RDONLY)
-with select.kqueue() as kq:
-    event = select.kevent(fd, filter=select.KQ_FILTER_VNODE,
-                          flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
-                          fflags=select.KQ_NOTE_LINK)
-    kq.control([event], 0, 0)
-    link = os.path.join(folder, 'control.show')
-    os.link(source, link)
-    os.unlink(link)
-    assert kq.control(None, 1, 1), 'el control link/unlink debe emitir NOTE_LINK'
-    env = dict(os.environ, IH_QA_MACOS_RENAME_SOURCE=source,
-               IH_QA_MACOS_RENAME_DESTINATION=dest)
-    subprocess.run([exe, '--exact', 'save::rename_tests::macos_move_does_not_link_then_unlink'],
-                   env=env, check=True)
-    assert not kq.control(None, 1, 0), 'el rename cambió el contador de enlaces'
-    assert os.path.isfile(dest) and not os.path.exists(source)
+kq = select.kqueue()
+event = select.kevent(fd, filter=select.KQ_FILTER_VNODE,
+                      flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                      fflags=select.KQ_NOTE_RENAME | select.KQ_NOTE_LINK)
+kq.control([event], 0, 0)
+env = dict(os.environ, IH_QA_MACOS_RENAME_SOURCE=source,
+           IH_QA_MACOS_RENAME_DESTINATION=dest)
+subprocess.run([exe, '--exact', 'save::rename_tests::macos_move_does_not_link_then_unlink'],
+               env=env, check=True)
+events = kq.control(None, 1, 1)
+assert events and events[0].fflags & select.KQ_NOTE_RENAME, 'faltó NOTE_RENAME'
+assert not events[0].fflags & select.KQ_NOTE_LINK, 'el rename cambió el contador de enlaces'
+assert os.path.isfile(dest) and not os.path.exists(source)
+kq.close()
 os.close(fd)
 "#;
         let dir = tempfile::tempdir().unwrap();
