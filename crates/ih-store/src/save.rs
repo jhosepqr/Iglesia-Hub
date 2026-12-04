@@ -224,7 +224,7 @@ impl<T: PartialEq> DocumentEdit<T> {
                 }
                 Err(error) => {
                     let Some(delay) = backoff.next().filter(|_| should_retry(&error.error)) else {
-                        return Err(io_error(&self.path, error.error));
+                        return Err(replace_error(&self.path, error.error));
                     };
                     temp = error.file;
                     std::thread::sleep(Duration::from_millis(delay));
@@ -327,6 +327,26 @@ fn is_sharing_violation(error: &io::Error) -> bool {
 
 fn should_retry(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::PermissionDenied || is_sharing_violation(error)
+}
+
+fn replace_error(path: &Utf8Path, source: io::Error) -> SaveError {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // MoveFileExW puede devolver ACCESS_DENIED si otro handle no
+        // comparte DELETE. Pedir ese derecho distingue el bloqueo del ACL.
+        const ERROR_ACCESS_DENIED: i32 = 5;
+        const DELETE: u32 = 0x0001_0000;
+        if source.raw_os_error() == Some(ERROR_ACCESS_DENIED)
+            && let Err(probe) = OpenOptions::new()
+                .access_mode(DELETE)
+                .open(path_for_os(path))
+            && is_sharing_violation(&probe)
+        {
+            return io_error(path, probe);
+        }
+    }
+    io_error(path, source)
 }
 
 fn io_error(path: &Utf8Path, source: io::Error) -> SaveError {
@@ -432,10 +452,11 @@ mod tests {
             .share_mode(0x1 | 0x2)
             .open(&path)
             .unwrap();
-        assert!(matches!(
-            edit.save(),
-            Err(SaveError::SharingViolation { .. })
-        ));
+        let blocked = edit.save();
+        assert!(
+            matches!(blocked, Err(SaveError::SharingViolation { .. })),
+            "{blocked:?}"
+        );
         assert_eq!(fs::read(&path).unwrap(), before);
         drop(outside);
         assert_eq!(edit.save().unwrap(), SaveOutcome::Written);
