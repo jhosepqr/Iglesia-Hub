@@ -187,7 +187,7 @@ No viene de este delta. Es el parser de #6/#7. No se toca en este PR. La opción
 
 ### M30. Un doble clic al abrir un show puede devolver Busy
 
-`ih-core` admite una lectura de show en curso. Si llegan dos `OpenShow` antes de que termine la primera lectura, la segunda petición puede recibir `EngineError::Busy` aunque quede espacio en la cola. La primera lectura sigue en curso y puede completar. Al conectar la UI, comprobar el doble clic y evitar que la respuesta de la segunda petición sustituya el resultado de la primera.
+`ih-core` admite una lectura de show en curso. Si un doble clic envía el segundo `OpenShow` mientras sigue en curso la primera lectura, el motor devuelve `EngineError::Busy` para ese segundo intento aunque quede espacio en la cola. La primera lectura sigue en curso y puede completar. Al conectar la UI, comprobar el doble clic y evitar que la respuesta de la segunda petición sustituya el resultado de la primera.
 
 ### M31. IDs de show repetidos
 
