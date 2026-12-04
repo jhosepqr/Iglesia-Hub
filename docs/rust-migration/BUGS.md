@@ -184,3 +184,11 @@ Es el costo de no armar el árbol al abrir. La UI tiene que mostrar el error de 
 FreeShow escribe con `JSON.stringify`. Desde ES2019 ese llamado deja un surrogate suelto como `\ud800` y `JSON.parse` lo vuelve a leer. Pasa, por ejemplo, con un título cortado por `substring` en medio de un emoji. serde_json, y con él `ih-model`, rechaza ese archivo: el show carga en FreeShow y acá `load_show` devuelve `ShowLoad`.
 
 No viene de este delta. Es el parser de #6/#7. No se toca en este PR. La opción más directa: reemplazar el surrogate por U+FFFD en un preproceso de compat, con un Diagnostic.
+
+### M30. Un doble clic al abrir un show puede devolver Busy
+
+`ih-core` admite una lectura de show en curso. Si llegan dos `OpenShow` antes de que termine la primera lectura, la segunda petición puede recibir `EngineError::Busy` aunque quede espacio en la cola. La primera lectura sigue en curso y puede completar. Al conectar la UI, comprobar el doble clic y evitar que la respuesta de la segunda petición sustituya el resultado de la primera.
+
+### M31. IDs de show repetidos
+
+Cuando la carga de FreeShow encuentra un ID repetido, genera otro con `uid()` y reescribe el segundo archivo con ese ID. Iglesia Hub conserva los archivos y devuelve `StoreError::DuplicateShowId` si se intenta abrir el show por ese ID. El guardado mantiene esa restricción para evitar elegir un archivo ambiguo. [FreeShow](../../src/electron/utils/files.ts#L1237)

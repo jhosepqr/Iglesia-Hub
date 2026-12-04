@@ -28,8 +28,8 @@ Tamaños en líneas de TypeScript, solo como referencia del esfuerzo.
 
 | # | Crate nuevo | Origen en FreeShow | Líneas | Qué hace |
 |---|---|---|---|---|
-| 1 | `ih-store` (escritura) | `src/electron/data/` | 3.7k | Guardar shows, proyectos, settings y backups sin perder datos. Hoy solo lee. |
-| 2 | `ih-core` | `src/frontend/show/`, `src/frontend/utils/`, `src/frontend/classes/`, `src/frontend/stores.ts` | ~11k + stores | Estado del motor: shows, slides, proyectos, historial deshacer/rehacer, comandos y eventos. Es el API que usa la UI. |
+| 1 | `ih-core` (solo lectura) | `src/frontend/show/`, `src/frontend/components/helpers/`, `src/frontend/stores.ts` | ~11k + stores | Abrir un show, listar diapositivas, navegar y enviar a Programa. |
+| 2 | `ih-store` (guardado atómico) | `src/electron/data/` | 3.7k | Guardar shows, proyectos y settings sin perder datos. Continuar con la cola de guardado y los backups. |
 | 3 | `ih-bible` | `src/frontend/converters/bible.ts`, `*Bible.ts`, y la lógica de escrituras en `src/electron/data/` | a medir | Cargar biblias, buscar por referencia y por texto. |
 | 4 | `ih-import` | `src/frontend/converters/` | 10.5k | Importadores: txt, ChordPro, OpenLP, OpenSong, ProPresenter, EasyWorship (.mdb), PowerPoint, Quelea, SongBeamer, VideoPsalm, etc. |
 | 5 | `ih-render` | `src/frontend/components/output`, `src/frontend/components/slide` | a medir | Componer slides (texto, imagen, transiciones) a un frame. |
