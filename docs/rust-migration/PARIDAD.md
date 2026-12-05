@@ -63,3 +63,15 @@ Para regenerar el oráculo de esta etapa desde la raíz con las dependencias de 
 node crates/ih-core/tests/fixtures/freeshow-storage-oracle.cjs > /tmp/freeshow-storage.json
 diff -u crates/ih-core/tests/fixtures/freeshow-storage.json /tmp/freeshow-storage.json
 ```
+
+### M54. Etiquetas con rangos prearmados o decimales
+
+`joinRange` de FreeShow ordena los tokens antes de interpretar todos sus números. Rust los interpreta primero para conservar la selección completa. Esta diferencia es intencional.
+
+| Selección | FreeShow | Rust |
+| --- | --- | --- |
+| `["3-5","1","2"]` | `3-5` | `1-5` |
+| `["1","2-4","6"]` | `2-4+6` | `1-4+6` |
+| `["4.2","4.1"]` | `4.2` | `4.1-4.2` |
+
+Las pruebas comparan también las etiquetas ordinarias de FreeShow con las de Rust, incluidos los subversículos, varios capítulos y los tokens vacíos o inválidos. [joinRange en FreeShow](../../src/frontend/components/drawer/bible/scripture.ts#L421-L529).

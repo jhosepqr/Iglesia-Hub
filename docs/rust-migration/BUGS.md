@@ -277,3 +277,13 @@ El paso de Windows imprime `cargo tree -p ih-ui -i gpui` y pasa aunque GPUI resu
 En `7ccfbe24`, `ih_core::spawn` recibe un `ih_store::DataRoot` ya abierto y el único comando público de lectura por ID abre shows. Faltan la apertura por ruta, el catálogo de shows y Biblias con ID opcional, nombre, ruta y avisos, y la carga de Biblias por ID. El motor tampoco expone un resultado de lectura `Stale` que permita reabrir la carpeta y reintentar el mismo ID una vez. El #15 pasa por `ih-store` para cubrir esos puntos.
 
 La integración queda pendiente de esa API. Con ella se podrá probar el listado, la selección por ID, el reintento ante cambios externos y el banner contra `qa-fixtures/freeshow-real/FreeShow`.
+
+## Menores del lector de Biblias
+
+### M54. FreeShow puede omitir versículos al ordenar etiquetas de referencia
+
+La etiqueta de Rust conserva la selección completa cuando FreeShow pierde versículos al ordenar rangos prearmados o decimales. [Ejemplos y diferencia intencional](PARIDAD.md#m54-etiquetas-con-rangos-prearmados-o-decimales).
+
+### M55. Un versículo mal formado puede impedir abrir toda la Biblia
+
+El lector de `ih-bible` devuelve `BibleError::InvalidField` cuando un versículo carece de un número válido o trae un tipo incompatible en el texto. Falta una lectura parcial que conserve los versículos válidos con un diagnóstico del origen. Un texto vacío, nulo o ausente sí se puede leer.

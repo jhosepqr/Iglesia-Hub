@@ -2584,6 +2584,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ih-bible"
+version = "0.1.0"
+dependencies = [
+ "ih-model",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "ih-core"
 version = "0.1.0"
 dependencies = [
