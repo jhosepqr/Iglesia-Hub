@@ -4,7 +4,7 @@ members = ["crates/*"]
 # `ih-serde-regression` pide `serde_json/arbitrary_precision`. Si es miembro,
 # Cargo unifica esa feature en `ih-model`. Queda afuera, con su Cargo.lock,
 # y el CI lo testea en un paso aparte.
-exclude = ["crates/ih-serde-regression"]
+exclude = ["crates/ih-serde-regression", "third_party/gpui"]
 
 [workspace.package]
 edition = "2024"
@@ -31,6 +31,11 @@ repository = "https://github.com/jhosepqr/Iglesia-Hub"
 [workspace.dependencies]
 libc = "=0.2.189"
 mio = "=1.2.4"
+
+# Los consumidores conservan el rev de Zed. Cargo resuelve GPUI desde el
+# árbol con los arreglos M6.
+[patch."https://github.com/zed-industries/zed"]
+gpui = { path = "third_party/gpui" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

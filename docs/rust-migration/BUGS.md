@@ -45,18 +45,17 @@ Lo acordado para la Etapa 2 es otro. El rename sube la `version`. El pendiente s
 
 `rust/2-core-shows` no implementa el reencaminado al pie de la letra. Cuando se corrija ARCHITECTURE, las frases de `UI.md` cambian en el mismo PR. Hasta entonces el texto de `UI.md` sigue a `11727d3` y esta nota es la que manda para la Etapa 2.
 
-## M6. Panic del pin de GPUI en el camino de los displays
+## M6. Pánicos de GPUI al consultar pantallas
 
-Sale de la review del PR #9. El Juez lo dejó como condición bloqueante abierta de la Etapa 3. Bloquea el primer PR de la Etapa 3 que abra la ventana de salida. Se destraba con los parches en el fork de GPUI más un test por cada panic.
+Sale de la revisión del PR #9. Con la opción A de [UI.md](./UI.md) §8, consola y proyector comparten el hilo de UI. Un panic ahí se lleva los dos. El patch usa `Result` y registra los errores en el camino de las pantallas. Los números de línea son del pin `69e2130295c2649963eb639fc70b4f2ee8ea1624`.
 
-Con la opción A de [UI.md](./UI.md) §8, consola y proyector comparten el hilo de UI. Un panic ahí se lleva los dos. En el pin `69e2130295c2649963eb639fc70b4f2ee8ea1624` estos puntos pasan a `Result` y `log_err` en el fork (o en un `[patch]` con rev fijo). Cada test simula el unplug y verifica que la consola sigue viva:
+- `crates/gpui/src/platform/windows/display.rs:67`, `WindowsDisplay::new_with_handle`, `expect` si `GetMonitorInfo` falla. `handle_display_change_msg` la llama (`windows/events.rs:851`). La misma función hace `unwrap` en la línea 73 y otro `expect` en la 75; el parche los pasa junto con el `expect` de la 67. Test: `new_with_handle_sobrevive_si_get_monitor_info_falla` (el `BOOL` en falso, el índice ausente y el DPI que no llega). El mensaje de la ventana usa `display_change_from_os`: test `handle_display_change_sobrevive_con_monitor_invalido`. En `windows-latest`, `get_monitor_info_con_hmonitor_invalido_no_paniquea` llama a `GetMonitorInfoW` con un `HMONITOR` nulo y mete ese `BOOL` en la misma función. No llama al método `handle_display_change_msg` de GPUI: ese tipo no está en este workspace.
+- `crates/gpui/src/platform/windows/display.rs:253`, `get_scale_factor_for_monitor`, `assert_eq!(dpi_x, dpi_y)`. M45: el factor sale de `dpi_x`, el call site loguea el par y el monitor sigue en la lista. Test: `scale_factor_sobrevive_si_el_dpi_no_es_cuadrado`.
+- `crates/gpui/src/platform/mac/display.rs:61`, `MacDisplay::all`, `panic!` si `CGGetActiveDisplayList` no devuelve 0. Test: `mac_all_sobrevive_si_cg_get_active_display_list_falla`.
+- Los `expect` de `App::displays()`, que entra por `new_with_handle_and_id`: línea 102 y línea 106. Un test por cada `expect`: `displays_sobrevive_si_get_monitor_info_falla` y `displays_sobrevive_si_el_scale_factor_falla`.
+- `windows/window.rs`, `WindowsWindow::new`: `WindowsDisplay::new(display_id).unwrap()` y `primary_monitor().unwrap()` al abrir la ventana. Los dos pasan por `display_for_new_window` y salen con `context("display no disponible")`. Test: `abrir_ventana_sin_monitor_no_paniquea`. En la misma función, `context.inner.take().unwrap()` y `get_module_handle().expect` también pasan a `Err`.
 
-- `crates/gpui/src/platform/windows/display.rs:67`, `WindowsDisplay::new_with_handle`, `expect` si `GetMonitorInfo` falla. `handle_display_change_msg` la llama (`windows/events.rs:851`). La misma función hace `unwrap` en la línea 73 y otro `expect` en la 75; el fork de esa función los pasa junto con el `expect` de la 67. El test de esta entrada es el de la línea 67.
-- `crates/gpui/src/platform/windows/display.rs:253`, `get_scale_factor_for_monitor`, `assert_eq!(dpi_x, dpi_y)`. Un test.
-- `crates/gpui/src/platform/mac/display.rs:61`, `MacDisplay::all`, `panic!` si `CGGetActiveDisplayList` no devuelve 0. Un test.
-- Los `expect` de `App::displays()`, que entra por `new_with_handle_and_id`: línea 102 y línea 106. Un test por cada `expect`.
-
-Ninguno de estos tests se corrió.
+El workspace usa el GPUI vendorizado por `[patch]`. El test `el_binario_usa_el_gpui_vendorizado` de `ih-ui` verifica el marcador y la respuesta ante un monitor inválido en Ubuntu, Windows y macOS. `ih-gpui-display` prueba las transiciones sin abrir ventanas y en Windows también llama a `GetMonitorInfoW` con un handle inválido. [Detalle del parche](../../third_party/gpui/PATCHES.md).
 
 ## Menores del review de `5ef7341` (`ih-model`)
 
@@ -208,3 +207,51 @@ Dos instancias que usan una carpeta de red compartida tienen locks en sus propia
 ### M39. Falta purgar los backups automáticos
 
 Los ZIP automáticos se siguen acumulando en `Backups`. Falta portar `pruneAutoBackups`, que usa antigüedad, un mínimo de copias y una fecha de protección. [backup.ts:116](../../src/electron/data/backup.ts#L116)
+
+## Menores de la segunda revisión del PR #22
+
+[Revisión sobre `06fed501`](https://github.com/jhosepqr/Iglesia-Hub/pull/22#pullrequestreview-6199506195).
+
+### M40. Un guardado posterior a `RenameAliases` puede separar las copias
+
+Si falla el borrado durante el fallback de link y unlink, `self.path` y la caché siguen apuntando al origen. Un `SaveShow` posterior puede reescribir solo ese archivo y dejar dos copias distintas con el mismo ID. Tras reiniciar, Programa ya no puede abrirlas. La revisión propone borrar el origen si coinciden los bytes y, si difieren, invalidar la entrada editable hasta un `ReloadShow`.
+
+### M41. El renombrado en FAT o exFAT en Linux falla de forma segura
+
+En volúmenes sin `RENAME_NOREPLACE` ni hard links, el renombrado no puede completarse y conserva el origen. Falta documentar la limitación explícitamente en `PARIDAD.md`.
+
+### M42. Los duplicados idénticos se pueden abrir, pero el guardado necesita resolverlos
+
+Programa y `OpenShow` aceptan dos copias con bytes idénticos. La escritura aplica la regla estricta de M31 y devuelve `DuplicateShowId`. Falta que el mensaje indique que hay que conservar una sola copia del show.
+
+### M43. El borrador en Programa pierde los avisos de compatibilidad
+
+La ruta de lectura desde el borrador devuelve `compat: None`. Falta conservar los avisos de la lectura original en `PublishedShow`.
+
+## Menores del parche de pantallas del PR #12
+
+### M44. Panic sin GPU al abrir la ventana de video
+
+El spike del PR #10 todavía llama a `expect("abrir la ventana de video")` después de `open_window` en `crates/ih-video-spike/src/view.rs:194`. Queda pendiente registrar el error y salir sin panic.
+
+### M45. DPI no cuadrado no saca el monitor de la lista
+
+En el pin, `assert_eq!(dpi_x, dpi_y)` paniqueaba. La primera versión del parche devolvía `Err` y `displays()` se salteaba ese monitor. `MDT_EFFECTIVE_DPI` documenta que los dos valores vienen iguales, así que el caso es teórico. El factor ahora sale de `dpi_x`, `get_scale_factor_for_monitor` y los dos constructores loguean el par, y el monitor queda. El test `scale_factor_sobrevive_si_el_dpi_no_es_cuadrado` afirma escala 1.5 para 144×120.
+
+### M46. `MacDisplay::primary()` con cero pantallas
+
+`objectAtIndex(screens, 0)` sobre un array vacío (Mac dormida, clamshell sin monitor) tira `NSRangeException` y aborta. Es el mismo corte que M6. La devolución tiene que ser `Option`. No entra en este PR: `platform.rs:593` arma `Some(Rc::new(primary()))` y `window.rs:630` hace `unwrap_or_else(MacDisplay::primary)` y después usa `display.bounds()` (línea 657). El job de GPUI en macOS compila el archivo, pero el cambio de firma toca esos dos callers. Queda abierto.
+
+### M47. `ShowWindow(SW_SHOWNORMAL)` en el unplug
+
+En `windows/events.rs`, al desconectarse una pantalla el pin llama `ShowWindow` con `SW_SHOWNORMAL`. La ventana vuelve a tamaño normal. Una salida a pantalla completa sale de fullscreen en vivo. No es de M6. Para la Etapa 3, la salida tiene que volver a fullscreen en la pantalla que quede. El comentario está al lado de la llamada. No se cambia el comportamiento.
+
+### M48. Leak de `CFUUID` en `MacDisplay::uuid`
+
+`CGDisplayCreateUUIDFromDisplayID` sigue la regla Create y el `uuid()` de `mac/display.rs` no llama a `CFRelease`. Se llama en cada enumeración. Queda abierto. El job de GPUI en macOS compila el archivo, pero el `CFRelease` pide un cast que no se adivina: no se cambia el leak en este PR.
+
+### M49. En Windows `DisplayId` es el índice de enumeración
+
+`WindowsDisplay::new(display_id)` hace `available_monitors().nth(display_id.0)`. Ese id es el índice de `EnumDisplayMonitors`, no un id estable. Si se desconecta un monitor, los índices se corren y el mismo id apunta a otra pantalla. La salida puede terminar en el monitor del operador sin error. Mac no tiene este corte: `CGDirectDisplayID` es estable.
+
+No se arregla en este PR. En la Etapa 3 hay que guardar el `uuid` del display elegido y resolverlo por uuid al abrir y al reconectar, no por índice. El `unwrap` de cuando el índice ya no existe es otro corte, y ese sí pasa a `Err` en `WindowsWindow::new`.

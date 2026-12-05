@@ -175,6 +175,10 @@ jobs:
           check libc 0.2.189
           check mio 1.2.4
 
+      - name: Mostrar el origen de GPUI
+        if: runner.os == 'Windows' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true')
+        run: cargo tree -p ih-ui -i gpui --locked
+
       - name: fmt
         if: needs.changes.result != 'success' || needs.changes.outputs.rust == 'true'
         run: cargo fmt --all -- --check
@@ -335,6 +339,22 @@ jobs:
           toolchain: "1.100.1"
       - name: Verificar rename sin enlace intermedio en APFS
         run: cargo test --locked -p ih-store --lib save::rename_tests::macos_move_does_not_link_then_unlink -- --exact
+
+  macos-gpui:
+    name: macOS GPUI
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true') }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Probar el patch y los fallos de monitores
+        run: |
+          cargo test --locked -p ih-ui --test gpui_patch
+          cargo test --locked -p ih-gpui-display
 
   cargo-deny:
     name: cargo deny check

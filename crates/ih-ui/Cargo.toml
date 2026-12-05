@@ -27,5 +27,10 @@ gpui = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c264996
     "windows-manifest",
 ] }
 
+# En macOS el binario sigue siendo un stub. El test del patch compila el
+# backend nativo de GPUI sin iniciar una ventana.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "69e2130295c2649963eb639fc70b4f2ee8ea1624", default-features = false }
+
 [lints]
 workspace = true
