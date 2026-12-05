@@ -1,0 +1,20 @@
+[package]
+name = "ih-bible"
+version = "0.1.0"
+description = "Lectura de Biblias .fsb y navegación por referencia."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+ih-model = { path = "../ih-model" }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true

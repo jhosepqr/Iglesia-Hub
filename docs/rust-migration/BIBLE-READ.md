@@ -13,3 +13,9 @@ Port de solo lectura sobre el formato .fsb de FreeShow. Las rutas se reciben del
 | [`buildFullReferenceRange`, `scripture.ts:532`](https://github.com/jhosepqr/Iglesia-Hub/blob/7ccfbe24/src/frontend/components/drawer/bible/scripture.ts#L532) | Combinar selecciones de varios capítulos. |
 | [`getReferenceText`, `scripture.ts:1974`](https://github.com/jhosepqr/Iglesia-Hub/blob/7ccfbe24/src/frontend/components/drawer/bible/scripture.ts#L1974) | Etiquetar la referencia con el nombre del libro. |
 | [`saveScripture`, `src/electron/data/save.ts:66`](https://github.com/jhosepqr/Iglesia-Hub/blob/7ccfbe24/src/electron/data/save.ts#L66) | Comparar en tests los bytes de `JSON.stringify([id, value])`. |
+
+`BibleLibrary::new` recibe la raíz de datos y Documents. El catálogo mira solo la carpeta actual. La búsqueda de una Biblia por nombre prueba la carpeta histórica si falla la lectura actual. El lector acepta variantes de mayúsculas en la extensión y conserva la grafía del nombre base.
+
+`Scripture::search("1 Álamos 1:1-3+7 ; 3:2")` busca por nombre, nombre personalizado o abreviatura. Los pasajes devuelven los versículos en el orden del archivo. Las etiquetas usan `:` como separador. Los subversículos presentes en el archivo son seleccionables. Si el archivo solo trae el versículo entero, el lector devuelve ese texto para una selección de subversículo.
+
+Los fixtures contienen texto inventado. Se generaron con `JSON.stringify` y se comparan byte a byte con el formateador JS de `ih-model`, antes de proyectar el campo histórico `value` al texto de lectura.
