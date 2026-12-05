@@ -1,0 +1,19 @@
+[package]
+name = "ih-gpui-display"
+version = "0.1.0"
+description = "Decisiones puras del camino de displays de GPUI (M6)."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+# No hereda `[lints] workspace = true`: ese paquete pone `unsafe_code =
+# forbid` y esta versión de Cargo no deja pisar un lint del workspace.
+# El `pedantic` se copia para que `-D warnings` se comporte igual.
+# El único `unsafe` es el test de `GetMonitorInfoW` con un HMONITOR nulo.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+pedantic = { level = "allow", priority = -1 }

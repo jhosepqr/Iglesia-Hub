@@ -9,7 +9,7 @@ Antes de empezar leé `docs/rust-migration/PLAN.md`, `ARCHITECTURE.md`, `BUGS.md
 2. PR que copia la rama `qa/freeshow-real-folder` a `qa-fixtures/` en `rust-migration`, sin cambiar un byte (el hash del árbol tiene que seguir siendo `b4dc9e8c…`; revisar que sean datos de prueba y dejar su origen y licencia).
 3. Rebanada 1, `ih-core` de solo lectura: abrir un show real, listar slides, avanzar y retroceder, mandarlo al programa. Origen: `src/frontend/components/helpers/` (`history*.ts`, `showActions.ts`, `shows.ts`, `setShow.ts`, `slides.ts`, `output.ts`, `layout.ts`), `src/frontend/show/slides.ts`, `src/electron/data/store.ts`.
 4. Rebanada 2, guardado atómico de shows, proyectos y ajustes (`src/electron/data/save.ts`, `store.ts`, `backup.ts`). Leer y guardar sin cambios da el mismo resultado, y un corte a mitad de escritura no deja un show a medias.
-5. Después, en orden: Biblia, proyectos, salidas y pantallas (con M35, `DisplayId` por uuid en Windows), medios y audio, importadores, servidores remote y stage, y al final NDI, Blackmagic, nube, IA y streaming.
+5. Después, en orden: Biblia, proyectos, salidas y pantallas (con M49, `DisplayId` por uuid en Windows), medios y audio, importadores, servidores remote y stage, y al final NDI, Blackmagic, nube, IA y streaming.
 
 ## Reglas por PR
 - Una rama `rust/<etapa>-<tema>` y un PR chico contra `rust-migration`. Cada PR cita el archivo y la línea de FreeShow que porta (por ejemplo `files.ts:1242`).
