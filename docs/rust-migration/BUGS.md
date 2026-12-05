@@ -255,3 +255,25 @@ En `windows/events.rs`, al desconectarse una pantalla el pin llama `ShowWindow` 
 `WindowsDisplay::new(display_id)` hace `available_monitors().nth(display_id.0)`. Ese id es el índice de `EnumDisplayMonitors`, no un id estable. Si se desconecta un monitor, los índices se corren y el mismo id apunta a otra pantalla. La salida puede terminar en el monitor del operador sin error. Mac no tiene este corte: `CGDirectDisplayID` es estable.
 
 No se arregla en este PR. En la Etapa 3 hay que guardar el `uuid` del display elegido y resolverlo por uuid al abrir y al reconectar, no por índice. El `unwrap` de cuando el índice ya no existe es otro corte, y ese sí pasa a `Err` en `WindowsWindow::new`.
+
+## Menores de la revisión del PR #23
+
+[Revisión sobre `91552b9e`](https://github.com/jhosepqr/Iglesia-Hub/pull/23#pullrequestreview-6199728544).
+
+### M50. Los comentarios de GPUI conservan la numeración anterior
+
+El código del vendor todavía cita M31, M33 y M35 para los casos que hoy son M45, M47 y M49. `third_party/gpui/PATCHES.md` documenta la correspondencia.
+
+### M51. El CI no usa los tests ni el lock propios del vendor
+
+`third_party/gpui` está excluido del workspace. El CI no ejecuta sus tests `ih_m6_patched.rs` ni `action_macros.rs` y resuelve con el lock raíz. El test que comprueba el patch activo está en `crates/ih-ui/tests/gpui_patch.rs`.
+
+### M52. El árbol de Cargo de Windows informa la ruta sin validarla
+
+El paso de Windows imprime `cargo tree -p ih-ui -i gpui` y pasa aunque GPUI resuelva desde otra ruta. El test del marcador de `ih-ui` detecta la pérdida del patch.
+
+### M53. Falta la API pública de biblioteca en `ih-core`
+
+En `7ccfbe24`, `ih_core::spawn` recibe un `ih_store::DataRoot` ya abierto y el único comando público de lectura por ID abre shows. Faltan la apertura por ruta, el catálogo de shows y Biblias con ID opcional, nombre, ruta y avisos, y la carga de Biblias por ID. El motor tampoco expone un resultado de lectura `Stale` que permita reabrir la carpeta y reintentar el mismo ID una vez. El #15 pasa por `ih-store` para cubrir esos puntos.
+
+La integración queda pendiente de esa API. Con ella se podrá probar el listado, la selección por ID, el reintento ante cambios externos y el banner contra `qa-fixtures/freeshow-real/FreeShow`.
