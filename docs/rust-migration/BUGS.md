@@ -192,3 +192,19 @@ No viene de este delta. Es el parser de #6/#7. No se toca en este PR. La opción
 ### M31. IDs de show repetidos
 
 Cuando la carga de FreeShow encuentra un ID repetido, genera otro con `uid()` y reescribe el segundo archivo con ese ID. Iglesia Hub conserva los archivos y devuelve `StoreError::DuplicateShowId` si se intenta abrir el show por ese ID. El guardado mantiene esa restricción para evitar elegir un archivo ambiguo. [FreeShow](../../src/electron/utils/files.ts#L1237)
+
+### M36. Los tests de guardado usan la caché real del usuario por defecto
+
+Los locks persisten después de cerrar la sesión. Al correr las pruebas, configurar una caché temporal para ese proceso (`XDG_CACHE_HOME` en Linux, `LOCALAPPDATA` en Windows). En macOS corresponde aislar el perfil de pruebas porque la caché proviene de su directorio de usuario. Queda pendiente aislarlo automáticamente también al invocar `cargo test` de forma directa.
+
+### M37. Sin carpeta de caché falla el guardado
+
+Si `dirs::cache_dir()` no devuelve una ruta, una escritura devuelve `SaveError::CacheUnavailable`. La lectura y el guardado sin cambios siguen disponibles. La ubicación alternativa para el lock requiere una decisión explícita.
+
+### M38. Los locks locales no coordinan dos máquinas
+
+Dos instancias que usan una carpeta de red compartida tienen locks en sus propias cachés. Solo el chequeo de conflicto detecta las escrituras externas observadas antes del reemplazo. La cola ordena a los escritores del mismo motor. Para editar la misma carpeta, cerrar FreeShow y usar un único escritor.
+
+### M39. Falta purgar los backups automáticos
+
+Los ZIP automáticos se siguen acumulando en `Backups`. Falta portar `pruneAutoBackups`, que usa antigüedad, un mínimo de copias y una fecha de protección. [backup.ts:116](../../src/electron/data/backup.ts#L116)

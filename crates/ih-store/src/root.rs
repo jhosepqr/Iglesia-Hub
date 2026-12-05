@@ -106,8 +106,41 @@ impl DataRoot {
     /// acá: el índice no valida el resto del JSON (M28).
     pub fn load_show(&self, id: &ShowId) -> Result<LoadedShow, StoreError> {
         let record = self.read_show(id)?;
-        match read_shared(&record.path) {
-            Ok(bytes) if starts_with_utf8_bom(&bytes) => Err(bom_load(id.clone(), &record.path)),
+        Self::load_show_at(id, &record.path)
+    }
+
+    /// Lee la ruta actualizada por el motor sin reconstruir el índice.
+    pub fn load_show_at(id: &ShowId, path: &Utf8Path) -> Result<LoadedShow, StoreError> {
+        Self::decode_show_at(id, path, read_shared(path))
+    }
+
+    /// Permite leer un show si todas sus copias con ese ID son idénticas.
+    /// La edición conserva la comprobación estricta de IDs duplicados.
+    pub fn load_show_for_playback(&self, id: &ShowId) -> Result<LoadedShow, StoreError> {
+        match self.read_show(id) {
+            Ok(record) => Self::load_show_at(id, &record.path),
+            Err(StoreError::DuplicateShowId { id, paths }) => {
+                if let Some((first, others)) = paths.split_first()
+                    && let Ok(bytes) = read_shared(first)
+                    && others
+                        .iter()
+                        .all(|other| read_shared(other).is_ok_and(|value| value == bytes))
+                {
+                    return Self::decode_show_at(&id, first, Ok(bytes));
+                }
+                Err(StoreError::DuplicateShowId { id, paths })
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn decode_show_at(
+        id: &ShowId,
+        path: &Utf8Path,
+        data: Result<Vec<u8>, FileFailure>,
+    ) -> Result<LoadedShow, StoreError> {
+        match data {
+            Ok(bytes) if starts_with_utf8_bom(&bytes) => Err(bom_load(id.clone(), path)),
             Ok(bytes) => match parse_show_compat(&bytes) {
                 Ok(parsed) => {
                     let (file, compat) = match parsed {
@@ -118,7 +151,7 @@ impl DataRoot {
                         return Err(StoreError::Stale {
                             expected: id.as_str().to_owned(),
                             found: file.id,
-                            path: record.path.clone(),
+                            path: path.to_owned(),
                         });
                     }
                     Ok(LoadedShow { file, compat })

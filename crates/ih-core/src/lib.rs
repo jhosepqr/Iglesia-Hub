@@ -1,4 +1,4 @@
-//! Motor de solo lectura para presentaciones de FreeShow (ChurchApps, GPL-3.0).
+//! Motor para presentaciones de FreeShow (ChurchApps, GPL-3.0).
 //!
 //! Funciones de origen en FreeShow c8ec93ae:
 //! - `src/electron/IPC/responsesMain.ts:348`, `loadShow`.
@@ -13,8 +13,10 @@
 //! Esta etapa cubre un Programa de texto con estilo predeterminado, sin proyecto.
 
 mod playback;
+mod storage;
 
 pub use playback::{OpenedShow, ProgramSlide, SlideSummary};
+pub use storage::{StorageCommand, StorageError, StorageHandle, StorageReceipt, StorageReply};
 
 use ih_store::{DataRoot, ShowId, StoreError};
 use std::sync::Arc;
@@ -28,10 +30,10 @@ pub enum EngineError {
     Busy,
     #[error("el motor está cerrado")]
     Closed,
-    #[error(transparent)]
-    Store(#[from] Box<StoreError>),
     #[error("la tarea de lectura terminó inesperadamente")]
     LoadWorker(#[source] tokio::task::JoinError),
+    #[error(transparent)]
+    Store(#[from] Box<StoreError>),
 }
 
 /// Estado observable. `selected` es el show de trabajo y Programa conserva
@@ -73,6 +75,7 @@ pub enum Change {
 pub struct EngineHandle {
     commands: mpsc::Sender<Message>,
     events: broadcast::Sender<Event>,
+    storage: StorageHandle,
 }
 
 impl EngineHandle {
@@ -85,6 +88,11 @@ impl EngineHandle {
             })
     }
 
+    /// Acceso a la cola del motor para edición, guardado, renombrado y backup.
+    pub fn storage(&self) -> &StorageHandle {
+        &self.storage
+    }
+
     /// Suscribirse antes de pedir el primer snapshot. Si se pierde un evento,
     /// pedir otro snapshot para recuperar el estado actual.
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
@@ -94,15 +102,23 @@ impl EngineHandle {
 
 /// Arranca el actor en el runtime de Tokio activo. El disco se lee en un worker.
 pub fn spawn(root: DataRoot) -> EngineHandle {
+    spawn_with_storage(StorageHandle::spawn(root))
+}
+
+fn spawn_with_storage(storage: StorageHandle) -> EngineHandle {
     let (commands, receiver) = mpsc::channel(QUEUE_CAPACITY);
     let (events, _) = broadcast::channel(QUEUE_CAPACITY);
     tokio::spawn(run(
-        Arc::new(root),
+        storage.clone(),
         receiver,
         commands.downgrade(),
         events.clone(),
     ));
-    EngineHandle { commands, events }
+    EngineHandle {
+        commands,
+        events,
+        storage,
+    }
 }
 
 type OpenReply = oneshot::Sender<Result<Arc<OpenedShow>, EngineError>>;
@@ -116,7 +132,7 @@ enum Message {
 }
 
 async fn run(
-    root: Arc<DataRoot>,
+    storage: StorageHandle,
     mut receiver: mpsc::Receiver<Message>,
     sender: mpsc::WeakSender<Message>,
     events: broadcast::Sender<Event>,
@@ -131,7 +147,7 @@ async fn run(
                     let _ = reply.send(Err(EngineError::Busy));
                 } else {
                     loading = true;
-                    load_show(Arc::clone(&root), sender.clone(), id, reply);
+                    load_show(storage.clone(), sender.clone(), id, reply);
                 }
                 None
             }
@@ -170,15 +186,17 @@ async fn run(
     }
 }
 
-fn load_show(root: Arc<DataRoot>, sender: mpsc::WeakSender<Message>, id: ShowId, reply: OpenReply) {
+fn load_show(
+    storage: StorageHandle,
+    sender: mpsc::WeakSender<Message>,
+    id: ShowId,
+    reply: OpenReply,
+) {
     tokio::spawn(async move {
-        let loaded = tokio::task::spawn_blocking(move || {
-            let loaded = root.load_show(&id).map_err(Box::new)?;
-            Ok(Arc::new(OpenedShow::new(id, loaded)))
-        })
-        .await
-        .map_err(EngineError::LoadWorker)
-        .and_then(|result| result);
+        let loaded = storage
+            .load_show(id.clone())
+            .await
+            .map(|loaded| Arc::new(OpenedShow::new(id, loaded)));
         if let Some(sender) = sender.upgrade() {
             let _ = sender.send(Message::Loaded { loaded, reply }).await;
         }

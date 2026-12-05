@@ -92,8 +92,8 @@
 //! Un symlink a un archivo se sigue. Un symlink roto con la extensión
 //! correcta queda en la lista, con error de I/O, y la carpeta sigue.
 //!
-//! El lector ignora los temporales de guardado. La recolección de temporales
-//! abandonados queda pendiente.
+//! El lector ignora los temporales de guardado. El arranque del motor llama a
+//! `cleanup_stale_temps` para retirar los abandonados.
 //!
 //! # Ids y nombres
 //!
@@ -160,6 +160,8 @@
 
 #![forbid(unsafe_code)]
 
+mod backup;
+mod cleanup;
 mod document;
 mod error;
 mod header;
@@ -168,11 +170,16 @@ mod root;
 mod save;
 mod scan;
 
+pub use backup::{
+    BackupError, BackupKind, BackupReport, SkippedBackupEntry, create_backup, create_backup_at,
+};
+pub use cleanup::cleanup_stale_temps;
 pub use document::{
     BIBLES_FOLDER, BibleRecord, CONFIG_FOLDER, ConfigFiles, Document, LoadedBible, LoadedShow,
     ProjectRef, SHOWS_FOLDER, ShowRecord, StartupConfig,
 };
 pub use error::{DocumentKind, EntryKind, FileFailure, IoFailure, ShowId, StoreError};
+pub use jiff::ZonedDateTime;
 pub use paths::MAX_DOCUMENT_BYTES;
 pub use root::{DataRoot, FolderDiagnostic, open_root};
 pub use save::{DocumentEdit, SaveError, SaveOutcome};
