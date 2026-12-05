@@ -100,6 +100,10 @@ Un `volume: 1e400` da `ParseError::Syntax` con `number out of range`. JavaScript
 
 `[id, {show}]` entra por la tupla. Los campos de `Bible` son opcionales y el resto va a `extra`, así que el valor queda `Valid` y `books` no está. `parse_bible` emite un `Diagnostic` `TypeMismatch` («parece un .show abierto como .fsb: no tiene books», o «falta books» si no hay claves de show) y no rechaza el archivo. El JSON escrito no cambia: no se inventa `books`. El test `show_renombrado_a_fsb_avisa` lo cubre. Un `ParseError` duro queda afuera: un tipo inesperado no tira el archivo.
 
+### M54. FreeShow puede omitir versículos al ordenar etiquetas de referencia
+
+`joinRange` ordena los tokens antes de interpretar rangos y decimales. En FreeShow, `["3-5", "1", "2"]` produce `3-5`, y `["4.2", "4.1"]` produce `4.2`. `ih-bible` interpreta y ordena por número antes de agrupar. Produce `1-5` y `4.1-4.2` para conservar la selección completa. [scripture.ts:421–529](https://github.com/jhosepqr/Iglesia-Hub/blob/7ccfbe24/src/frontend/components/drawer/bible/scripture.ts#L421-L529).
+
 ### M20. La clave duplicada se recupera por el texto `duplicate field`
 
 `Lenient` decide el last-wins con `message.contains("duplicate field")`. Si serde cambia ese texto, la recuperación deja de entrar y el objeto cae a `Raw` sin un fallo de compilación. El test `libro_con_clave_duplicada_sigue_tipado` lo atrapa en esta versión. Es el mismo estilo que M7: se clasifica por el mensaje.

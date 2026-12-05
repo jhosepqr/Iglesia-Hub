@@ -78,11 +78,7 @@ fn parses_subverses_and_formats_ranges_like_freeshow() {
     assert!("1_".parse::<VerseId>().is_err());
     assert!("2-1".parse::<VerseId>().is_err());
     assert_eq!(join_range(&[]).unwrap(), "");
-    assert_eq!(
-        join_range(&["7", "3_2", "2", "3_1", "4-5"]).unwrap(),
-        "2-5+7"
-    );
-    assert_eq!(join_range(&["4.2", "4.1"]).unwrap(), "4.1-4.2");
+    assert_eq!(join_range(&["3", "2", "4", "7"]).unwrap(), "2-4+7");
     let chapters: &[(u64, &[&str])] = &[(3, &["2"]), (1, &["3_1", "1", "2", "7"])];
     assert_eq!(
         build_full_reference_range(chapters).unwrap(),
@@ -96,6 +92,16 @@ fn parses_subverses_and_formats_ranges_like_freeshow() {
         get_reference_text(&["Álamos"], &[(3, &[])]).unwrap(),
         "Álamos 3"
     );
+}
+
+#[test]
+fn keeps_every_verse_with_prebuilt_ranges_and_unsorted_decimals() {
+    // FreeShow ordena antes de interpretar rangos y decimales (BUGS.md M54).
+    assert_eq!(
+        join_range(&["7", "3_2", "2", "3_1", "4-5"]).unwrap(),
+        "2-5+7"
+    );
+    assert_eq!(join_range(&["4.2", "4.1"]).unwrap(), "4.1-4.2");
 }
 
 #[test]

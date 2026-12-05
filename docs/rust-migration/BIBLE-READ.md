@@ -19,3 +19,5 @@ Port de solo lectura sobre el formato .fsb de FreeShow. Las rutas se reciben del
 `Scripture::search("1 Álamos 1:1-3+7 ; 3:2")` busca por nombre, nombre personalizado o abreviatura. Los pasajes devuelven los versículos en el orden del archivo. Las etiquetas usan `:` como separador. Los subversículos presentes en el archivo son seleccionables. Si el archivo solo trae el versículo entero, el lector devuelve ese texto para una selección de subversículo.
 
 Los fixtures contienen texto inventado. Se generaron con `JSON.stringify` y se comparan byte a byte con el formateador JS de `ih-model`, antes de proyectar el campo histórico `value` al texto de lectura.
+
+Las etiquetas conservan la selección aunque los rangos prearmados o los decimales lleguen desordenados. La diferencia con FreeShow está en [M54](BUGS.md#m54-freeshow-puede-omitir-versículos-al-ordenar-etiquetas-de-referencia).
