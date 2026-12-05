@@ -282,4 +282,8 @@ La integración queda pendiente de esa API. Con ella se podrá probar el listado
 
 ### M54. FreeShow puede omitir versículos al ordenar etiquetas de referencia
 
-`joinRange` ordena los tokens antes de interpretar rangos y decimales. En FreeShow, `["3-5", "1", "2"]` produce `3-5`, y `["4.2", "4.1"]` produce `4.2`. `ih-bible` interpreta y ordena por número antes de agrupar. Produce `1-5` y `4.1-4.2` para conservar la selección completa. [scripture.ts:421–529](https://github.com/jhosepqr/Iglesia-Hub/blob/7ccfbe24/src/frontend/components/drawer/bible/scripture.ts#L421-L529).
+La etiqueta de Rust conserva la selección completa cuando FreeShow pierde versículos al ordenar rangos prearmados o decimales. [Ejemplos y diferencia intencional](PARIDAD.md#m54-etiquetas-con-rangos-prearmados-o-decimales).
+
+### M55. Un versículo mal formado puede impedir abrir toda la Biblia
+
+El lector de `ih-bible` devuelve `BibleError::InvalidField` cuando un versículo carece de un número válido o trae un tipo incompatible en el texto. Falta una lectura parcial que conserve los versículos válidos con un diagnóstico del origen. Un texto vacío, nulo o ausente sí se puede leer.

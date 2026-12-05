@@ -151,12 +151,13 @@ fn format_segments(mut parts: Vec<Segment>) -> String {
 }
 
 /// Ordena y agrupa versículos. Los sufijos de subversículo no salen en la etiqueta.
-/// scripture.ts:421, joinRange.
+/// Omite tokens inválidos, como scripture.ts:421, joinRange.
 pub fn join_range(verses: &[&str]) -> Result<String, ReferenceError> {
     let mut parts = Vec::with_capacity(verses.len());
     for verse in verses {
-        let (chapter, verse) = parse_token(verse, None)?;
-        parts.push(segment(chapter, verse));
+        if let Ok((chapter, verse)) = parse_token(verse, None) {
+            parts.push(segment(chapter, verse));
+        }
     }
     Ok(format_segments(parts))
 }
@@ -170,8 +171,9 @@ pub fn build_full_reference_range(selections: &[(u64, &[&str])]) -> Result<Strin
             return Err(ReferenceError(chapter.to_string()));
         }
         for verse in verses {
-            let (chapter, verse) = parse_token(verse, Some(chapter))?;
-            parts.push(segment(chapter, verse));
+            if let Ok((chapter, verse)) = parse_token(verse, Some(chapter)) {
+                parts.push(segment(chapter, verse));
+            }
         }
     }
     Ok(format_segments(parts))

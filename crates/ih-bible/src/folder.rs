@@ -38,7 +38,8 @@ impl BibleLibrary {
 
     /// Recibe el nombre del catálogo, con su capitalización y sin extensión.
     /// Si falla la lectura actual, prueba también Documents/Bibles.
-    pub fn open(&self, name: &str) -> Result<Scripture, BibleError> {
+    /// `expected_id` reemplaza el ID del archivo en memoria.
+    pub fn open(&self, name: &str, expected_id: Option<&str>) -> Result<Scripture, BibleError> {
         let path = Path::new(name);
         if name.contains(['/', '\\'])
             || !matches!(path.components().next(), Some(Component::Normal(_)))
@@ -46,18 +47,21 @@ impl BibleLibrary {
             return Err(BibleError::InvalidName(name.to_owned()));
         }
 
-        match open_named(&self.current, name) {
+        match open_named(&self.current, name, expected_id) {
             Ok(bible) => Ok(bible),
-            Err(primary) if self.current != self.legacy => match open_named(&self.legacy, name) {
-                Err(BibleError::NotFound(_)) => Err(primary),
-                result => result,
-            },
+            Err(primary) if self.current != self.legacy => {
+                match open_named(&self.legacy, name, expected_id) {
+                    Err(BibleError::NotFound(_)) => Err(primary),
+                    result => result,
+                }
+            }
             Err(error) => Err(error),
         }
     }
 }
 
-pub fn open_file(path: &Path) -> Result<Scripture, BibleError> {
+/// Abre un archivo y aplica, si corresponde, la identidad solicitada.
+pub fn open_file(path: &Path, expected_id: Option<&str>) -> Result<Scripture, BibleError> {
     let metadata = fs::metadata(path).map_err(|error| io_error(path, error))?;
     if !metadata.is_file() {
         return Err(io_error(path, io::Error::other("no es un archivo regular")));
@@ -73,15 +77,23 @@ pub fn open_file(path: &Path) -> Result<Scripture, BibleError> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(BibleError::TooLarge(path.to_owned()));
     }
-    Scripture::from_bytes(&bytes)
+    Scripture::read(
+        &bytes,
+        expected_id,
+        path.file_stem().and_then(|stem| stem.to_str()),
+    )
 }
 
-fn open_named(folder: &Path, name: &str) -> Result<Scripture, BibleError> {
+fn open_named(
+    folder: &Path,
+    name: &str,
+    expected_id: Option<&str>,
+) -> Result<Scripture, BibleError> {
     // FreeShow abre primero el nombre .fsb literal. El listado también
     // muestra variantes de la capitalización de la extensión.
     let exact = folder.join(format!("{name}.fsb"));
     match fs::metadata(&exact) {
-        Ok(_) => return open_file(&exact),
+        Ok(_) => return open_file(&exact, expected_id),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(io_error(&exact, error)),
     }
@@ -89,7 +101,7 @@ fn open_named(folder: &Path, name: &str) -> Result<Scripture, BibleError> {
         .into_iter()
         .find(|entry| entry.name == name)
         .ok_or_else(|| BibleError::NotFound(name.to_owned()))?;
-    open_file(&entry.path)
+    open_file(&entry.path, expected_id)
 }
 
 fn list_folder(folder: &Path) -> Result<Vec<BibleEntry>, BibleError> {

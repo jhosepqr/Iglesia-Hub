@@ -87,22 +87,35 @@ pub struct Passage<'a> {
 impl Scripture {
     /// Lee el formato de disco de loadScripture (responsesMain.ts:311).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, BibleError> {
-        let BibleFile::Envelope {
-            id,
-            bible,
-            extra_elements,
-        } = parse_bible(bytes)?.value
-        else {
+        Self::read(bytes, None, None)
+    }
+
+    pub(crate) fn read(
+        bytes: &[u8],
+        expected_id: Option<&str>,
+        file_stem: Option<&str>,
+    ) -> Result<Self, BibleError> {
+        let BibleFile::Envelope { id, bible, .. } = parse_bible(bytes)?.value else {
             return Err(BibleError::Envelope);
         };
-        if !extra_elements.is_empty() {
-            return Err(BibleError::Envelope);
-        }
         let bible = valid(bible).ok_or(BibleError::Envelope)?;
-        let id = valid(id).ok_or(BibleError::Envelope)?;
-        let books = required(bible.books, "books")?
+        // loadFile (files.ts:456) reemplaza la identidad en memoria.
+        let id = match expected_id {
+            Some(id) => id.to_owned(),
+            None => valid(id).ok_or(BibleError::Envelope)?,
+        };
+        let books = required(bible.books, "books")?;
+        // loadScripture (responsesMain.ts:322) decide una vez para toda la Biblia.
+        let migrate_value = books
+            .first()
+            .and_then(Lenient::as_valid)
+            .and_then(|book| book.chapters.typed()?.first()?.as_valid())
+            .and_then(|chapter| chapter.verses.typed()?.first()?.as_valid())
+            .and_then(|verse| verse.value.typed())
+            .is_some_and(|value| !value.is_empty());
+        let books = books
             .into_iter()
-            .map(Book::from_model)
+            .map(|book| Book::from_model(book, migrate_value))
             .collect::<Result<_, _>>()?;
         let metadata = optional(bible.metadata, "metadata")?
             .unwrap_or_default()
@@ -114,7 +127,9 @@ impl Scripture {
             .collect::<Result<_, BibleError>>()?;
         Ok(Self {
             id,
-            name: required(bible.name, "name")?,
+            name: optional(bible.name, "name")?
+                .or_else(|| file_stem.map(str::to_owned))
+                .ok_or(BibleError::InvalidField("name"))?,
             metadata,
             copyright: optional(bible.copyright, "copyright")?,
             books,
@@ -165,16 +180,16 @@ impl Scripture {
 }
 
 impl Book {
-    fn from_model(book: Lenient<ih_model::Book>) -> Result<Self, BibleError> {
+    fn from_model(book: Lenient<ih_model::Book>, migrate_value: bool) -> Result<Self, BibleError> {
         let book = valid(book).ok_or(BibleError::InvalidField("books[]"))?;
         Ok(Self {
-            number: required(book.number, "books[].number")?,
+            number: read_number(book.number, "books[].number")?,
             name: required(book.name, "books[].name")?,
             custom_name: optional(book.custom_name, "books[].customName")?,
             abbreviation: optional(book.abbreviation, "books[].abbreviation")?,
             chapters: required(book.chapters, "books[].chapters")?
                 .into_iter()
-                .map(Chapter::from_model)
+                .map(|chapter| Chapter::from_model(chapter, migrate_value))
                 .collect::<Result<_, _>>()?,
         })
     }
@@ -221,13 +236,16 @@ impl Book {
 }
 
 impl Chapter {
-    fn from_model(chapter: Lenient<ih_model::Chapter>) -> Result<Self, BibleError> {
+    fn from_model(
+        chapter: Lenient<ih_model::Chapter>,
+        migrate_value: bool,
+    ) -> Result<Self, BibleError> {
         let chapter = valid(chapter).ok_or(BibleError::InvalidField("books[].chapters[]"))?;
         Ok(Self {
-            number: required(chapter.number, "books[].chapters[].number")?,
+            number: read_number(chapter.number, "books[].chapters[].number")?,
             verses: required(chapter.verses, "books[].chapters[].verses")?
                 .into_iter()
-                .map(Verse::from_model)
+                .map(|verse| Verse::from_model(verse, migrate_value))
                 .collect::<Result<_, _>>()?,
         })
     }
@@ -238,7 +256,10 @@ impl Chapter {
 }
 
 impl Verse {
-    fn from_model(verse: Lenient<ih_model::Verse>) -> Result<Self, BibleError> {
+    fn from_model(
+        verse: Lenient<ih_model::Verse>,
+        migrate_value: bool,
+    ) -> Result<Self, BibleError> {
         let verse = valid(verse).ok_or(BibleError::InvalidField("books[].chapters[].verses[]"))?;
         const NUMBER: &str = "books[].chapters[].verses[].number";
         const TEXT: &str = "books[].chapters[].verses[].text";
@@ -259,14 +280,26 @@ impl Verse {
             _ => return Err(BibleError::InvalidField(NUMBER)),
         }
         .map_err(|_| BibleError::InvalidField(NUMBER))?;
-        // responsesMain.ts:322-333. Una clave text presente gana, incluso vacía.
-        let text = if verse.text.is_absent() {
-            required(verse.value, TEXT)?
-        } else {
-            required(verse.text, TEXT)?
-        };
+        // responsesMain.ts:325-328. Un texto vacío necesita el valor legado
+        // solo cuando ese formato se detectó en el primer versículo.
+        let mut text = optional(verse.text, TEXT)?.unwrap_or_default();
+        if migrate_value && text.is_empty() {
+            text = optional(verse.value, "books[].chapters[].verses[].value")?.unwrap_or_default();
+        }
         Ok(Self { number, text })
     }
+}
+
+fn read_number(field: Open<u64>, name: &'static str) -> Result<u64, BibleError> {
+    if let Some(number) = field.typed() {
+        return Ok(*number);
+    }
+    // Los FS exportados por FreeShow también usan números como cadenas.
+    field
+        .raw_json()
+        .and_then(|raw| serde_json::from_str::<String>(raw).ok())
+        .and_then(|number| number.parse().ok())
+        .ok_or(BibleError::InvalidField(name))
 }
 
 fn valid<T>(field: Lenient<T>) -> Option<T> {
