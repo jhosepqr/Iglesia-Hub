@@ -100,7 +100,7 @@ impl Scripture {
         };
         let bible = valid(bible).ok_or(BibleError::Envelope)?;
         // loadFile (files.ts:456) reemplaza la identidad en memoria.
-        let id = match expected_id {
+        let id = match expected_id.filter(|id| !id.is_empty()) {
             Some(id) => id.to_owned(),
             None => valid(id).ok_or(BibleError::Envelope)?,
         };

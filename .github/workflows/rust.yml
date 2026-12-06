@@ -351,10 +351,10 @@ jobs:
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Probar el patch, fallos de monitores y lectura de Biblias
+      - name: Probar el patch, fallos de monitores y lectura de biblioteca
         run: |
           cargo test --locked -p ih-ui --test gpui_patch
-          cargo test --locked -p ih-gpui-display -p ih-bible
+          cargo test --locked -p ih-gpui-display -p ih-bible -p ih-core
 
   cargo-deny:
     name: cargo deny check

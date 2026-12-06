@@ -1,6 +1,6 @@
 use camino::Utf8PathBuf;
-use ih_core::{Change, Command, EngineError, EngineHandle, ProgramSlide, Snapshot, spawn};
-use ih_store::{ShowId, StoreError, open_root};
+use ih_core::{Change, Command, EngineError, EngineHandle, ProgramSlide, ShowId, Snapshot, spawn};
+use ih_store::open_root;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -100,6 +100,7 @@ fn abrir_listar_navegar_y_enviar_coincide_con_freeshow() {
             engine
                 .try_send(Command::OpenShow {
                     id: id.clone(),
+                    generation: 1,
                     reply,
                 })
                 .expect("abrir show");
@@ -163,11 +164,15 @@ fn abrir_listar_navegar_y_enviar_coincide_con_freeshow() {
             let missing = ShowId::new("no-existe").unwrap();
             let (reply, response) = oneshot::channel();
             engine
-                .try_send(Command::OpenShow { id: missing, reply })
+                .try_send(Command::OpenShow {
+                    id: missing,
+                    generation: 1,
+                    reply,
+                })
                 .unwrap();
             assert!(matches!(
                 response.await.unwrap(),
-                Err(EngineError::Store(error)) if matches!(*error, StoreError::ShowNotFound { .. })
+                Err(EngineError::NotFound { id }) if id == "no-existe"
             ));
             let after_failure = snapshot(&engine).await;
             assert_eq!(after_failure.version, current.version);
@@ -213,6 +218,7 @@ fn abrir_otro_show_conserva_programa_hasta_avanzar() {
             engine
                 .try_send(Command::OpenShow {
                     id: id.clone(),
+                    generation: 1,
                     reply,
                 })
                 .unwrap();

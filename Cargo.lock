@@ -2599,6 +2599,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "camino",
+ "ih-bible",
  "ih-model",
  "ih-store",
  "serde_json",
