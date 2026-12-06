@@ -272,11 +272,11 @@ El código del vendor todavía cita M31, M33 y M35 para los casos que hoy son M4
 
 El paso de Windows imprime `cargo tree -p ih-ui -i gpui` y pasa aunque GPUI resuelva desde otra ruta. El test del marcador de `ih-ui` detecta la pérdida del patch.
 
-### M53. Falta la API pública de biblioteca en `ih-core`
+### M53. API pública de biblioteca en `ih-core` (resuelto)
 
 En `7ccfbe24`, `ih_core::spawn` recibe un `ih_store::DataRoot` ya abierto y el único comando público de lectura por ID abre shows. Faltan la apertura por ruta, el catálogo de shows y Biblias con ID opcional, nombre, ruta y avisos, y la carga de Biblias por ID. El motor tampoco expone un resultado de lectura `Stale` que permita reabrir la carpeta y reintentar el mismo ID una vez. El #15 pasa por `ih-store` para cubrir esos puntos.
 
-La integración queda pendiente de esa API. Con ella se podrá probar el listado, la selección por ID, el reintento ante cambios externos y el banner contra `qa-fixtures/freeshow-real/FreeShow`.
+El PR #26 añade la apertura por ruta, el catálogo y las cargas por ID con `Stale`. La conexión con la grilla, el reintento y el banner de la consola quedan para el PR de UI posterior.
 
 ## Menores del lector de Biblias
 
@@ -286,4 +286,32 @@ La etiqueta de Rust conserva la selección completa cuando FreeShow pierde vers�
 
 ### M55. Un versículo mal formado puede impedir abrir toda la Biblia
 
-El lector de `ih-bible` devuelve `BibleError::InvalidField` cuando un versículo carece de un número válido o trae un tipo incompatible en el texto. Falta una lectura parcial que conserve los versículos válidos con un diagnóstico del origen. Un texto vacío, nulo o ausente sí se puede leer.
+El lector de `ih-bible` devuelve `BibleError::InvalidField` cuando un versículo carece de un número válido o contiene `text` o un `value` usado en la migración de un tipo que no es string. FreeShow deja pasar esos valores. Falta una lectura parcial que conserve los versículos válidos con un diagnóstico del origen. Un texto vacío, nulo o ausente sí se puede leer.
+
+### M56. Nombres de catálogo externos en Windows
+
+El lector independiente `BibleLibrary::open` no valida `:` ni los nombres reservados de Windows. La API del motor carga por ID desde el índice. Falta limitar también los nombres externos del lector independiente al catálogo válido.
+
+### M57. Buscar un libro con otra normalización Unicode
+
+`Book::matches` compara las minúsculas sin normalizar NFC/NFD. Un nombre pegado en forma descompuesta puede quedar sin resultados aunque corresponda al mismo libro.
+
+### M58. Nombres de Biblia no representables en UTF-8
+
+El catálogo independiente de `ih-bible` omite los nombres que `file_stem().to_str()` no puede representar. Falta un aviso que identifique la entrada omitida.
+
+### M59. Sintaxis y extremos de `VerseId`
+
+`VerseId::from_str` valida el token completo. `getVerseIdParts` de FreeShow acepta coincidencias parciales. Para `1-2.5` Rust conserva el extremo `2.5`, mientras FreeShow toma `2`.
+
+### M60. El primer `value` numérico no activa la migración
+
+Un número truthy en el primer `value` activa la conversión de FreeShow. Rust activa la migración con un string no vacío y conserva la restricción de tipos de M55.
+
+### M61. El fallback histórico del lector independiente puede ocultar corrupción
+
+`BibleLibrary::open` prueba `Documents/Bibles` si falla el archivo actual, incluidos sus errores de parseo. Si abre la copia antigua, el lector no reporta el error primero. FreeShow hace el mismo fallback. El motor de biblioteca usa su índice y deja fuera esa ruta histórica.
+
+### M62. Avisos que pertenecen a la carpeta
+
+El catálogo del motor publica avisos con cada show o Biblia. Los diagnósticos de sección de `ih-store` (por ejemplo, una carpeta que perdió permisos) y las rutas ajenas a UTF-8 quedan fuera de ese contrato. Las secciones inexistentes se tratan como vacías.

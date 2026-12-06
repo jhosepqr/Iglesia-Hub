@@ -27,6 +27,7 @@ fn qa_corte_entre_publicar_y_borrar_deja_el_show_abrible() {
     let r = rt.block_on(async {
         let e = ih_core::spawn(open_root(&root).unwrap());
         e.storage()
+            .unwrap()
             .enqueue(StorageCommand::OpenShow(
                 ShowId::new("9b64796815f").unwrap(),
             ))

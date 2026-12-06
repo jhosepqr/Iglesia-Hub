@@ -72,6 +72,14 @@ diff -u crates/ih-core/tests/fixtures/freeshow-storage.json /tmp/freeshow-storag
 | --- | --- | --- |
 | `["3-5","1","2"]` | `3-5` | `1-5` |
 | `["1","2-4","6"]` | `2-4+6` | `1-4+6` |
+| `["1","3-4","2"]` | `3-4` | `1-4` |
+| `["7","3_2","2","3_1","4-5"]` | `4-5+7` | `2-5+7` |
 | `["4.2","4.1"]` | `4.2` | `4.1-4.2` |
 
 Las pruebas comparan también las etiquetas ordinarias de FreeShow con las de Rust, incluidos los subversículos, varios capítulos y los tokens vacíos o inválidos. [joinRange en FreeShow](../../src/frontend/components/drawer/bible/scripture.ts#L421-L529).
+
+### Biblioteca de solo lectura de ih-core
+
+El actor abre Biblias por el ID del catálogo de la raíz seleccionada. FreeShow intenta `Documents/Bibles` si falla la ruta actual. El motor de Rust omite deliberadamente ese fallback, incluso cuando se valida una ruta Documents. [loadScripture](../../src/electron/IPC/responsesMain.ts#L311-L319)
+
+El actor devuelve `Stale` si el ID en disco difiere del catalogado. FreeShow reemplaza el ID del archivo por el pedido. El motor conserva la identidad indexada para que la UI pueda actualizar el catálogo y decidir si reintenta. [loadFile](../../src/electron/utils/files.ts#L447-L459)

@@ -19,6 +19,8 @@ const CAPACITY: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
+    #[error("la biblioteca se abrió en solo lectura")]
+    ReadOnly,
     #[error("la cola de guardado está cerrada")]
     Closed,
     #[error("el worker de guardado se detuvo por un pánico")]
@@ -71,7 +73,7 @@ pub enum StorageReply {
 
 #[derive(Clone)]
 pub struct StorageHandle {
-    commands: mpsc::Sender<WriteOrder>,
+    commands: Option<mpsc::Sender<WriteOrder>>,
     root: Arc<DataRoot>,
     playback: PlaybackReads,
     failed: Arc<AtomicBool>,
@@ -146,11 +148,24 @@ impl StorageHandle {
             }
         });
         Self {
-            commands,
+            commands: Some(commands),
             root,
             playback,
             failed,
         }
+    }
+
+    pub(crate) fn read_only(root: DataRoot) -> Self {
+        Self {
+            commands: None,
+            root: Arc::new(root),
+            playback: PlaybackReads::default(),
+            failed: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub(crate) fn root(&self) -> Arc<DataRoot> {
+        Arc::clone(&self.root)
     }
 
     /// Espera espacio en la cola y devuelve el recibo de una orden aceptada.
@@ -158,6 +173,8 @@ impl StorageHandle {
     pub async fn enqueue(&self, command: StorageCommand) -> Result<StorageReceipt, StorageError> {
         let (reply, receipt) = oneshot::channel();
         self.commands
+            .as_ref()
+            .ok_or(StorageError::ReadOnly)?
             .send(WriteOrder { command, reply })
             .await
             .map_err(|_| worker_closed(&self.failed))?;
@@ -167,14 +184,19 @@ impl StorageHandle {
         })
     }
 
-    pub(crate) async fn load_show(&self, id: ShowId) -> Result<LoadedShow, crate::EngineError> {
+    pub(crate) async fn load_show(
+        &self,
+        id: ShowId,
+        generation: u64,
+    ) -> Result<LoadedShow, crate::EngineError> {
         let published = self
             .playback
             .read()
             .expect("índice de lectura")
             .get(&id)
             .cloned();
-        let root = self.root.clone();
+        let root = self.root();
+        let read_only = self.commands.is_none();
         // Ni las lecturas de disco ni el clon del show conservan el lock.
         tokio::task::spawn_blocking(move || {
             match published {
@@ -185,13 +207,13 @@ impl StorageHandle {
                     compat: None,
                 }),
                 Some(PublishedShow { path, draft: None }) => DataRoot::load_show_at(&id, &path),
+                None if read_only => root.load_show(&id),
                 None => root.load_show_for_playback(&id),
             }
-            .map_err(Box::new)
+            .map_err(|error| crate::library::load_error(&error, id.as_str(), generation))
         })
         .await
-        .map_err(crate::EngineError::LoadWorker)?
-        .map_err(Into::into)
+        .map_err(crate::EngineError::worker_error)?
     }
 }
 
@@ -503,7 +525,8 @@ mod tests {
                 let (reply, receipt) = oneshot::channel();
                 engine
                     .try_send(crate::Command::OpenShow {
-                        id: id.clone(),
+                        id: crate::ShowId(id.clone()),
+                        generation: 1,
                         reply,
                     })
                     .unwrap();

@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 camino = "1.2.6"
+ih-bible = { path = "../ih-bible" }
 ih-model = { path = "../ih-model" }
 ih-store = { path = "../ih-store" }
 serde_json = "1.0.154"

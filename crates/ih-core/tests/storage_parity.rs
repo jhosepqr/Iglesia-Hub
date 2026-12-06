@@ -75,7 +75,7 @@ fn guarda_en_orden_y_renombra_con_los_bytes_de_freeshow() {
         .unwrap();
     runtime.block_on(async {
         let engine = ih_core::spawn(open_root(&root).unwrap());
-        let storage = engine.storage();
+        let storage = engine.storage().unwrap();
         let StorageReply::Show(file) = request(storage, StorageCommand::OpenShow(id.clone())).await.unwrap() else { panic!("falta el show") };
         assert!(!abandoned.exists());
         assert!(matches!(request(storage, StorageCommand::SaveShow(id.clone())).await.unwrap(), StorageReply::Saved(SaveOutcome::Unchanged)));
@@ -126,7 +126,7 @@ fn guarda_en_orden_y_renombra_con_los_bytes_de_freeshow() {
         assert_eq!(bytes(&root, RENAMED), golden["renamed"].as_str().unwrap().as_bytes());
 
         let (reply, response) = oneshot::channel();
-        engine.try_send(Command::OpenShow { id, reply }).unwrap();
+        engine.try_send(Command::OpenShow { id: ih_core::ShowId::new(id.as_str()).unwrap(), generation: 1, reply }).unwrap();
         assert!(response.await.unwrap().is_ok());
 
         let StorageReply::Backup(report) = request(storage, StorageCommand::Backup {
@@ -205,7 +205,7 @@ fn renombrar_solo_las_mayusculas_conserva_una_entrada() {
         let engine = ih_core::spawn(open_root(&root).unwrap());
         assert!(matches!(
             request(
-                engine.storage(),
+                engine.storage().unwrap(),
                 StorageCommand::RenameShow {
                     id,
                     revision: 1,
@@ -236,7 +236,7 @@ fn recargar_tras_un_conflicto_permite_guardar_sin_perder_la_edicion_externa() {
         .unwrap();
     runtime.block_on(async {
         let engine = ih_core::spawn(open_root(&root).unwrap());
-        let storage = engine.storage();
+        let storage = engine.storage().unwrap();
         let StorageReply::Show(file) = request(storage, StorageCommand::OpenShow(id.clone()))
             .await
             .unwrap()

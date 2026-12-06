@@ -229,11 +229,16 @@ fn uses_expected_id_and_basename_and_ignores_trailing_tuple_items() {
 
     let from_disk = open_file(&file, None).unwrap();
     assert_eq!(from_disk.id, "id-del-archivo");
+    assert_eq!(open_file(&file, Some("")).unwrap().id, "id-del-archivo");
     assert_eq!(from_disk.name, "Nombre local");
     assert_eq!(open_file(&file, Some("id-pedido")).unwrap().id, "id-pedido");
     let from_catalog = library.open("Nombre local", Some("id-catálogo")).unwrap();
     assert_eq!(from_catalog.id, "id-catálogo");
     assert_eq!(from_catalog.name, "Nombre local");
+    assert_eq!(
+        library.open("Nombre local", Some("")).unwrap().id,
+        "id-del-archivo"
+    );
     assert_eq!(fs::read(&file).unwrap(), bytes);
 }
 

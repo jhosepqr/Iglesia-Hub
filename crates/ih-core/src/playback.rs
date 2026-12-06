@@ -1,6 +1,6 @@
-use crate::Snapshot;
+use crate::{ShowId, Snapshot};
 use ih_model::{Lenient, Line, Presence, Show, Slide};
-use ih_store::{LoadedShow, ShowId};
+use ih_store::LoadedShow;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,9 +24,15 @@ pub struct ProgramSlide {
 #[derive(Debug)]
 pub struct OpenedShow {
     id: ShowId,
-    pub loaded: LoadedShow,
+    pub loaded: ShowContent,
     layout: String,
     slides: Vec<LayoutSlide>,
+}
+
+#[derive(Debug)]
+pub struct ShowContent {
+    pub file: ih_model::ShowFile,
+    pub compat: Option<ih_model::CompatWarning>,
 }
 
 impl OpenedShow {
@@ -41,7 +47,10 @@ impl OpenedShow {
         let slides = list_slides(show, &layout);
         Self {
             id,
-            loaded,
+            loaded: ShowContent {
+                file: loaded.file,
+                compat: loaded.compat,
+            },
             layout,
             slides,
         }

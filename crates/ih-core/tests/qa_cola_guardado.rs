@@ -56,7 +56,7 @@ fn qa_abrir_sin_editar_no_toca_la_carpeta() {
     let antes = fs::read(root.join(format!("Shows/{INITIAL}.show"))).unwrap();
     rt().block_on(async {
         let engine = ih_core::spawn(open_root(&root).unwrap());
-        let s = engine.storage();
+        let s = engine.storage().unwrap();
         request(s, StorageCommand::OpenShow(id.clone()))
             .await
             .unwrap();
@@ -78,7 +78,7 @@ fn qa_renombrar_solo_mayusculas() {
     let nuevo = INITIAL.to_lowercase();
     rt().block_on(async {
         let engine = ih_core::spawn(open_root(&root).unwrap());
-        let s = engine.storage();
+        let s = engine.storage().unwrap();
         request(s, StorageCommand::OpenShow(id.clone()))
             .await
             .unwrap();
@@ -114,7 +114,7 @@ fn qa_editar_despues_de_renombrar_escribe_en_el_archivo_nuevo() {
     let (_d, root, id) = data();
     rt().block_on(async {
         let engine = ih_core::spawn(open_root(&root).unwrap());
-        let s = engine.storage();
+        let s = engine.storage().unwrap();
         let StorageReply::Show(file) = request(s, StorageCommand::OpenShow(id.clone()))
             .await
             .unwrap()
@@ -170,7 +170,7 @@ fn qa_editar_conserva_timestamps_no_tipados() {
     fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
     rt().block_on(async {
         let engine = ih_core::spawn(open_root(&root).unwrap());
-        let s = engine.storage();
+        let s = engine.storage().unwrap();
         let StorageReply::Show(file) = request(s, StorageCommand::OpenShow(id.clone()))
             .await
             .unwrap()
@@ -211,7 +211,7 @@ fn qa_limpieza_no_borra_archivos_del_usuario() {
     fs::write(root.join("Shows/notas.txt"), b"x").unwrap();
     rt().block_on(async {
         let engine = ih_core::spawn(open_root(&root).unwrap());
-        request(engine.storage(), StorageCommand::OpenShow(id))
+        request(engine.storage().unwrap(), StorageCommand::OpenShow(id))
             .await
             .unwrap();
     });
